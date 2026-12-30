@@ -108,7 +108,7 @@
 | GET | `/api/admin/export/submissions.json?exam_id=` | 导出 JSON（`{"exam_id","records":[...]}`，与上报记录同构） |
 | GET/POST | `/api/admin/ai/config` | `{enabled, api_key, base_url, model, timeout_ms, max_concurrency, auto_apply, clear_key?}`；`GET` 返回 `has_key` 与 `api_key_masked` |
 | POST | `/api/admin/ai/test` | 测试 `GET {base_url}/models` |
-| GET/POST | `/api/admin/report/config` | `{enabled, url, token, mode, room_id, school, room_name, teacher_name}`，`mode`: `after_grading`（默认）/ `on_submit`；不填 `token` 时须填 `school`、`room_name`、`teacher_name` |
+| GET/POST | `/api/admin/report/config` | `{enabled, url, token, mode, room_id, school, room_name, teacher_name}`，`mode`: `after_grading`（默认）/ `on_submit`；不填 `token` 时须填 `school`、`room_name`、`teacher_name`。未填写时会自动补齐：学校取学生名单学校，机房名称取“本机房”设置，教师姓名取当前登录账号 |
 | POST | `/api/admin/report/push` | 立即上报未同步记录，返回 `{count, message}` |
 | GET | `/api/admin/report/logs` | 最近 50 条上报日志 |
 

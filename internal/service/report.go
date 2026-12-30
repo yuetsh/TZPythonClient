@@ -164,6 +164,7 @@ func (s *Service) PushNow(manual bool) (int, error) {
 	if strings.TrimSpace(cfg.URL) == "" {
 		return 0, errors.New("未配置上报地址")
 	}
+	s.FillReportDefaults(&cfg, "")
 	var examID string
 	q := `SELECT exam_id FROM submissions WHERE status='submitted' AND synced=0`
 	if cfg.Mode != "on_submit" {

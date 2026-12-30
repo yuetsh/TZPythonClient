@@ -284,7 +284,63 @@ func (s *Service) GetReportConfig() ReportConfig {
 	return c
 }
 
+// ReportInfoDefaults 从本机现有数据推断上报身份信息：
+// 学校取当前机房（或全部）学生名单中的学校，机房名称取“本机房”设置，教师姓名取当前登录账号。
+func (s *Service) ReportInfoDefaults(actor string) (school, roomName, teacherName string) {
+	teacherName = strings.TrimSpace(actor)
+	gs := s.GetGeneralSettings()
+	roomID := strings.TrimSpace(gs.RoomID)
+	if roomID != "" {
+		_ = s.db.QueryRow(`SELECT name FROM rooms WHERE id=?`, roomID).Scan(&roomName)
+		var sch string
+		if err := s.db.QueryRow(`SELECT school FROM students WHERE room_id=? AND school<>'' GROUP BY school ORDER BY COUNT(*) DESC LIMIT 1`, roomID).Scan(&sch); err == nil {
+			school = strings.TrimSpace(sch)
+		}
+	}
+	if roomName == "" {
+		var cnt int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM rooms`).Scan(&cnt); err == nil && cnt == 1 {
+			_ = s.db.QueryRow(`SELECT name FROM rooms LIMIT 1`).Scan(&roomName)
+		}
+	}
+	if school == "" {
+		rows, err := s.db.Query(`SELECT DISTINCT school FROM students WHERE school<>'' LIMIT 2`)
+		if err == nil {
+			var schools []string
+			for rows.Next() {
+				var sch string
+				if rows.Scan(&sch) == nil && strings.TrimSpace(sch) != "" {
+					schools = append(schools, strings.TrimSpace(sch))
+				}
+			}
+			rows.Close()
+			if len(schools) == 1 {
+				school = schools[0]
+			}
+		}
+	}
+	if teacherName == "" {
+		_ = s.db.QueryRow(`SELECT username FROM admins ORDER BY CASE WHEN username='admin' THEN 1 ELSE 0 END, username LIMIT 1`).Scan(&teacherName)
+	}
+	return school, roomName, teacherName
+}
+
+// FillReportDefaults 为上报配置中未填写的学校、机房名称、教师姓名补上本机默认值。
+func (s *Service) FillReportDefaults(c *ReportConfig, actor string) {
+	school, roomName, teacher := s.ReportInfoDefaults(actor)
+	if strings.TrimSpace(c.School) == "" {
+		c.School = school
+	}
+	if strings.TrimSpace(c.RoomName) == "" {
+		c.RoomName = roomName
+	}
+	if strings.TrimSpace(c.TeacherName) == "" {
+		c.TeacherName = teacher
+	}
+}
+
 func (s *Service) SaveReportConfig(c ReportConfig, actor string) error {
+	s.FillReportDefaults(&c, actor)
 	c.URL = strings.TrimSpace(c.URL)
 	c.Token = strings.TrimSpace(c.Token)
 	c.RoomID = strings.TrimSpace(c.RoomID)

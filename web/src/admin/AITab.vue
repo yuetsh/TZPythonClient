@@ -34,15 +34,24 @@
       </div>
       <div class="form-row">
         <label>学校名称</label>
-        <div class="ctl" style="max-width: 420px"><n-input v-model:value="reportForm.school" placeholder="例如：台州市第一职业技术学校" /></div>
+        <div class="ctl" style="max-width: 420px">
+          <n-input v-model:value="reportForm.school" placeholder="例如：台州市第一职业技术学校" />
+          <div class="form-hint">自动从学生名单的“学校”字段带出，可修改</div>
+        </div>
       </div>
       <div class="form-row">
         <label>机房名称</label>
-        <div class="ctl" style="max-width: 420px"><n-input v-model:value="reportForm.room_name" placeholder="例如：1号机房" /></div>
+        <div class="ctl" style="max-width: 420px">
+          <n-input v-model:value="reportForm.room_name" placeholder="例如：1号机房" />
+          <div class="form-hint">自动从“本机房”设置带出，可修改</div>
+        </div>
       </div>
       <div class="form-row">
         <label>教师姓名</label>
-        <div class="ctl" style="max-width: 420px"><n-input v-model:value="reportForm.teacher_name" placeholder="例如：张三" /></div>
+        <div class="ctl" style="max-width: 420px">
+          <n-input v-model:value="reportForm.teacher_name" placeholder="例如：张三" />
+          <div class="form-hint">默认当前登录教师账号，可修改为真实姓名</div>
+        </div>
       </div>
       <div class="form-row">
         <label>上报时机</label>

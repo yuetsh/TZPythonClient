@@ -593,7 +593,9 @@ func (s *Server) adminTestAI(w http.ResponseWriter, r *http.Request) {
 // ---------- 上报配置 ----------
 
 func (s *Server) adminGetReportConfig(w http.ResponseWriter, r *http.Request) {
-	ok(w, s.svc.GetReportConfig())
+	c := s.svc.GetReportConfig()
+	s.svc.FillReportDefaults(&c, subjectOf(r))
+	ok(w, c)
 }
 
 func (s *Server) adminSaveReportConfig(w http.ResponseWriter, r *http.Request) {

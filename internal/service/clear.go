@@ -1,0 +1,100 @@
+package service
+
+import (
+	"database/sql"
+	"os"
+	"path/filepath"
+)
+
+// ClearResult 清空数据后返回各表删除的记录数。
+type ClearResult struct {
+	Classes      int64 `json:"classes"`
+	Rooms        int64 `json:"rooms"`
+	Students     int64 `json:"students"`
+	Exams        int64 `json:"exams"`
+	Submissions  int64 `json:"submissions"`
+	Scores       int64 `json:"scores"`
+	Runs         int64 `json:"runs"`
+	Uploads      int64 `json:"uploads"`
+	ReportLogs   int64 `json:"report_logs"`
+	StudentSess  int64 `json:"student_sessions"`
+	LoginRecords int64 `json:"login_attempts"`
+}
+
+func deleteCount(tx *sql.Tx, query string) (int64, error) {
+	r, err := tx.Exec(query)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := r.RowsAffected()
+	return n, nil
+}
+
+// ClearAllData 删除所有业务数据：班级、机房、学生、试卷、提交/成绩/运行记录、
+// 上传图片、上报日志、学生会话与登录失败记录，并重置「本机房」设置。
+// 保留管理员账号、管理员会话、AI 配置、上报配置、Python 路径与审计日志。
+func (s *Service) ClearAllData() (ClearResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	// 先收集上传文件路径，事务提交后再删除磁盘文件。
+	var uploadFiles []string
+	rows, err := s.db.Query(`SELECT path FROM uploads`)
+	if err != nil {
+		return ClearResult{}, err
+	}
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err == nil && p != "" {
+			uploadFiles = append(uploadFiles, p)
+		}
+	}
+	rows.Close()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return ClearResult{}, err
+	}
+	defer tx.Rollback()
+
+	var res ClearResult
+	for _, item := range []struct {
+		dst   *int64
+		query string
+	}{
+		{&res.Scores, `DELETE FROM submission_scores`},
+		{&res.Runs, `DELETE FROM program_runs`},
+		{&res.Submissions, `DELETE FROM submissions`},
+		{&res.Exams, `DELETE FROM exams`},
+		{&res.Students, `DELETE FROM students`},
+		{&res.Classes, `DELETE FROM classes`},
+		{&res.Rooms, `DELETE FROM rooms`},
+		{&res.ReportLogs, `DELETE FROM report_logs`},
+		{&res.Uploads, `DELETE FROM uploads`},
+		{&res.StudentSess, `DELETE FROM sessions WHERE kind='student'`},
+		{&res.LoginRecords, `DELETE FROM login_attempts`},
+	} {
+		n, err := deleteCount(tx, item.query)
+		if err != nil {
+			return ClearResult{}, err
+		}
+		*item.dst = n
+	}
+	if _, err := tx.Exec(`DELETE FROM sqlite_sequence WHERE name IN ('submissions','report_logs')`); err != nil {
+		return ClearResult{}, err
+	}
+	if _, err := tx.Exec(`DELETE FROM settings WHERE key=?`, settingRoomID); err != nil {
+		return ClearResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return ClearResult{}, err
+	}
+
+	for _, rel := range uploadFiles {
+		_ = os.Remove(filepath.Join(s.dataDir, filepath.FromSlash(rel)))
+	}
+	s.sheetMu.Lock()
+	s.sheet = nil
+	s.sheetMu.Unlock()
+	return res, nil
+}

@@ -86,6 +86,30 @@
       <n-button type="primary" :disabled="busy" @click="addAdmins">批量添加教师账号</n-button>
     </div>
 
+    <div class="panel" style="border-color: #fecaca">
+      <h3 style="color: var(--err)">危险操作</h3>
+      <n-alert type="error" :bordered="false" style="margin-bottom: 12px">
+        删除所有数据将清空全部班级、机房、学生、试卷、提交与成绩、上传图片和上报日志，且<strong>无法恢复</strong>。管理员账号、AI 与上报配置、Python 路径会保留，建议先备份数据库。
+      </n-alert>
+      <n-button type="error" :disabled="busy" @click="openClearAll">删除所有数据</n-button>
+    </div>
+
+    <n-modal v-model:show="showClear" preset="card" title="删除所有数据" style="max-width: 520px; width: calc(100% - 32px)">
+      <n-alert type="error" :bordered="false" style="margin-bottom: 12px">
+        此操作不可恢复！将删除所有班级、机房、学生、试卷、提交与成绩、上传图片、上报日志和学生会话。
+      </n-alert>
+      <div class="form-hint" style="margin-bottom: 8px">请输入「删除所有数据」以确认：</div>
+      <n-input v-model:value="clearConfirm" placeholder="删除所有数据" autocomplete="off" />
+      <template #footer>
+        <div class="modal-foot">
+          <n-button :disabled="clearBusy" @click="showClear = false">取消</n-button>
+          <n-button type="error" :loading="clearBusy" :disabled="clearBusy || clearConfirm.trim() !== '删除所有数据'" @click="doClearAll">
+            {{ clearBusy ? '删除中…' : '确认删除所有数据' }}
+          </n-button>
+        </div>
+      </template>
+    </n-modal>
+
     <div class="panel" v-if="info">
       <h3>服务器信息</h3>
       <table>
@@ -124,6 +148,9 @@ const busy = ref(false)
 const msg = ref('')
 const pwMsg = ref('')
 const pwOk = ref(true)
+const showClear = ref(false)
+const clearConfirm = ref('')
+const clearBusy = ref(false)
 
 async function load() {
   try {
@@ -155,6 +182,31 @@ async function save() {
     fb.error(e.message || '保存失败')
   } finally {
     busy.value = false
+  }
+}
+
+function openClearAll() {
+  clearConfirm.value = ''
+  showClear.value = true
+}
+
+async function doClearAll() {
+  if (clearConfirm.value.trim() !== '删除所有数据') return
+  clearBusy.value = true
+  try {
+    const res = await adminApi<any>('POST', '/api/admin/clear-data', { confirm: 'DELETE_ALL' })
+    showClear.value = false
+    clearConfirm.value = ''
+    await load()
+    fb.dialog.success({
+      title: '已删除所有数据',
+      content: `班级 ${res.classes}、机房 ${res.rooms}、学生 ${res.students}、试卷 ${res.exams}、提交 ${res.submissions}、上传图片 ${res.uploads}、上报日志 ${res.report_logs} 已清空。`,
+      positiveText: '知道了',
+    })
+  } catch (e: any) {
+    fb.error(e.message || '删除失败')
+  } finally {
+    clearBusy.value = false
   }
 }
 

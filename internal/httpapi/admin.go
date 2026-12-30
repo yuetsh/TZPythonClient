@@ -113,6 +113,27 @@ func (s *Server) adminBackup(w http.ResponseWriter, r *http.Request) {
 	ok(w, map[string]string{"path": path})
 }
 
+func (s *Server) adminClearData(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Confirm string `json:"confirm"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	if in.Confirm != "DELETE_ALL" {
+		fail(w, http.StatusBadRequest, 40001, "确认文本不正确")
+		return
+	}
+	res, err := s.svc.ClearAllData()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, 50000, "删除失败："+err.Error())
+		return
+	}
+	s.svc.Audit(subjectOf(r), "clear_all_data", "DELETE_ALL")
+	ok(w, res)
+}
+
 // ---------- 班级 / 机房 ----------
 
 func (s *Server) adminListClasses(w http.ResponseWriter, r *http.Request) {

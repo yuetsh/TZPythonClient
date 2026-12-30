@@ -82,6 +82,7 @@
 | GET | `/api/admin/info` | 服务概览（地址、Python 状态、统计、当前考试） |
 | GET/POST | `/api/admin/settings` | `{room_id, enforce_room, python_path}` |
 | POST | `/api/admin/settings/backup` | `{"path"}` |
+| POST | `/api/admin/clear-data` | `{"confirm":"DELETE_ALL"}` 删除所有业务数据（班级/机房/学生/试卷/提交/成绩/上传图片/上报日志/学生会话，重置本机房设置），保留管理员账号、AI/上报配置与 Python 路径；确认文本不符返回 400 |
 | GET/POST | `/api/admin/classes` | 列表 / `{"name"}` 新增 |
 | PUT/DELETE | `/api/admin/classes/{id}` | `{"name"}` 重命名 / 删除（有学生引用时拒绝） |
 | GET/POST | `/api/admin/rooms` | 列表 / `{"name","note"}` 新增 |

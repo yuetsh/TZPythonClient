@@ -80,6 +80,7 @@ func (s *Server) routes() {
 			r.Get("/settings", s.adminGetSettings)
 			r.Post("/settings", s.adminSaveSettings)
 			r.Post("/settings/backup", s.adminBackup)
+			r.Post("/clear-data", s.adminClearData)
 
 			r.Get("/classes", s.adminListClasses)
 			r.Post("/classes", s.adminCreateClass)

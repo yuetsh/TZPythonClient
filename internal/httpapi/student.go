@@ -1,0 +1,88 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+
+	"tzpython/internal/service"
+)
+
+func (s *Server) studentLogin(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ExamNo   string `json:"exam_no"`
+		Password string `json:"password"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	token, name, err := s.svc.StudentLogin(in.ExamNo, in.Password, clientIP(r))
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	setCookie(w, studentCookie, token, "/api/student", 8*3600)
+	ok(w, map[string]any{"name": name})
+}
+
+func (s *Server) studentLogout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(studentCookie); err == nil {
+		s.svc.DeleteSession("student", c.Value)
+	}
+	clearCookie(w, studentCookie, "/api/student")
+	ok(w, nil)
+}
+
+func (s *Server) studentGetExam(w http.ResponseWriter, r *http.Request) {
+	res, err := s.svc.StudentGetExam(subjectOf(r))
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	ok(w, res)
+}
+
+func (s *Server) studentSaveAnswers(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Answers map[string]json.RawMessage `json:"answers"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	if in.Answers == nil {
+		in.Answers = map[string]json.RawMessage{}
+	}
+	if err := s.svc.StudentSaveDraft(subjectOf(r), in.Answers); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	ok(w, nil)
+}
+
+func (s *Server) studentSubmit(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Answers map[string]json.RawMessage `json:"answers"`
+	}
+	if err := readJSONOptional(r, &in); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	rev, at, err := s.svc.StudentSubmit(subjectOf(r), in.Answers, clientIP(r), r.UserAgent())
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	ok(w, map[string]any{"revision": rev, "submitted_at": at})
+}
+
+func (s *Server) studentStatus(w http.ResponseWriter, r *http.Request) {
+	st, err := s.svc.StudentStatus(subjectOf(r))
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	ok(w, st)
+}
+
+var _ = service.StudentStatus{}

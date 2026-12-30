@@ -1,0 +1,357 @@
+package service
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
+	"tzpython/internal/auth"
+	"tzpython/internal/model"
+)
+
+type StudentQuestion struct {
+	ID           string         `json:"id"`
+	Type         string         `json:"type"`
+	Stem         string         `json:"stem"`
+	Score        float64        `json:"score"`
+	Options      []model.Option `json:"options,omitempty"`
+	BlankCount   int            `json:"blank_count,omitempty"`
+	CodeTemplate string         `json:"code_template,omitempty"`
+	StarterCode  string         `json:"starter_code,omitempty"`
+	Language     string         `json:"language,omitempty"`
+	TimeLimitMS  int            `json:"time_limit_ms,omitempty"`
+}
+
+type StudentExam struct {
+	Status           string                     `json:"status"` // no_exam / ready / running / ended
+	ExamID           string                     `json:"exam_id,omitempty"`
+	Title            string                     `json:"title,omitempty"`
+	DurationMin      int                        `json:"duration_min,omitempty"`
+	RemainingSeconds int64                      `json:"remaining_seconds"`
+	ServerTime       string                     `json:"server_time"`
+	Submitted        bool                       `json:"submitted"`
+	Revision         int                        `json:"revision"`
+	SubmittedAt      string                     `json:"submitted_at,omitempty"`
+	Answers          map[string]json.RawMessage `json:"answers,omitempty"`
+	Questions        []StudentQuestion          `json:"questions,omitempty"`
+	StudentName      string                     `json:"student_name,omitempty"`
+	ExamNo           string                     `json:"exam_no,omitempty"`
+}
+
+// StudentLogin 学生登录：校验准考号密码，同账号踢掉旧会话。返回会话 token 与姓名。
+func (s *Service) StudentLogin(examNo, password, ip string) (token, name string, err error) {
+	examNo = strings.TrimSpace(examNo)
+	if examNo == "" || password == "" {
+		return "", "", errors.New("请输入准考证号和密码")
+	}
+	uKey := "su:" + examNo
+	iKey := "si:" + ip
+	if s.isLocked(uKey) || s.isLocked(iKey) {
+		return "", "", errors.New("登录尝试次数过多，请 5 分钟后再试")
+	}
+	st, hash, gerr := s.getStudent(examNo)
+	if gerr != nil || st.Status != "active" || !auth.CheckPassword(hash, password) {
+		s.recordFail(uKey)
+		s.recordFail(iKey)
+		return "", "", errors.New("准考证号或密码错误")
+	}
+	// 机房归属校验
+	gs := s.GetGeneralSettings()
+	if gs.EnforceRoom && gs.RoomID != "" && st.RoomID != gs.RoomID {
+		return "", "", errors.New("非本考场考生，无法登录")
+	}
+	s.clearFails(uKey)
+	s.clearFails(iKey)
+	token, err = s.CreateSession("student", examNo, "", 8*time.Hour)
+	if err != nil {
+		return "", "", err
+	}
+	return token, st.Name, nil
+}
+
+func studentQuestions(p *model.Paper) []StudentQuestion {
+	out := make([]StudentQuestion, 0, len(p.Questions))
+	for _, q := range p.Questions {
+		sq := StudentQuestion{
+			ID:    q.ID,
+			Type:  q.Type,
+			Stem:  q.Stem,
+			Score: q.Score,
+		}
+		switch q.Type {
+		case "single", "multiple":
+			sq.Options = q.Options
+		case "blank":
+			sq.BlankCount = len(q.Blanks)
+			sq.CodeTemplate = q.CodeTemplate
+		case "program":
+			sq.StarterCode = q.StarterCode
+			sq.Language = "python"
+			sq.TimeLimitMS = q.TimeLimitMS
+		}
+		out = append(out, sq)
+	}
+	return out
+}
+
+func (s *Service) StudentGetExam(examNo string) (*StudentExam, error) {
+	st, _, err := s.getStudent(examNo)
+	if err != nil {
+		return nil, err
+	}
+	res := &StudentExam{
+		Status:      "no_exam",
+		ServerTime:  nowStr(),
+		StudentName: st.Name,
+		ExamNo:      st.ExamNo,
+		Answers:     map[string]json.RawMessage{},
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ex, err := s.currentExamLocked()
+	if err != nil {
+		return res, nil
+	}
+	if ex.RoomID != "" && st.RoomID != ex.RoomID {
+		return res, nil
+	}
+	ex.fillComputed()
+	res.ExamID = ex.ID
+	res.Title = ex.Title
+	res.DurationMin = ex.DurationMin
+
+	var subID int64
+	var subStatus, answersJSON, submittedAt string
+	var rev int
+	serr := s.db.QueryRow(`SELECT id, status, answers_json, revision, COALESCE(submitted_at,'') FROM submissions WHERE exam_id=? AND exam_no=?`, ex.ID, examNo).
+		Scan(&subID, &subStatus, &answersJSON, &rev, &submittedAt)
+	if serr == nil {
+		res.Submitted = subStatus == "submitted"
+		res.Revision = rev
+		res.SubmittedAt = submittedAt
+		var m map[string]json.RawMessage
+		if json.Unmarshal([]byte(answersJSON), &m) == nil && m != nil {
+			res.Answers = m
+		}
+	}
+
+	switch ex.Status {
+	case "running":
+		res.Status = "running"
+		res.RemainingSeconds = ex.RemainingSeconds
+		res.Questions = studentQuestions(ex.Paper)
+	case "ended":
+		res.Status = "ended"
+	default: // draft / ready：尚未开考
+		res.Status = "ready"
+	}
+	return res, nil
+}
+
+// StudentSaveDraft 保存草稿（整卷覆盖）。已提交后不允许再修改答案。
+func (s *Service) StudentSaveDraft(examNo string, answers map[string]json.RawMessage) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, _, err := s.getStudent(examNo)
+	if err != nil {
+		return err
+	}
+	ex, err := s.currentExamLocked()
+	if err != nil || ex.Status != "running" {
+		return errors.New("考试未在进行中")
+	}
+	if ex.RoomID != "" && st.RoomID != ex.RoomID {
+		return errors.New("非本考场考生")
+	}
+	if t, ok := parseTime(ex.EndAt); ok && time.Now().UTC().After(t.Add(graceSeconds*time.Second)) {
+		return errors.New("考试已结束")
+	}
+	cleaned := cleanAnswers(ex.Paper, answers)
+	b, _ := json.Marshal(cleaned)
+	now := nowStr()
+	var id int64
+	var curStatus string
+	err = s.db.QueryRow(`SELECT id, status FROM submissions WHERE exam_id=? AND exam_no=?`, ex.ID, examNo).Scan(&id, &curStatus)
+	if err == sql.ErrNoRows {
+		_, err = s.db.Exec(`INSERT INTO submissions(exam_id, exam_no, answers_json, status, grading_status, revision, client_uuid, started_at, created_at, updated_at)
+			VALUES(?,?,?,'draft','none',0,'',?,?,?)`, ex.ID, examNo, string(b), now, now, now)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	if curStatus == "submitted" {
+		return errors.New("试卷已提交，不能修改答案")
+	}
+	_, err = s.db.Exec(`UPDATE submissions SET answers_json=?, updated_at=? WHERE id=?`, string(b), now, id)
+	return err
+}
+
+// StudentSubmit 最终提交，仅允许提交一次。answers 为 nil 时使用已保存草稿。
+func (s *Service) StudentSubmit(examNo string, answers map[string]json.RawMessage, ip, ua string) (revision int, submittedAt string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, _, err := s.getStudent(examNo)
+	if err != nil {
+		return 0, "", err
+	}
+	ex, err := s.currentExamLocked()
+	if err != nil {
+		return 0, "", errors.New("当前没有考试")
+	}
+	if ex.Status != "running" {
+		return 0, "", errors.New("考试已结束，无法提交")
+	}
+	if ex.RoomID != "" && st.RoomID != ex.RoomID {
+		return 0, "", errors.New("非本考场考生")
+	}
+	if t, ok := parseTime(ex.EndAt); ok && time.Now().UTC().After(t.Add(graceSeconds*time.Second)) {
+		return 0, "", errors.New("考试已结束，无法提交")
+	}
+	var curStatus string
+	if qerr := s.db.QueryRow(`SELECT status FROM submissions WHERE exam_id=? AND exam_no=?`, ex.ID, examNo).Scan(&curStatus); qerr == nil && curStatus == "submitted" {
+		return 0, "", errors.New("试卷已提交，不能重复提交")
+	}
+	var cleaned map[string]json.RawMessage
+	if answers != nil {
+		cleaned = cleanAnswers(ex.Paper, answers)
+	}
+	rev, at, err := s.submitLocked(ex, examNo, cleaned, ip, ua, false)
+	if err == nil {
+		s.Audit(examNo, "student_submit", ex.ID+" rev="+itoa(rev))
+	}
+	return rev, at, err
+}
+
+// submitLocked 写入唯一提交记录并判分入队；已提交的记录不允许覆盖。调用方需持有 s.mu。
+func (s *Service) submitLocked(ex *Exam, examNo string, answers map[string]json.RawMessage, ip, ua string, auto bool) (revision int, submittedAt string, err error) {
+	paper := ex.Paper
+	now := nowStr()
+	submittedAt = now
+	var subID int64
+	var curStatus, curAnswers, clientUUID string
+	var curRev int
+	err = s.db.QueryRow(`SELECT id, status, answers_json, revision, client_uuid FROM submissions WHERE exam_id=? AND exam_no=?`, ex.ID, examNo).
+		Scan(&subID, &curStatus, &curAnswers, &curRev, &clientUUID)
+	isNew := false
+	if err == sql.ErrNoRows {
+		isNew = true
+		clientUUID = auth.NewUUID()
+		if answers == nil {
+			answers = map[string]json.RawMessage{}
+		}
+		b, _ := json.Marshal(answers)
+		revision = 1
+		res, ierr := s.db.Exec(`INSERT INTO submissions(exam_id, exam_no, answers_json, status, grading_status, revision, client_uuid, started_at, submitted_at, ip, ua, synced, created_at, updated_at)
+			VALUES(?,?,?,'submitted','grading',?,?,?,?,?,?,0,?,?)`,
+			ex.ID, examNo, string(b), revision, clientUUID, now, now, ip, ua, now, now)
+		if ierr != nil {
+			return 0, "", ierr
+		}
+		subID, _ = res.LastInsertId()
+	} else if err != nil {
+		return 0, "", err
+	} else {
+		if curStatus == "submitted" {
+			return 0, "", errors.New("试卷已提交，不能重复提交")
+		}
+		if answers == nil {
+			var m map[string]json.RawMessage
+			_ = json.Unmarshal([]byte(curAnswers), &m)
+			if m == nil {
+				m = map[string]json.RawMessage{}
+			}
+			answers = m
+		}
+		if clientUUID == "" {
+			clientUUID = auth.NewUUID()
+		}
+		revision = curRev + 1
+		b, _ := json.Marshal(answers)
+		if _, uerr := s.db.Exec(`UPDATE submissions SET answers_json=?, status='submitted', grading_status='grading', revision=?, client_uuid=?, submitted_at=?, ip=?, ua=?, synced=0, sync_error='', updated_at=? WHERE id=?`,
+			string(b), revision, clientUUID, now, ip, ua, now, subID); uerr != nil {
+			return 0, "", uerr
+		}
+	}
+	_, _ = s.db.Exec(`DELETE FROM submission_scores WHERE submission_id=?`, subID)
+	_, _ = s.db.Exec(`DELETE FROM program_runs WHERE submission_id=?`, subID)
+
+	var jobs []runJob
+	for _, q := range paper.Questions {
+		if q.Type == "program" {
+			_, _ = s.db.Exec(`INSERT INTO submission_scores(submission_id, question_id, qtype, max_score, score, status, source, updated_at)
+				VALUES(?,?,?,?,NULL,'pending_run','',?)`, subID, q.ID, q.Type, q.Score, now)
+			jobs = append(jobs, runJob{SubmissionID: subID, QuestionID: q.ID, Revision: revision})
+		} else {
+			sc := GradeObjective(q, answers[q.ID], paper.MultiplePartial)
+			_, _ = s.db.Exec(`INSERT INTO submission_scores(submission_id, question_id, qtype, max_score, score, status, source, updated_at)
+				VALUES(?,?,?,?,?,'auto','objective',?)`, subID, q.ID, q.Type, q.Score, sc, now)
+		}
+	}
+	s.recomputeLocked(subID, paper)
+	for _, j := range jobs {
+		s.enqueueRun(j)
+	}
+	_ = isNew
+	_ = auto
+	return revision, submittedAt, nil
+}
+
+// StudentStatus 学生端轻量轮询：登录态、考试状态、提交状态。
+type StudentStatus struct {
+	ExamStatus       string `json:"exam_status"`
+	RemainingSeconds int64  `json:"remaining_seconds"`
+	Submitted        bool   `json:"submitted"`
+	Revision         int    `json:"revision"`
+	ServerTime       string `json:"server_time"`
+}
+
+func (s *Service) StudentStatus(examNo string) (*StudentStatus, error) {
+	out := &StudentStatus{ExamStatus: "no_exam", ServerTime: nowStr()}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ex, err := s.currentExamLocked()
+	if err == nil {
+		ex.fillComputed()
+		switch ex.Status {
+		case "running":
+			out.ExamStatus = "running"
+			out.RemainingSeconds = ex.RemainingSeconds
+		case "ended":
+			out.ExamStatus = "ended"
+		default:
+			out.ExamStatus = "ready"
+		}
+		var status string
+		var rev int
+		if err := s.db.QueryRow(`SELECT status, revision FROM submissions WHERE exam_id=? AND exam_no=?`, ex.ID, examNo).Scan(&status, &rev); err == nil {
+			out.Submitted = status == "submitted"
+			out.Revision = rev
+		}
+	}
+	return out, nil
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	var b [20]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	if neg {
+		i--
+		b[i] = '-'
+	}
+	return string(b[i:])
+}

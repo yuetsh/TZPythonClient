@@ -1,0 +1,87 @@
+{
+  "title": "台州市中职Python技能测试｜模拟测试卷（一）",
+  "duration_min": 60,
+  "room_id": "",
+  "paper": {
+    "multiple_partial": true,
+    "questions": [
+      {
+        "id": "q1",
+        "type": "single",
+        "stem": "<p>在 Python 中，用于向屏幕<strong>输出</strong>内容的函数是（　　）。</p>",
+        "score": 5,
+        "options": [
+          { "key": "A", "text": "input()" },
+          { "key": "B", "text": "print()" },
+          { "key": "C", "text": "len()" },
+          { "key": "D", "text": "type()" }
+        ],
+        "answer": ["B"]
+      },
+      {
+        "id": "q2",
+        "type": "multiple",
+        "stem": "<p>下列选项中，属于 Python <strong>合法变量名</strong>的是（多选）。</p><ul><li>变量名只能由字母、数字、下划线组成，且不能以数字开头</li><li>不能使用 Python 关键字（如 <code>class</code>、<code>if</code>）</li></ul>",
+        "score": 10,
+        "options": [
+          { "key": "A", "text": "student_name" },
+          { "key": "B", "text": "2score" },
+          { "key": "C", "text": "_total" },
+          { "key": "D", "text": "class" }
+        ],
+        "answer": ["A", "C"]
+      },
+      {
+        "id": "q3",
+        "type": "judge",
+        "stem": "<p>判断：Python 使用<strong>缩进</strong>表示代码块，<code>if</code>、<code>for</code>、<code>def</code> 等语句行末需要加冒号。</p>",
+        "score": 5,
+        "answer": true
+      },
+      {
+        "id": "q4",
+        "type": "blank",
+        "stem": "<p>阅读下面代码，第 1 空填写程序的输出结果；第 2 空填写把字符串 <code>\"18\"</code> 转换为整数应使用的函数。</p>",
+        "score": 10,
+        "code_template": "result = 10 // 3\nprint({{1}})\nage = {{2}}(\"18\")",
+        "blanks": [
+          { "accept": ["3"], "ignore_case": true },
+          { "accept": ["int", "int()"], "ignore_case": true }
+        ]
+      },
+      {
+        "id": "q5",
+        "type": "program",
+        "stem": "<p>编写程序：从键盘读入<strong>两个整数</strong>（同一行，用一个空格分隔），输出它们的和。</p><p><strong>输入样例：</strong></p><pre><code>12 30</code></pre><p><strong>输出样例：</strong></p><pre><code>42</code></pre><p>提示：可使用 <code>map(int, input().split())</code> 读取一行中的两个整数。</p>",
+        "score": 20,
+        "language": "python",
+        "starter_code": "# 读入两个整数并输出它们的和\n",
+        "run_input": "12 30\n",
+        "time_limit_ms": 2000,
+        "reference": "a, b = map(int, input().split())\nprint(a + b)\n"
+      },
+      {
+        "id": "q6",
+        "type": "program",
+        "stem": "<p>编写程序：从键盘读入一个正整数 <code>n</code>，计算并输出 <code>1 + 2 + 3 + ... + n</code> 的结果。</p><p><strong>输入样例：</strong></p><pre><code>100</code></pre><p><strong>输出样例：</strong></p><pre><code>5050</code></pre>",
+        "score": 20,
+        "language": "python",
+        "starter_code": "n = int(input())\n",
+        "run_input": "100\n",
+        "time_limit_ms": 2000,
+        "reference": "n = int(input())\nprint(n * (n + 1) // 2)\n"
+      },
+      {
+        "id": "q7",
+        "type": "program",
+        "stem": "<p>编写程序：第一行输入一个正整数 <code>n</code>，第二行输入 <code>n</code> 个整数（用空格分隔）。请输出这 <code>n</code> 个整数中的<strong>最大值</strong>。</p><p><strong>输入样例：</strong></p><pre><code>5\n3 9 2 7 4</code></pre><p><strong>输出样例：</strong></p><pre><code>9</code></pre>",
+        "score": 30,
+        "language": "python",
+        "starter_code": "n = int(input())\nnums = list(map(int, input().split()))\n",
+        "run_input": "5\n3 9 2 7 4\n",
+        "time_limit_ms": 2000,
+        "reference": "n = int(input())\nnums = list(map(int, input().split()))\nprint(max(nums))\n"
+      }
+    ]
+  }
+}

@@ -1,0 +1,208 @@
+# 接口与对接契约
+
+所有 `/api/*` 接口返回统一 JSON 包装：
+
+```json
+{ "code": 0, "message": "ok", "data": {} }
+```
+
+常见错误码：`40001` 参数/业务错误（HTTP 400）、`40100` 未登录（401）、`40101` 会话失效/被踢（401）、`40301` CSRF 校验失败（403）、`40302` 首次初始化非本机请求（403）、`40901` 需先修改初始密码（403）、`40401` 不存在（404）、`50000` 服务器内部错误（500）。
+
+## 1. 认证
+
+- 学生登录后下发 Cookie `sid_student`（Path `/api/student`，8 小时）；同一准考证号再次登录会使旧会话失效（旧请求返回 401/40101）。
+- 管理员登录后下发 Cookie `sid_admin`（Path `/api/admin`，12 小时）。除 `/login` 外，管理端非 GET 请求必须带 `X-CSRF-Token` 请求头（登录或 `/api/admin/me` 返回 `csrf_token`）。
+- 首次启动且没有任何管理员账号时，需要在教师机本机（回环地址或本机网卡地址）调用 `GET /api/admin/setup` 查看状态、`POST /api/admin/setup` 设置第一个管理员账号 `{username, password}`（成功即下发会话 Cookie 并返回 `csrf_token`）；非本机请求返回 403/40302，已有管理员时返回 400/40001。
+- 忘记管理员密码时，在教师机本机调用 `POST /api/admin/recover` `{password}`：把 `admin` 重置为指定新密码（不存在则重建）并自动登录，返回 `{csrf_token, username:"admin"}`；非本机请求返回 403/40302。其他教师账号不受影响。
+- 经 `--reset-admin` 重置的密码首次登录后必须先调用 `POST /api/admin/password` 修改密码，否则除 `/me`、`/password`、`/logout` 外均返回 403/40901。
+- 登录失败限速：同一准考证号或 IP 5 次/5 分钟失败后锁定 5 分钟。
+
+## 2. 学生端接口
+
+| 方法 | 路径 | 请求体 | data |
+|---|---|---|---|
+| POST | `/api/student/login` | `{"exam_no","password"}` | `{"name"}` |
+| POST | `/api/student/logout` | - | - |
+| GET | `/api/student/exam` | - | 考试状态、题目、本人草稿（见下） |
+| PUT | `/api/student/answers` | `{"answers": {题号: 作答}}` | -（整卷覆盖草稿） |
+| POST | `/api/student/submit` | `{"answers": {...}}`，省略 `answers` 时使用已保存草稿；仅允许提交一次 | `{"revision","submitted_at"}` |
+| GET | `/api/student/status` | - | `{"exam_status","remaining_seconds","submitted","revision","server_time"}` |
+
+`GET /api/student/exam` 的 `data` 主要字段：
+
+```json
+{
+  "status": "running",          // no_exam / ready / running / ended
+  "exam_id": "e_xxx",
+  "title": "第一次模拟测试",
+  "duration_min": 30,
+  "remaining_seconds": 1750,
+  "submitted": false,
+  "revision": 0,
+  "answers": {},
+  "questions": [
+    {"id": "q1", "type": "single", "stem": "<p>富文本题干</p>", "score": 5,
+     "options": [{"key": "A", "text": "..."}]},
+    {"id": "q4", "type": "blank", "blank_count": 2, "code_template": "print({{1}})\\nage = {{2}}(\"18\")", "score": 10},
+    {"id": "q5", "type": "program", "language": "python", "score": 30,
+     "starter_code": "...", "time_limit_ms": 4000}
+  ],
+  "student_name": "张三",
+  "exam_no": "S001"
+}
+```
+
+作答题 JSON 格式（`answers[题号]`）：
+
+| 题型 | 格式 |
+|---|---|
+| single | `{"choice":"B"}` |
+| multiple | `{"choices":["A","C"]}` |
+| judge | `{"bool":true}` |
+| blank | `{"blanks":["第一空","第二空"]}` |
+| program | `{"code":"print(1)\n"}` |
+
+说明：`PUT /answers` 与 `POST /submit` 仅在考试进行中且未超过宽限期（30 秒）时允许；每人每场只能提交一次，提交成功后再次调用 `PUT /answers` 或 `POST /submit` 会返回错误（“试卷已提交，不能修改答案” / “试卷已提交，不能重复提交”）。前端提交前会弹出二次确认框。
+
+## 3. 管理端接口
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/admin/setup` | 公开：`{needs_setup, local, default_username}` |
+| POST | `/api/admin/setup` | 公开但仅本机：`{username, password}` 首次初始化管理员，返回 `{csrf_token, username}` 并设置 Cookie |
+| POST | `/api/admin/recover` | 公开但仅本机：`{password}` 找回管理员密码（重置 `admin` 并自动登录），返回 `{csrf_token, username}` 并设置 Cookie |
+| POST | `/api/admin/login` | 登录，返回 `{must_change, csrf_token}` |
+| POST | `/api/admin/logout` | 退出 |
+| GET | `/api/admin/me` | `{username, must_change, csrf_token, app_name}` |
+| POST | `/api/admin/password` | `{old_password, new_password}` |
+| GET | `/api/admin/admins` | 教师/管理员账号列表 `[{username, must_change}]` |
+| POST | `/api/admin/admins` | 批量创建教师账号 `{accounts:[{username,password}]}`（密码留空自动生成，用户名 2-32 位字母数字 `_ . -`），返回 `{created:[{username,password}], errors:[]}` |
+| DELETE | `/api/admin/admins/{username}` | 删除教师账号（不能删除自己或最后一个管理员，删除后其会话失效） |
+| POST | `/api/admin/admins/reset-password` | `{username, password?}` 重置其他教师账号密码（留空自动生成），返回 `{username, password}`，其原有会话失效 |
+| GET | `/api/admin/info` | 服务概览（地址、Python 状态、统计、当前考试） |
+| GET/POST | `/api/admin/settings` | `{room_id, enforce_room, python_path}` |
+| POST | `/api/admin/settings/backup` | `{"path"}` |
+| GET/POST | `/api/admin/classes` | 列表 / `{"name"}` 新增 |
+| PUT/DELETE | `/api/admin/classes/{id}` | `{"name"}` 重命名 / 删除（有学生引用时拒绝） |
+| GET/POST | `/api/admin/rooms` | 列表 / `{"name","note"}` 新增 |
+| PUT/DELETE | `/api/admin/rooms/{id}` | `{"name","note"}` 重命名 / 删除（有学生引用时拒绝） |
+| GET | `/api/admin/students?q=&class_id=&room_id=` | 名单列表 |
+| POST | `/api/admin/students` | `{exam_no, name, class_id, room_id, status, password?}`，返回 `{"password"}`（新增时生成） |
+| DELETE | `/api/admin/students/{examNo}` | 删除学生 |
+| POST | `/api/admin/students/reset-password` | `{"exam_no"}` → `{"password"}` |
+| POST | `/api/admin/students/import` | multipart：`file`（CSV/JSON，≤10 MB）、`replace=1`，返回 `{imported, errors, sheet}` |
+| GET | `/api/admin/students/password-sheet` | 最近一次导入/重置的密码单 CSV（BOM） |
+| POST | `/api/admin/uploads` | multipart：`file`（png/jpg/gif/webp，≤5 MB）→ `{"url":"/files/<32hex>.<ext>"}` |
+| GET | `/api/admin/exams` | 考试/试卷列表 |
+| POST | `/api/admin/exams` | 新建/保存试卷 `{id?, title, duration_min, room_id, paper}` |
+| GET/DELETE | `/api/admin/exams/{id}` | 详情 / 删除（已有提交时拒绝） |
+| POST | `/api/admin/exams/{id}/start` | 开考（同时仅允许一场 running） |
+| POST | `/api/admin/exams/{id}/end` | 结束考试（自动提交有草稿的未交卷学生） |
+| POST | `/api/admin/exams/{id}/extend` | `{"minutes"}` 延时 |
+| GET | `/api/admin/submissions?exam_id=&status=&q=` | 提交列表；`status` 可为 `pending`（待阅卷/运行中/AI 中）、`graded`、`unsubmitted`（未提交的名单学生） |
+| GET | `/api/admin/submissions/{id}` | 提交详情：答案、`paper`、`scores`、`runs` |
+| POST | `/api/admin/submissions/{id}/grade` | `{"question_id","score","comment"}` 人工评分 |
+| POST | `/api/admin/submissions/{id}/adopt-ai` | `{"question_id"}` 采纳 AI 建议 |
+| GET | `/api/admin/export/submissions.csv?exam_id=` | 导出 CSV（UTF-8 BOM） |
+| GET | `/api/admin/export/submissions.json?exam_id=` | 导出 JSON（`{"exam_id","records":[...]}`，与上报记录同构） |
+| GET/POST | `/api/admin/ai/config` | `{enabled, api_key, base_url, model, timeout_ms, max_concurrency, auto_apply, clear_key?}`；`GET` 返回 `has_key` 与 `api_key_masked` |
+| POST | `/api/admin/ai/test` | 测试 `GET {base_url}/models` |
+| GET/POST | `/api/admin/report/config` | `{enabled, url, token, mode, room_id}`，`mode`: `after_grading`（默认）/ `on_submit` |
+| POST | `/api/admin/report/push` | 立即上报未同步记录，返回 `{count, message}` |
+| GET | `/api/admin/report/logs` | 最近 50 条上报日志 |
+
+### 试卷 `paper` 结构
+
+```json
+{
+  "multiple_partial": true,
+  "questions": [
+    {"id": "q1", "type": "single", "stem": "<p>题干 HTML</p>", "score": 5,
+     "options": [{"key": "A", "text": "..."}, {"key": "B", "text": "..."}], "answer": ["B"]},
+    {"id": "q2", "type": "multiple", "stem": "...", "score": 10,
+     "options": [...], "answer": ["A", "C"]},
+    {"id": "q3", "type": "judge", "stem": "...", "score": 5, "answer": true},
+    {"id": "q4", "type": "blank", "stem": "...", "score": 10, "code_template": "print({{1}})\\nage = {{2}}(\"18\")",
+     "blanks": [{"accept": ["print", "输出"], "ignore_case": true, "trim": true}, {"accept": ["int"]}]},
+    {"id": "q5", "type": "program", "stem": "...", "score": 30, "language": "python",
+     "starter_code": "n = int(input())\n", "run_input": "21\n", "time_limit_ms": 4000,
+     "reference": "print(int(input())*2)"}
+  ]
+}
+```
+
+- `stem` 入库前做白名单清洗：仅保留排版标签；图片只允许 `src` 为 `/files/<32位hex>.(png|jpg|jpeg|gif|webp)`。
+- `multiple_partial=true` 时多选少选（无错选）得一半分，错选 0 分。
+- 代码填空题（`blank`）需提供 `code_template`，用 `{{1}}`、`{{2}}` … 标识第 1、2 空；每个空序号必须恰好出现一次，且数量与 `blanks` 数量一致；学生端会在代码模板的空位直接显示输入框，答案仍按 `{"blanks":[...]}` 提交并逐空比对 `accept`。
+- 程序题 `language` 固定 `python`，`time_limit_ms` 默认 2000，最大 10000。
+
+### 名单导入格式
+
+CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：至少包含 `准考证号,姓名` 两列；如需同时导入班级、机房、密码，可按 `班级,机房,密码` 顺序追加，密码留空默认使用准考证号。JSON 为对象数组，`exam_no`、`name` 必填，`class_name`、`room_id`、`password` 可选：
+
+```json
+[{"exam_no":"S001","name":"张三"}]
+```
+
+`class_name` 按名称匹配班级，不存在自动创建；`room_id` 可填机房名称或机房 ID，不存在自动创建；不填时导入后班级、机房为空，可在学生名单中再编辑补填。导入结果 `sheet` 与密码单只包含本次导入的明文密码（未指定时为准考证号）。
+
+## 4. 数据上报契约（本程序 → 外部中心）
+
+配置 `report.url` 后，程序按 `mode` 选择未同步提交：
+
+- `after_grading`（默认）：仅推送 `grading_status='graded'` 的提交
+- `on_submit`：已提交即推送
+
+每次取最近一场有数据的考试，合成一批 POST JSON：
+
+```json
+{
+  "room_id": "room-1",
+  "exam_id": "e_xxxx",
+  "batch_id": "uuid",
+  "records": [
+    {
+      "client_uuid": "uuid（提交时生成的幂等键）",
+      "revision": 1,
+      "exam_no": "S001",
+      "name": "张三",
+      "class_name": "计算机1班",
+      "room_id": "1号机房",
+      "exam_id": "e_xxxx",
+      "exam_title": "第一次模拟测试",
+      "submitted_at": "2026-12-30T02:00:00Z",
+      "updated_at": "2026-12-30T02:05:00Z",
+      "ip": "192.168.1.20",
+      "ua": "Mozilla/5.0 ...",
+      "answers": { "q1": {"choice":"B"}, "q5": {"code":"..."} },
+      "scores": [
+        {"question_id":"q1","qtype":"single","max_score":5,"score":5,"source":"objective"},
+        {"question_id":"q5","qtype":"program","max_score":30,"score":25,"source":"human",
+         "run_status":"success","stdout":"42\n","stderr":"","comment":"...","model":"deepseek-chat"}
+      ],
+      "total_score": 55
+    }
+  ]
+}
+```
+
+请求头：
+
+- `Content-Type: application/json`
+- `X-Room-Id: <room_id>`（优先 `report.room_id`，其次系统设置的本机房 ID，最后 `"room"`）
+- `token` 非空时：`Authorization: Bearer <token>` 与 `X-Signature: hex(HMAC-SHA256(token, 原始请求体))`
+
+响应约定：
+
+- 返回任意 2xx 视为成功，本程序将本批提交标记 `synced=1` 并写成功日志。
+- 非 2xx 或网络错误：记录 `sync_error` 与失败日志，提交保持未同步，下次定时任务（每 30 秒，`enabled=true` 时）或手动“立即上报”重试。
+- 中心端按 `(room_id, exam_id, exam_no)` 做 upsert，`client_uuid` 用于幂等去重。
+- 失败时不会丢失本地数据；也可随时用“导出成绩 JSON/CSV”离线摆渡。
+
+## 5. DeepSeek AI 阅卷请求
+
+- 接口：`POST {base_url}/chat/completions`，默认 `https://api.deepseek.com`，模型默认 `deepseek-chat`
+- 鉴权：`Authorization: Bearer <api_key>`
+- 请求：`response_format: {"type":"json_object"}`，`temperature: 0.2`；题干清洗为纯文本，附带满分、参考答案/评分要点、程序输入、学生代码、运行 stdout/stderr
+- 响应：解析 `choices[0].message.content` 为 JSON `{score, comment}`；`score` 限制在 `[0, max_score]`
+- 任意失败（未配置 Key、401/429、超时、网络错误、非法 JSON）→ 保持 `pending_grade` 并记录 `ai_error`，不影响考试与人工阅卷

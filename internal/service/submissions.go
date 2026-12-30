@@ -1,0 +1,331 @@
+package service
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+
+	"tzpython/internal/model"
+)
+
+type ScoreRow struct {
+	QuestionID string   `json:"question_id"`
+	QType      string   `json:"qtype"`
+	MaxScore   float64  `json:"max_score"`
+	Score      *float64 `json:"score"`
+	Status     string   `json:"status"`
+	Source     string   `json:"source"`
+	Comment    string   `json:"comment"`
+	Model      string   `json:"model"`
+	AIError    string   `json:"ai_error"`
+	RunStatus  string   `json:"run_status"`
+	UpdatedAt  string   `json:"updated_at"`
+}
+
+type RunRow struct {
+	QuestionID string `json:"question_id"`
+	RunStatus  string `json:"run_status"`
+	ExitCode   int    `json:"exit_code"`
+	Stdout     string `json:"stdout"`
+	Stderr     string `json:"stderr"`
+	DurationMS int    `json:"duration_ms"`
+	RanAt      string `json:"ran_at"`
+}
+
+type SubmissionListItem struct {
+	ID             int64    `json:"id"`
+	ExamID         string   `json:"exam_id"`
+	ExamTitle      string   `json:"exam_title"`
+	ExamNo         string   `json:"exam_no"`
+	Name           string   `json:"name"`
+	ClassName      string   `json:"class_name"`
+	RoomName       string   `json:"room_name"`
+	Status         string   `json:"status"`
+	GradingStatus  string   `json:"grading_status"`
+	TotalScore     *float64 `json:"total_score"`
+	ObjectiveScore *float64 `json:"objective_score"`
+	ProgramScore   *float64 `json:"program_score"`
+	Revision       int      `json:"revision"`
+	SubmittedAt    string   `json:"submitted_at"`
+	UpdatedAt      string   `json:"updated_at"`
+	Synced         bool     `json:"synced"`
+	SyncError      string   `json:"sync_error"`
+}
+
+type SubmissionDetail struct {
+	SubmissionListItem
+	IP         string                     `json:"ip"`
+	UA         string                     `json:"ua"`
+	ClientUUID string                     `json:"client_uuid"`
+	Answers    map[string]json.RawMessage `json:"answers"`
+	Paper      *model.Paper               `json:"paper"`
+	Scores     []ScoreRow                 `json:"scores"`
+	Runs       []RunRow                   `json:"runs"`
+}
+
+func nullFloat(n sql.NullFloat64) *float64 {
+	if !n.Valid {
+		return nil
+	}
+	v := n.Float64
+	return &v
+}
+
+func (s *Service) ListSubmissions(examID, status, q string) ([]SubmissionListItem, error) {
+	sqlStr := `SELECT s.id, s.exam_id, e.title, s.exam_no, COALESCE(st.name,''), COALESCE(c.name,''), COALESCE(r.name,''),
+		s.status, s.grading_status, s.total_score, s.objective_score, s.program_score, s.revision,
+		COALESCE(s.submitted_at,''), s.updated_at, s.synced, s.sync_error
+		FROM submissions s
+		JOIN exams e ON e.id = s.exam_id
+		LEFT JOIN students st ON st.exam_no = s.exam_no
+		LEFT JOIN classes c ON c.id = st.class_id
+		LEFT JOIN rooms r ON r.id = st.room_id
+		WHERE s.status='submitted'`
+	var args []any
+	if examID != "" {
+		sqlStr += ` AND s.exam_id=?`
+		args = append(args, examID)
+	}
+	switch status {
+	case "":
+	case "pending":
+		sqlStr += ` AND s.grading_status IN ('pending_grade','grading')`
+	case "unsubmitted":
+		return s.listDraftStudents(examID, q)
+	default:
+		sqlStr += ` AND s.grading_status=?`
+		args = append(args, status)
+	}
+	if q = strings.TrimSpace(q); q != "" {
+		sqlStr += ` AND (s.exam_no LIKE ? OR COALESCE(st.name,'') LIKE ?)`
+		like := "%" + q + "%"
+		args = append(args, like, like)
+	}
+	sqlStr += ` ORDER BY s.exam_no LIMIT 5000`
+	rows, err := s.db.Query(sqlStr, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SubmissionListItem{}
+	for rows.Next() {
+		it, err := scanSubmissionItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+func scanSubmissionItem(sc interface{ Scan(...any) error }) (SubmissionListItem, error) {
+	var it SubmissionListItem
+	var total, obj, prog sql.NullFloat64
+	var synced int
+	err := sc.Scan(&it.ID, &it.ExamID, &it.ExamTitle, &it.ExamNo, &it.Name, &it.ClassName, &it.RoomName,
+		&it.Status, &it.GradingStatus, &total, &obj, &prog, &it.Revision,
+		&it.SubmittedAt, &it.UpdatedAt, &synced, &it.SyncError)
+	it.TotalScore, it.ObjectiveScore, it.ProgramScore = nullFloat(total), nullFloat(obj), nullFloat(prog)
+	it.Synced = synced == 1
+	return it, err
+}
+
+// listDraftStudents 未提交学生（草稿或从未作答）。
+func (s *Service) listDraftStudents(examID, q string) ([]SubmissionListItem, error) {
+	if examID == "" {
+		if cur := s.CurrentExam(); cur != nil {
+			examID = cur.ID
+		}
+	}
+	if examID == "" {
+		return []SubmissionListItem{}, nil
+	}
+	sqlStr := `SELECT st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,''), s.id, s.status, s.grading_status, s.total_score, s.objective_score, s.program_score, s.revision, s.submitted_at, s.updated_at, s.synced, s.sync_error
+		FROM students st
+		LEFT JOIN classes c ON c.id=st.class_id
+		LEFT JOIN rooms r ON r.id=st.room_id
+		LEFT JOIN submissions s ON s.exam_no=st.exam_no AND s.exam_id=?
+		WHERE (s.id IS NULL OR s.status='draft')`
+	var args []any
+	args = append(args, examID)
+	if q = strings.TrimSpace(q); q != "" {
+		sqlStr += ` AND (st.exam_no LIKE ? OR st.name LIKE ?)`
+		like := "%" + q + "%"
+		args = append(args, like, like)
+	}
+	sqlStr += ` ORDER BY st.exam_no LIMIT 5000`
+	rows, err := s.db.Query(sqlStr, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SubmissionListItem{}
+	for rows.Next() {
+		var it SubmissionListItem
+		var name, cls, room string
+		var id sql.NullInt64
+		var status, gs, subAt, updAt, syncErr sql.NullString
+		var total, obj, prog sql.NullFloat64
+		var rev, synced sql.NullInt64
+		if err := rows.Scan(&it.ExamNo, &name, &cls, &room, &id, &status, &gs, &total, &obj, &prog, &rev, &subAt, &updAt, &synced, &syncErr); err != nil {
+			return nil, err
+		}
+		it.ExamID = examID
+		it.Name, it.ClassName, it.RoomName = name, cls, room
+		it.ID = id.Int64
+		it.Status = "draft"
+		if status.Valid && status.String != "" {
+			it.Status = status.String
+			it.GradingStatus = gs.String
+			it.TotalScore, it.ObjectiveScore, it.ProgramScore = nullFloat(total), nullFloat(obj), nullFloat(prog)
+			it.Revision = int(rev.Int64)
+			it.SubmittedAt = subAt.String
+			it.UpdatedAt = updAt.String
+			it.Synced = synced.Int64 == 1
+			it.SyncError = syncErr.String
+		} else {
+			it.GradingStatus = "none"
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+func (s *Service) loadScores(subID int64) []ScoreRow {
+	rows, err := s.db.Query(`SELECT question_id, qtype, max_score, score, status, source, comment, model, ai_error, run_status, updated_at
+		FROM submission_scores WHERE submission_id=? ORDER BY question_id`, subID)
+	if err != nil {
+		return []ScoreRow{}
+	}
+	defer rows.Close()
+	out := []ScoreRow{}
+	for rows.Next() {
+		var r ScoreRow
+		var sc sql.NullFloat64
+		if err := rows.Scan(&r.QuestionID, &r.QType, &r.MaxScore, &sc, &r.Status, &r.Source, &r.Comment, &r.Model, &r.AIError, &r.RunStatus, &r.UpdatedAt); err == nil {
+			r.Score = nullFloat(sc)
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func (s *Service) loadRuns(subID int64) []RunRow {
+	rows, err := s.db.Query(`SELECT question_id, run_status, COALESCE(exit_code,-1), stdout, stderr, duration_ms, ran_at FROM program_runs WHERE submission_id=? ORDER BY question_id`, subID)
+	if err != nil {
+		return []RunRow{}
+	}
+	defer rows.Close()
+	out := []RunRow{}
+	for rows.Next() {
+		var r RunRow
+		if err := rows.Scan(&r.QuestionID, &r.RunStatus, &r.ExitCode, &r.Stdout, &r.Stderr, &r.DurationMS, &r.RanAt); err == nil {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func (s *Service) GetSubmissionDetail(id int64) (*SubmissionDetail, error) {
+	var d SubmissionDetail
+	var total, obj, prog sql.NullFloat64
+	var synced int
+	var answersJSON string
+	err := s.db.QueryRow(`SELECT s.id, s.exam_id, e.title, s.exam_no, COALESCE(st.name,''), COALESCE(c.name,''), COALESCE(r.name,''),
+		s.status, s.grading_status, s.total_score, s.objective_score, s.program_score, s.revision,
+		COALESCE(s.submitted_at,''), s.updated_at, s.synced, s.sync_error, s.ip, s.ua, s.client_uuid, s.answers_json
+		FROM submissions s JOIN exams e ON e.id=s.exam_id
+		LEFT JOIN students st ON st.exam_no=s.exam_no
+		LEFT JOIN classes c ON c.id=st.class_id
+		LEFT JOIN rooms r ON r.id=st.room_id WHERE s.id=?`, id).
+		Scan(&d.ID, &d.ExamID, &d.ExamTitle, &d.ExamNo, &d.Name, &d.ClassName, &d.RoomName,
+			&d.Status, &d.GradingStatus, &total, &obj, &prog, &d.Revision,
+			&d.SubmittedAt, &d.UpdatedAt, &synced, &d.SyncError, &d.IP, &d.UA, &d.ClientUUID, &answersJSON)
+	if err != nil {
+		return nil, errNotFound
+	}
+	d.TotalScore, d.ObjectiveScore, d.ProgramScore = nullFloat(total), nullFloat(obj), nullFloat(prog)
+	d.Synced = synced == 1
+	d.Answers = map[string]json.RawMessage{}
+	_ = json.Unmarshal([]byte(answersJSON), &d.Answers)
+	var paperJSON string
+	if err := s.db.QueryRow(`SELECT paper_json FROM exams WHERE id=?`, d.ExamID).Scan(&paperJSON); err == nil {
+		d.Paper, _ = model.ParsePaper(paperJSON)
+	}
+	d.Scores = s.loadScores(id)
+	d.Runs = s.loadRuns(id)
+	return &d, nil
+}
+
+// ---------- 上报配置 ----------
+
+type ReportConfig struct {
+	Enabled bool   `json:"enabled"`
+	URL     string `json:"url"`
+	Token   string `json:"token"`
+	Mode    string `json:"mode"` // after_grading / on_submit
+	RoomID  string `json:"room_id"`
+}
+
+func (s *Service) GetReportConfig() ReportConfig {
+	var c ReportConfig
+	if !s.getJSON(settingReport, &c) {
+		c = ReportConfig{}
+	}
+	if c.Mode != "on_submit" {
+		c.Mode = "after_grading"
+	}
+	return c
+}
+
+func (s *Service) SaveReportConfig(c ReportConfig, actor string) error {
+	c.URL = strings.TrimSpace(c.URL)
+	c.Token = strings.TrimSpace(c.Token)
+	c.RoomID = strings.TrimSpace(c.RoomID)
+	if c.URL != "" {
+		u, err := url.Parse(c.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return errors.New("上报地址必须是 http:// 或 https:// 开头的完整 URL")
+		}
+	}
+	if c.Mode != "on_submit" {
+		c.Mode = "after_grading"
+	}
+	if err := s.setJSON(settingReport, c); err != nil {
+		return err
+	}
+	s.Audit(actor, "report_config_save", fmt.Sprintf("enabled=%v mode=%s url=%s", c.Enabled, c.Mode, c.URL))
+	return nil
+}
+
+type ReportLog struct {
+	ID        int64  `json:"id"`
+	Kind      string `json:"kind"`
+	PayloadID string `json:"payload_id"`
+	Count     int    `json:"count"`
+	Status    string `json:"status"`
+	Error     string `json:"error"`
+	CreatedAt string `json:"created_at"`
+}
+
+func (s *Service) ReportLogs(limit int) []ReportLog {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.db.Query(`SELECT id, kind, payload_id, count, status, error, created_at FROM report_logs ORDER BY id DESC LIMIT ?`, limit)
+	if err != nil {
+		return []ReportLog{}
+	}
+	defer rows.Close()
+	out := []ReportLog{}
+	for rows.Next() {
+		var l ReportLog
+		if rows.Scan(&l.ID, &l.Kind, &l.PayloadID, &l.Count, &l.Status, &l.Error, &l.CreatedAt) == nil {
+			out = append(out, l)
+		}
+	}
+	return out
+}

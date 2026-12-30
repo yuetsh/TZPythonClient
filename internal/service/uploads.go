@@ -1,0 +1,67 @@
+package service
+
+import (
+	"database/sql"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+
+	"tzpython/internal/auth"
+)
+
+const maxUploadSize = 5 << 20
+
+var uploadNameRe = regexp.MustCompile(`^[a-f0-9]{32}\.(png|jpg|gif|webp)$`)
+
+var imageMimeExt = map[string]string{
+	"image/png":  "png",
+	"image/jpeg": "jpg",
+	"image/gif":  "gif",
+	"image/webp": "webp",
+}
+
+// SaveUpload 保存题干图片到数据目录 uploads/，返回可访问 URL /files/<name>。
+func (s *Service) SaveUpload(filename string, data []byte) (string, error) {
+	if len(data) == 0 {
+		return "", errors.New("文件为空")
+	}
+	if len(data) > maxUploadSize {
+		return "", errors.New("图片不能超过 5 MB")
+	}
+	mime := http.DetectContentType(data)
+	ext, ok := imageMimeExt[mime]
+	if !ok {
+		return "", errors.New("仅支持 PNG / JPG / GIF / WEBP 图片")
+	}
+	id := auth.RandomToken(16)
+	name := id + "." + ext
+	dir := filepath.Join(s.dataDir, "uploads")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
+		return "", err
+	}
+	_, err := s.db.Exec(`INSERT INTO uploads(id, filename, mime, size, path, created_at) VALUES(?,?,?,?,?,?)`,
+		id, filename, mime, len(data), "uploads/"+name, nowStr())
+	if err != nil {
+		return "", err
+	}
+	return "/files/" + name, nil
+}
+
+var _ = sql.ErrNoRows
+
+// UploadFilePath 校验文件名合法性并返回磁盘路径。
+func (s *Service) UploadFilePath(name string) (string, bool) {
+	if !uploadNameRe.MatchString(name) {
+		return "", false
+	}
+	var rel string
+	if err := s.db.QueryRow(`SELECT path FROM uploads WHERE path=?`, "uploads/"+name).Scan(&rel); err != nil {
+		return "", false
+	}
+	return filepath.Join(s.dataDir, "uploads", name), true
+}

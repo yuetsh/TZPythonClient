@@ -1,0 +1,22 @@
+# 构建产物
+/dist/
+/web/dist/
+/web/node_modules/
+
+# 运行时数据
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# 编辑器与系统文件
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Go 测试与覆盖率
+*.test
+*.out
+coverage.*

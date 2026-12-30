@@ -34,6 +34,7 @@ type ReportRecord struct {
 	ClientUUID  string                     `json:"client_uuid"`
 	Revision    int                        `json:"revision"`
 	ExamNo      string                     `json:"exam_no"`
+	School      string                     `json:"school,omitempty"`
 	Name        string                     `json:"name"`
 	ClassName   string                     `json:"class_name"`
 	RoomID      string                     `json:"room_id"`
@@ -75,7 +76,7 @@ func (s *Service) buildReportRecords(examID string, cfg ReportConfig, onlyUnsync
 		return nil, nil, errNotFound
 	}
 	roomID := s.reportRoomID(cfg)
-	sqlStr := `SELECT s.id, s.client_uuid, s.revision, s.exam_no, COALESCE(st.name,''), COALESCE(c.name,''),
+	sqlStr := `SELECT s.id, s.client_uuid, s.revision, s.exam_no, COALESCE(st.school,''), COALESCE(st.name,''), COALESCE(c.name,''),
 		COALESCE(s.submitted_at,''), s.updated_at, s.ip, s.ua, s.answers_json, COALESCE(s.total_score,0)
 		FROM submissions s
 		LEFT JOIN students st ON st.exam_no = s.exam_no
@@ -93,16 +94,16 @@ func (s *Service) buildReportRecords(examID string, cfg ReportConfig, onlyUnsync
 		return nil, nil, err
 	}
 	type rawSub struct {
-		id                                      int64
-		clientUUID, examNo, name, className     string
-		submittedAt, updatedAt, ip, ua, answers string
-		revision                                int
-		total                                   float64
+		id                                          int64
+		clientUUID, examNo, school, name, className string
+		submittedAt, updatedAt, ip, ua, answers     string
+		revision                                    int
+		total                                       float64
 	}
 	var subs []rawSub
 	for rows.Next() {
 		var r rawSub
-		if err := rows.Scan(&r.id, &r.clientUUID, &r.revision, &r.examNo, &r.name, &r.className,
+		if err := rows.Scan(&r.id, &r.clientUUID, &r.revision, &r.examNo, &r.school, &r.name, &r.className,
 			&r.submittedAt, &r.updatedAt, &r.ip, &r.ua, &r.answers, &r.total); err != nil {
 			rows.Close()
 			return nil, nil, err
@@ -115,7 +116,7 @@ func (s *Service) buildReportRecords(examID string, cfg ReportConfig, onlyUnsync
 	ids := make([]int64, 0, len(subs))
 	for _, r := range subs {
 		rec := ReportRecord{
-			ClientUUID: r.clientUUID, Revision: r.revision, ExamNo: r.examNo, Name: r.name, ClassName: r.className,
+			ClientUUID: r.clientUUID, Revision: r.revision, ExamNo: r.examNo, School: r.school, Name: r.name, ClassName: r.className,
 			RoomID: roomID, ExamID: examID, ExamTitle: title, SubmittedAt: r.submittedAt, UpdatedAt: r.updatedAt,
 			IP: r.ip, UA: r.ua, TotalScore: r.total, Answers: map[string]json.RawMessage{},
 		}

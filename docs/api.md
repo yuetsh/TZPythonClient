@@ -87,7 +87,7 @@
 | GET/POST | `/api/admin/rooms` | 列表 / `{"name","note"}` 新增 |
 | PUT/DELETE | `/api/admin/rooms/{id}` | `{"name","note"}` 重命名 / 删除（有学生引用时拒绝） |
 | GET | `/api/admin/students?q=&class_id=&room_id=` | 名单列表 |
-| POST | `/api/admin/students` | `{exam_no, name, class_id, room_id, status, password?}`，返回 `{"password"}`（新增时生成） |
+| POST | `/api/admin/students` | `{exam_no, school, name, class_id, room_id, status, password?}`，返回 `{"password"}`（新增时生成） |
 | DELETE | `/api/admin/students/{examNo}` | 删除学生 |
 | POST | `/api/admin/students/reset-password` | `{"exam_no"}` → `{"password"}` |
 | POST | `/api/admin/students/import` | multipart：`file`（CSV/JSON，≤10 MB）、`replace=1`，返回 `{imported, errors, sheet}` |
@@ -138,13 +138,13 @@
 
 ### 名单导入格式
 
-CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：至少包含 `准考证号,姓名` 两列；如需同时导入班级、机房、密码，可按 `班级,机房,密码` 顺序追加，密码留空默认使用准考证号。JSON 为对象数组，`exam_no`、`name` 必填，`class_name`、`room_id`、`password` 可选：
+CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表头列名自动映射，任意顺序，可包含 `学校,班级,姓名,准考证号,机房,密码`（英文表头也支持：`school,class_name,name,exam_no,room_id,password`）；至少需要准考证号、姓名。无表头时按旧顺序 `exam_no,name,class_name,room_id,password` 解析；密码留空默认使用准考证号。JSON 为对象数组，`exam_no`、`name` 必填，`school`、`class_name`、`room_id`、`password` 可选：
 
 ```json
-[{"exam_no":"S001","name":"张三"}]
+[{"exam_no":"S001","school":"台州市第一职业技术学校","class_name":"计算机1班","name":"张三"}]
 ```
 
-`class_name` 按名称匹配班级，不存在自动创建；`room_id` 可填机房名称或机房 ID，不存在自动创建；不填时导入后班级、机房为空，可在学生名单中再编辑补填。导入结果 `sheet` 与密码单只包含本次导入的明文密码（未指定时为准考证号）。
+`school` 直接保存学生所属学校；`class_name` 按名称匹配班级，不存在自动创建；`room_id` 可填机房名称或机房 ID，不存在自动创建；不填时导入后班级、机房为空，可在学生名单中再编辑补填。导入结果 `sheet` 与密码单只包含本次导入的明文密码（未指定时为准考证号）。
 
 ## 4. 数据上报契约（本程序 → 外部中心）
 
@@ -165,6 +165,7 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：至少包含
       "client_uuid": "uuid（提交时生成的幂等键）",
       "revision": 1,
       "exam_no": "S001",
+      "school": "台州市第一职业技术学校",
       "name": "张三",
       "class_name": "计算机1班",
       "room_id": "1号机房",

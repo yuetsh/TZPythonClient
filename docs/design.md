@@ -207,6 +207,7 @@ CREATE TABLE rooms (
 -- 学生名单（中心/教师导入的快照）
 CREATE TABLE students (
   exam_no       TEXT PRIMARY KEY,       -- 准考证号（登录名）
+  school        TEXT NOT NULL DEFAULT '', -- 学校
   name          TEXT NOT NULL,
   class_id      TEXT NOT NULL DEFAULT '', -- 关联 classes.id，可空
   room_id       TEXT NOT NULL DEFAULT '', -- 关联 rooms.id，可空
@@ -451,14 +452,15 @@ CREATE TABLE audit_logs (
 
 ### 6.2 名单管理
 
-- 管理台导入 CSV：`exam_no,name,class_name,room_id,password`
+- 管理台导入 CSV：支持按表头映射 `学校,班级,姓名,准考证号,机房,密码`（英文 `school,class_name,name,exam_no,room_id,password`）；无表头按 `exam_no,name,class_name,room_id,password` 解析
+  - `school` 保存学生所属学校（上报时随记录上报）
   - `class_name` 按名称匹配 `classes`，不存在则自动创建
   - `room_id` 列可填机房名称或机房 ID，按 `rooms` 匹配，不存在则自动创建
   - `password` 留空 → 默认使用准考证号作为初始密码
   - 数据库只存 bcrypt 哈希；明文密码单只在导入/重置时生成一次并导出 CSV
 - 支持导入 JSON（字段同上，数组）
 - 导入策略：按 `exam_no` upsert；可勾选“清空后导入”
-- 管理台“基础信息”页可直接新增/重命名/删除班级与机房（被学生引用时禁止删除），学生列表可逐个编辑姓名、班级、机房、状态
+- 管理台“基础信息”页可直接新增/重命名/删除班级与机房（被学生引用时禁止删除），学生列表可逐个编辑学校、姓名、班级、机房、状态
 - 教师机完全离线可用；名单来自中心时，由中心导出文件后人工导入
 - 教师账号：`admins` 表支持多个教师/管理员账号（初始仅 `admin`）；管理台“系统设置 → 教师账号管理”可批量添加（密码留空自动生成）、重置密码、删除；每个教师账号独立会话，同一账号重复登录踢掉旧会话；`--reset-admin` 仅重置 `admin` 账号，不影响其他教师账号
 

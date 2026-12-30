@@ -23,6 +23,7 @@ type OrgItem struct {
 
 type Student struct {
 	ExamNo    string `json:"exam_no"`
+	School    string `json:"school"`
 	Name      string `json:"name"`
 	ClassID   string `json:"class_id"`
 	ClassName string `json:"class_name"`
@@ -34,6 +35,7 @@ type Student struct {
 
 type Credential struct {
 	ExamNo    string `json:"exam_no"`
+	School    string `json:"school"`
 	Name      string `json:"name"`
 	ClassName string `json:"class_name"`
 	RoomName  string `json:"room_name"`
@@ -232,7 +234,7 @@ func (s *Service) resolveRoomByNameOrID(v string) (id string, err error) {
 
 // ---------- 学生 ----------
 
-const studentSelect = `SELECT st.exam_no, st.name, st.class_id, COALESCE(c.name,''), st.room_id, COALESCE(r.name,''), st.status, st.updated_at
+const studentSelect = `SELECT st.exam_no, st.school, st.name, st.class_id, COALESCE(c.name,''), st.room_id, COALESCE(r.name,''), st.status, st.updated_at
 	FROM students st
 	LEFT JOIN classes c ON c.id = st.class_id
 	LEFT JOIN rooms r ON r.id = st.room_id`
@@ -244,7 +246,7 @@ func scanStudents(rows interface {
 	out := []Student{}
 	for rows.Next() {
 		var st Student
-		if err := rows.Scan(&st.ExamNo, &st.Name, &st.ClassID, &st.ClassName, &st.RoomID, &st.RoomName, &st.Status, &st.UpdatedAt); err != nil {
+		if err := rows.Scan(&st.ExamNo, &st.School, &st.Name, &st.ClassID, &st.ClassName, &st.RoomID, &st.RoomName, &st.Status, &st.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, st)
@@ -256,9 +258,9 @@ func (s *Service) ListStudents(q, classID, roomID string) ([]Student, error) {
 	sqlStr := studentSelect + ` WHERE 1=1`
 	var args []any
 	if q = strings.TrimSpace(q); q != "" {
-		sqlStr += ` AND (st.exam_no LIKE ? OR st.name LIKE ?)`
+		sqlStr += ` AND (st.exam_no LIKE ? OR st.name LIKE ? OR st.school LIKE ?)`
 		like := "%" + q + "%"
-		args = append(args, like, like)
+		args = append(args, like, like, like)
 	}
 	if classID != "" {
 		sqlStr += ` AND st.class_id=?`
@@ -280,9 +282,9 @@ func (s *Service) ListStudents(q, classID, roomID string) ([]Student, error) {
 func (s *Service) getStudent(examNo string) (Student, string, error) {
 	var st Student
 	var hash string
-	err := s.db.QueryRow(`SELECT st.exam_no, st.name, st.class_id, COALESCE(c.name,''), st.room_id, COALESCE(r.name,''), st.status, st.updated_at, st.password_hash
+	err := s.db.QueryRow(`SELECT st.exam_no, st.school, st.name, st.class_id, COALESCE(c.name,''), st.room_id, COALESCE(r.name,''), st.status, st.updated_at, st.password_hash
 		FROM students st LEFT JOIN classes c ON c.id=st.class_id LEFT JOIN rooms r ON r.id=st.room_id WHERE st.exam_no=?`, examNo).
-		Scan(&st.ExamNo, &st.Name, &st.ClassID, &st.ClassName, &st.RoomID, &st.RoomName, &st.Status, &st.UpdatedAt, &hash)
+		Scan(&st.ExamNo, &st.School, &st.Name, &st.ClassID, &st.ClassName, &st.RoomID, &st.RoomName, &st.Status, &st.UpdatedAt, &hash)
 	if err != nil {
 		return Student{}, "", err
 	}
@@ -292,6 +294,7 @@ func (s *Service) getStudent(examNo string) (Student, string, error) {
 // StudentInput 新增/编辑学生。Password 仅在新增时可为空（默认使用准考证号）；编辑时忽略。
 type StudentInput struct {
 	ExamNo   string `json:"exam_no"`
+	School   string `json:"school"`
 	Name     string `json:"name"`
 	ClassID  string `json:"class_id"`
 	RoomID   string `json:"room_id"`
@@ -301,6 +304,7 @@ type StudentInput struct {
 
 func (s *Service) SaveStudent(in StudentInput) (password string, err error) {
 	in.ExamNo = strings.TrimSpace(in.ExamNo)
+	in.School = strings.TrimSpace(in.School)
 	in.Name = strings.TrimSpace(in.Name)
 	if in.ExamNo == "" || in.Name == "" {
 		return "", errors.New("准考证号和姓名不能为空")
@@ -338,15 +342,15 @@ func (s *Service) SaveStudent(in StudentInput) (password string, err error) {
 		if herr != nil {
 			return "", herr
 		}
-		_, err = s.db.Exec(`INSERT INTO students(exam_no, name, class_id, room_id, password_hash, status, updated_at) VALUES(?,?,?,?,?,?,?)`,
-			in.ExamNo, in.Name, in.ClassID, in.RoomID, hash, in.Status, now)
+		_, err = s.db.Exec(`INSERT INTO students(exam_no, school, name, class_id, room_id, password_hash, status, updated_at) VALUES(?,?,?,?,?,?,?,?)`,
+			in.ExamNo, in.School, in.Name, in.ClassID, in.RoomID, hash, in.Status, now)
 		if err != nil {
 			return "", err
 		}
 		return password, nil
 	}
-	_, err = s.db.Exec(`UPDATE students SET name=?, class_id=?, room_id=?, status=?, updated_at=? WHERE exam_no=?`,
-		in.Name, in.ClassID, in.RoomID, in.Status, now, in.ExamNo)
+	_, err = s.db.Exec(`UPDATE students SET school=?, name=?, class_id=?, room_id=?, status=?, updated_at=? WHERE exam_no=?`,
+		in.School, in.Name, in.ClassID, in.RoomID, in.Status, now, in.ExamNo)
 	return "", err
 }
 
@@ -398,6 +402,7 @@ func (s *Service) PasswordSheet() []Credential {
 // ImportStudentsJSON 解析 JSON 数组导入。
 type ImportRow struct {
 	ExamNo    string `json:"exam_no"`
+	School    string `json:"school"`
 	Name      string `json:"name"`
 	ClassName string `json:"class_name"`
 	RoomID    string `json:"room_id"` // 机房名称或 ID
@@ -427,6 +432,7 @@ func (s *Service) ImportStudents(rows []ImportRow, replace bool) (imported int, 
 	now := nowStr()
 	for i, r := range rows {
 		r.ExamNo = strings.TrimSpace(r.ExamNo)
+		r.School = strings.TrimSpace(r.School)
 		r.Name = strings.TrimSpace(r.Name)
 		if r.ExamNo == "" || r.Name == "" {
 			errs = append(errs, fmt.Sprintf("第 %d 行：准考证号或姓名为空，已跳过", i+1))
@@ -451,16 +457,16 @@ func (s *Service) ImportStudents(rows []ImportRow, replace bool) (imported int, 
 			errs = append(errs, fmt.Sprintf("第 %d 行：密码处理失败: %v", i+1, e))
 			continue
 		}
-		if _, e = tx.Exec(`INSERT INTO students(exam_no, name, class_id, room_id, password_hash, status, updated_at)
-			VALUES(?,?,?,?,?,'active',?)
-			ON CONFLICT(exam_no) DO UPDATE SET name=excluded.name, class_id=excluded.class_id, room_id=excluded.room_id,
+		if _, e = tx.Exec(`INSERT INTO students(exam_no, school, name, class_id, room_id, password_hash, status, updated_at)
+			VALUES(?,?,?,?,?,?,'active',?)
+			ON CONFLICT(exam_no) DO UPDATE SET school=excluded.school, name=excluded.name, class_id=excluded.class_id, room_id=excluded.room_id,
 			password_hash=excluded.password_hash, status='active', updated_at=excluded.updated_at`,
-			r.ExamNo, r.Name, classID, roomID, hash, now); e != nil {
+			r.ExamNo, r.School, r.Name, classID, roomID, hash, now); e != nil {
 			errs = append(errs, fmt.Sprintf("第 %d 行：写入失败: %v", i+1, e))
 			continue
 		}
 		sheet = append(sheet, Credential{
-			ExamNo: r.ExamNo, Name: r.Name, ClassName: r.ClassName, RoomName: r.RoomID, Password: pw,
+			ExamNo: r.ExamNo, School: r.School, Name: r.Name, ClassName: r.ClassName, RoomName: r.RoomID, Password: pw,
 		})
 		imported++
 	}

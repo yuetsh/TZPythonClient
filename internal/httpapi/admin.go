@@ -317,9 +317,9 @@ func (s *Server) adminPasswordSheet(w http.ResponseWriter, r *http.Request) {
 	var buf bytes.Buffer
 	buf.WriteString("\xef\xbb\xbf")
 	cw := csv.NewWriter(&buf)
-	_ = cw.Write([]string{"准考证号", "姓名", "班级", "机房", "密码"})
+	_ = cw.Write([]string{"学校", "班级", "姓名", "准考证号", "机房", "密码"})
 	for _, c := range sheet {
-		_ = cw.Write([]string{c.ExamNo, c.Name, c.ClassName, c.RoomName, c.Password})
+		_ = cw.Write([]string{c.School, c.ClassName, c.Name, c.ExamNo, c.RoomName, c.Password})
 	}
 	cw.Flush()
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")

@@ -60,7 +60,7 @@
 
       <!-- 筛选 -->
       <div class="toolbar" style="margin-top: 12px">
-        <n-input v-model:value="q" placeholder="搜索准考证号 / 姓名" style="width: 240px" @keyup.enter="loadStudents" />
+        <n-input v-model:value="q" placeholder="搜索学校 / 准考证号 / 姓名" style="width: 240px" @keyup.enter="loadStudents" />
         <n-select v-model:value="filterClass" :options="filterClassOptions" style="width: 170px" @change="loadStudents" />
         <n-select v-model:value="filterRoom" :options="filterRoomOptions" style="width: 170px" @change="loadStudents" />
         <n-button size="small" @click="loadStudents">查询</n-button>
@@ -72,14 +72,15 @@
         <table>
           <thead>
             <tr>
-              <th>准考证号</th><th>姓名</th><th>班级</th><th>机房</th><th>状态</th><th>更新时间</th><th style="width: 210px">操作</th>
+              <th>学校</th><th>班级</th><th>姓名</th><th>准考证号</th><th>机房</th><th>状态</th><th>更新时间</th><th style="width: 210px">操作</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="s in students" :key="s.exam_no">
-              <td class="mono">{{ s.exam_no }}</td>
-              <td>{{ s.name }}</td>
+              <td>{{ s.school || '-' }}</td>
               <td>{{ s.class_name || '-' }}</td>
+              <td>{{ s.name }}</td>
+              <td class="mono">{{ s.exam_no }}</td>
               <td>{{ s.room_name || '-' }}</td>
               <td><n-tag size="small" :type="s.status === 'active' ? 'success' : 'error'" round :bordered="false">{{ s.status === 'active' ? '正常' : '禁用' }}</n-tag></td>
               <td class="muted" style="font-size: 12px">{{ fmtDateTime(s.updated_at) }}</td>
@@ -91,7 +92,7 @@
                 </div>
               </td>
             </tr>
-            <tr v-if="students.length === 0"><td colspan="7" class="empty">暂无学生，请点击“导入名单”或“新增学生”</td></tr>
+            <tr v-if="students.length === 0"><td colspan="8" class="empty">暂无学生，请点击“导入名单”或“新增学生”</td></tr>
           </tbody>
         </table>
       </div>
@@ -105,10 +106,10 @@
       </div>
       <div class="table-wrap" style="max-height: 280px; overflow-y: auto">
         <table>
-          <thead><tr><th>准考证号</th><th>姓名</th><th>班级</th><th>机房</th><th>密码</th></tr></thead>
+          <thead><tr><th>学校</th><th>班级</th><th>姓名</th><th>准考证号</th><th>机房</th><th>密码</th></tr></thead>
           <tbody>
             <tr v-for="c in sheet" :key="c.exam_no + c.password">
-              <td class="mono">{{ c.exam_no }}</td><td>{{ c.name }}</td><td>{{ c.class_name }}</td><td>{{ c.room_name }}</td><td class="mono"><strong>{{ c.password }}</strong></td>
+              <td>{{ c.school || '-' }}</td><td>{{ c.class_name || '-' }}</td><td>{{ c.name }}</td><td class="mono">{{ c.exam_no }}</td><td>{{ c.room_name || '-' }}</td><td class="mono"><strong>{{ c.password }}</strong></td>
             </tr>
           </tbody>
         </table>
@@ -125,6 +126,10 @@
       <div class="form-row">
         <label>准考证号</label>
         <div class="ctl"><n-input v-model:value="editForm.exam_no" :disabled="!editForm.isNew" :maxlength="64" /></div>
+      </div>
+      <div class="form-row">
+        <label>学校</label>
+        <div class="ctl"><n-input v-model:value="editForm.school" :maxlength="100" placeholder="如：台州市第一职业技术学校" /></div>
       </div>
       <div class="form-row">
         <label>姓名</label>
@@ -185,7 +190,7 @@ const importResult = ref<any>(null)
 const showEdit = ref(false)
 const saving = ref(false)
 const editError = ref('')
-const editForm = reactive({ exam_no: '', name: '', class_id: '', room_id: '', password: '', status: 'active', isNew: true })
+const editForm = reactive({ exam_no: '', school: '', name: '', class_id: '', room_id: '', password: '', status: 'active', isNew: true })
 
 const filterClassOptions = computed(() => [
   { label: '全部班级', value: '' },
@@ -298,7 +303,7 @@ function downloadSheet() {
   if (sheet.value.length) {
     downloadCSV(
       '学生密码单.csv',
-      [['准考证号', '姓名', '班级', '机房', '密码'], ...sheet.value.map((c) => [c.exam_no, c.name, c.class_name, c.room_name, c.password])],
+      [['学校', '班级', '姓名', '准考证号', '机房', '密码'], ...sheet.value.map((c) => [c.school || '', c.class_name || '', c.name, c.exam_no, c.room_name || '', c.password])],
     )
   } else {
     window.location.href = '/api/admin/students/password-sheet'
@@ -307,13 +312,13 @@ function downloadSheet() {
 
 function openAdd() {
   editError.value = ''
-  Object.assign(editForm, { exam_no: '', name: '', class_id: '', room_id: '', password: '', status: 'active', isNew: true })
+  Object.assign(editForm, { exam_no: '', school: '', name: '', class_id: '', room_id: '', password: '', status: 'active', isNew: true })
   showEdit.value = true
 }
 
 function openEdit(s: any) {
   editError.value = ''
-  Object.assign(editForm, { exam_no: s.exam_no, name: s.name, class_id: s.class_id || '', room_id: s.room_id || '', password: '', status: s.status || 'active', isNew: false })
+  Object.assign(editForm, { exam_no: s.exam_no, school: s.school || '', name: s.name, class_id: s.class_id || '', room_id: s.room_id || '', password: '', status: s.status || 'active', isNew: false })
   showEdit.value = true
 }
 
@@ -328,6 +333,7 @@ async function saveStudent() {
   try {
     const res = await adminApi<any>('POST', '/api/admin/students', {
       exam_no: editForm.exam_no,
+      school: editForm.school,
       name: editForm.name,
       class_id: editForm.class_id,
       room_id: editForm.room_id,
@@ -338,7 +344,7 @@ async function saveStudent() {
     if (res && res.password) {
       const cls = classes.value.find((c) => c.id === editForm.class_id)?.name || ''
       const room = rooms.value.find((r) => r.id === editForm.room_id)?.name || ''
-      sheet.value = [{ exam_no: editForm.exam_no, name: editForm.name, class_name: cls, room_name: room, password: res.password }, ...sheet.value.filter((c) => c.exam_no !== editForm.exam_no)]
+      sheet.value = [{ exam_no: editForm.exam_no, school: editForm.school, name: editForm.name, class_name: cls, room_name: room, password: res.password }, ...sheet.value.filter((c) => c.exam_no !== editForm.exam_no)]
       fb.ok(`已新增学生 ${editForm.exam_no}（${editForm.name}），初始密码：${res.password}，请及时下载密码单保存。`)
     }
     await loadAll()
@@ -353,7 +359,7 @@ async function resetPw(s: any) {
   if (!(await fb.confirm(`确定重置 ${s.exam_no}（${s.name}）的密码吗？将重置为默认密码（准考证号）。`))) return
   try {
     const res = await adminApi<any>('POST', '/api/admin/students/reset-password', { exam_no: s.exam_no })
-    sheet.value = [{ exam_no: s.exam_no, name: s.name, class_name: s.class_name, room_name: s.room_name, password: res.password }, ...sheet.value.filter((c) => c.exam_no !== s.exam_no)]
+    sheet.value = [{ exam_no: s.exam_no, school: s.school, name: s.name, class_name: s.class_name, room_name: s.room_name, password: res.password }, ...sheet.value.filter((c) => c.exam_no !== s.exam_no)]
     fb.ok(`${s.exam_no}（${s.name}）的密码已重置为：${res.password}，已加入密码单列表，请及时下载保存。`)
   } catch (e: any) {
     fb.error(e.message || '重置失败')

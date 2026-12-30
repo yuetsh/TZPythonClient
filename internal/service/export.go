@@ -95,15 +95,15 @@ func (s *Service) ExportCSV(examID string) ([]byte, error) {
 		return nil, err
 	}
 	type row struct {
-		id                                             int64
-		examNo, name, className, roomName, submittedAt string
-		gradingStatus                                  string
-		answers                                        string
-		revision                                       int
-		total, obj, prog                               *float64
-		synced                                         int
+		id                                                     int64
+		examNo, school, name, className, roomName, submittedAt string
+		gradingStatus                                          string
+		answers                                                string
+		revision                                               int
+		total, obj, prog                                       *float64
+		synced                                                 int
 	}
-	rows, err := s.db.Query(`SELECT s.id, s.exam_no, COALESCE(st.name,''), COALESCE(c.name,''), COALESCE(r.name,''),
+	rows, err := s.db.Query(`SELECT s.id, s.exam_no, COALESCE(st.school,''), COALESCE(st.name,''), COALESCE(c.name,''), COALESCE(r.name,''),
 		COALESCE(s.submitted_at,''), s.grading_status, s.answers_json, s.revision, s.total_score, s.objective_score, s.program_score, s.synced
 		FROM submissions s
 		LEFT JOIN students st ON st.exam_no=s.exam_no
@@ -117,7 +117,7 @@ func (s *Service) ExportCSV(examID string) ([]byte, error) {
 	for rows.Next() {
 		var r row
 		var total, obj, prog sql.NullFloat64
-		if err := rows.Scan(&r.id, &r.examNo, &r.name, &r.className, &r.roomName, &r.submittedAt, &r.gradingStatus,
+		if err := rows.Scan(&r.id, &r.examNo, &r.school, &r.name, &r.className, &r.roomName, &r.submittedAt, &r.gradingStatus,
 			&r.answers, &r.revision, &total, &obj, &prog, &r.synced); err != nil {
 			rows.Close()
 			return nil, err
@@ -130,7 +130,7 @@ func (s *Service) ExportCSV(examID string) ([]byte, error) {
 	var buf bytes.Buffer
 	buf.WriteString("\xef\xbb\xbf")
 	w := csv.NewWriter(&buf)
-	header := []string{"准考证号", "姓名", "班级", "机房", "提交时间", "版本", "总分", "客观题得分", "程序题得分", "阅卷状态", "上报状态"}
+	header := []string{"学校", "班级", "姓名", "准考证号", "机房", "提交时间", "版本", "总分", "客观题得分", "程序题得分", "阅卷状态", "上报状态"}
 	if exam.Paper != nil {
 		for _, q := range exam.Paper.Questions {
 			header = append(header, q.ID+"_得分", q.ID+"_作答")
@@ -148,7 +148,7 @@ func (s *Service) ExportCSV(examID string) ([]byte, error) {
 		if r.synced == 1 {
 			synced = "已上报"
 		}
-		rec := []string{r.examNo, r.name, r.className, r.roomName, r.submittedAt, fmt.Sprintf("%d", r.revision),
+		rec := []string{r.school, r.className, r.name, r.examNo, r.roomName, r.submittedAt, fmt.Sprintf("%d", r.revision),
 			fmtScore(r.total), fmtScore(r.obj), fmtScore(r.prog), r.gradingStatus, synced}
 		scoreMap := map[string]ScoreRow{}
 		for _, sc := range s.loadScores(r.id) {

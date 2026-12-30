@@ -660,7 +660,7 @@ Content-Type: application/json
 - 失败保留 `synced=0`，按指数退避重试（1m/5m/15m/30m，最多可配置）
 - 同一版本重试时 `client_uuid`、`revision` 不变，中心可按 `client_uuid` 或 `(room_id, exam_id, exam_no)` 去重
 - **唯一提交语义**：每人每场只对应中心的一条记录，中心以 `(room_id, exam_id, exam_no)` 为键 **upsert**（按 `revision`/`updated_at` 幂等去重）
-- 可选签名：`X-Signature: hex(HMAC-SHA256(token, rawBody))`
+- 可选签名：`X-Signature: hex(HMAC-SHA256(token, rawBody))`（`tzpythoncenter` 强制要求 `report.token`，留空会返回 401）
 - 上报时机：默认**考试结束后且阅卷完成**再上报；若开启“提交即上报”，提交后即推送该记录
 
 ### 8.3 文件导出（摆渡/兜底）

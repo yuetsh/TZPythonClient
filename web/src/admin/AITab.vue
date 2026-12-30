@@ -34,11 +34,11 @@
       </div>
       <div class="form-row">
         <label>上报地址 URL</label>
-        <div class="ctl"><n-input v-model:value="reportForm.url" placeholder="http://中心服务器/api/room/submissions" /></div>
+        <div class="ctl"><n-input v-model:value="reportForm.url" placeholder="http://中心服务器/api/report" /></div>
       </div>
       <div class="form-row">
-        <label>Token</label>
-        <div class="ctl"><n-input v-model:value="reportForm.token" placeholder="与中心约定的密钥（可留空）" autocomplete="off" /></div>
+        <label>机房上报码</label>
+        <div class="ctl"><n-input v-model:value="reportForm.token" placeholder="在中心「学校与机房」页面生成的上报码" autocomplete="off" /></div>
       </div>
       <div class="form-row">
         <label>上报时机</label>
@@ -47,8 +47,8 @@
         </div>
       </div>
       <div class="form-row">
-        <label>机房标识 RoomID</label>
-        <div class="ctl" style="max-width: 320px"><n-input v-model:value="reportForm.room_id" placeholder="留空则使用系统设置中的本机房 ID，再空则 room" /></div>
+        <label>机房标识（可选）</label>
+        <div class="ctl" style="max-width: 320px"><n-input v-model:value="reportForm.room_id" placeholder="上报到 tzpythoncenter 时可留空，中心按上报码自动识别机房" /></div>
       </div>
       <n-alert v-if="reportMsg" type="success" :bordered="false" :show-icon="false" style="margin-bottom: 12px">{{ reportMsg }}</n-alert>
       <div class="row">

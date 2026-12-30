@@ -190,7 +190,7 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：至少包含
 
 - `Content-Type: application/json`
 - `X-Room-Id: <room_id>`（优先 `report.room_id`，其次系统设置的本机房 ID，最后 `"room"`）
-- `token` 非空时：`Authorization: Bearer <token>` 与 `X-Signature: hex(HMAC-SHA256(token, 原始请求体))`
+- `token` 非空时：`Authorization: Bearer <token>` 与 `X-Signature: hex(HMAC-SHA256(token, 原始请求体))`。注意：上报到 `tzpythoncenter` 时令牌必填（留空会被中心以 401/40100 拒绝），令牌即中心管理台「学校与机房」页面为每个机房生成的「机房上报码」；绑定机房后中心按上报码自动识别机房，教师机可不填 `room_id`。
 
 响应约定：
 

@@ -109,6 +109,7 @@
 | GET/POST | `/api/admin/ai/config` | `{enabled, api_key, base_url, model, timeout_ms, max_concurrency, auto_apply, clear_key?}`；`GET` 返回 `has_key` 与 `api_key_masked` |
 | POST | `/api/admin/ai/test` | 测试 `GET {base_url}/models` |
 | GET/POST | `/api/admin/report/config` | `{enabled, url, token, mode, room_id, school, room_name, teacher_name}`，`mode`: `after_grading`（默认）/ `on_submit`；不填 `token` 时须填 `school`、`room_name`、`teacher_name`。未填写时会自动补齐：学校取学生名单学校，机房名称取“本机房”设置，教师姓名取当前登录账号 |
+| GET | `/api/admin/network/status` | 检测外网连通性，并发探测数据中心 `/api/health` 与 AI 服务 `/models`，返回 `{online, checked_at, targets:[{name, url, ok, latency_ms, error?}]}`，任一可达即 `online=true` |
 | GET | `/api/admin/report/directory` | 从数据中心公开接口 `GET {数据中心根地址}/api/directory` 拉取已登记的学校机房 `{schools, rooms:[{school, room_name}]}`（根地址由 `report.url` 去掉 `/api/report` 得到，未配置时用默认数据中心） |
 | POST | `/api/admin/report/push` | 立即上报未同步记录，返回 `{count, message}` |
 | GET | `/api/admin/report/logs` | 最近 50 条上报日志 |

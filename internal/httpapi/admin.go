@@ -611,6 +611,10 @@ func (s *Server) adminSaveReportConfig(w http.ResponseWriter, r *http.Request) {
 	ok(w, s.svc.GetReportConfig())
 }
 
+func (s *Server) adminNetworkStatus(w http.ResponseWriter, r *http.Request) {
+	ok(w, s.svc.CheckNetwork())
+}
+
 func (s *Server) adminReportDirectory(w http.ResponseWriter, r *http.Request) {
 	d, err := s.svc.PullReportDirectory()
 	if err != nil {

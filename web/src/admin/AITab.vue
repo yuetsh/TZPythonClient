@@ -121,6 +121,7 @@ import { adminApi, fmtDateTime } from '../shared/api'
 import { useFeedback } from '../shared/feedback'
 
 const fb = useFeedback()
+const emit = defineEmits<{ (e: 'network-status', online: boolean): void }>()
 
 type NetTarget = { name: string; url: string; ok: boolean; latency_ms: number; error?: string }
 const net = reactive<{ loading: boolean; online: boolean; checked_at: string; targets: NetTarget[] }>({
@@ -134,9 +135,11 @@ async function checkNetwork() {
     net.online = !!res.online
     net.checked_at = res.checked_at || ''
     net.targets = res.targets || []
+    emit('network-status', net.online)
   } catch (e: any) {
     net.online = false
     net.targets = []
+    emit('network-status', false)
   } finally {
     net.loading = false
   }

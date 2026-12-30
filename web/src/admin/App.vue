@@ -137,7 +137,13 @@
         </div>
         <nav class="a-nav">
           <button v-for="t in tabs" :key="t.key" :class="{ active: tab === t.key }" @click="switchTab(t.key)">
-            {{ t.label }}
+            <span>{{ t.label }}</span>
+            <span
+              v-if="t.key === 'ai' && netOnline !== null"
+              class="nav-net-dot"
+              :class="netOnline ? 'online' : 'offline'"
+              :title="netOnline ? '已连接外网' : '未连接外网'"
+            ></span>
           </button>
         </nav>
         <div class="a-side-foot">
@@ -147,12 +153,15 @@
       </aside>
       <div class="a-main">
         <header class="a-top">
-          <h2>{{ currentTabLabel }}</h2>
+          <h2 style="display: flex; align-items: center; gap: 8px">
+            {{ currentTabLabel }}
+            <span v-if="tab === 'ai' && netOnline !== null" class="badge" :class="netOnline ? 'ok' : 'err'">{{ netOnline ? '已连接外网' : '未连接外网' }}</span>
+          </h2>
           <span class="muted">管理员：{{ me.username }}</span>
         </header>
         <div class="a-content">
           <router-view v-slot="{ Component }">
-            <component :is="Component" :initial-exam-id="gradingExamId" @navigate="switchTab" @goto-grading="gotoGrading" :me="me" @password-changed="fetchMe" />
+            <component :is="Component" :initial-exam-id="gradingExamId" @navigate="switchTab" @goto-grading="gotoGrading" :me="me" @password-changed="fetchMe" @network-status="setNetStatus" />
           </router-view>
         </div>
       </div>
@@ -161,7 +170,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, computed, onMounted } from 'vue'
+import { reactive, ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { adminApi, ApiError, setCsrfToken } from '../shared/api'
 import { adminTabs } from './router'
@@ -187,6 +196,29 @@ const recoverForm = reactive({ password: '', confirm: '' })
 const recoverError = ref('')
 
 const currentTabLabel = computed(() => tabs.find((t) => t.key === tab.value)?.label || '')
+
+// 外网连接状态：显示在「AI阅卷与上报」菜单与标题旁
+const netOnline = ref<boolean | null>(null)
+let netTimer: number | undefined
+function setNetStatus(v: boolean) {
+  netOnline.value = !!v
+}
+async function checkNet() {
+  if (!me.value) return
+  try {
+    const res = await adminApi<any>('GET', '/api/admin/network/status')
+    netOnline.value = !!res.online
+  } catch (e) {
+    netOnline.value = false
+  }
+}
+watch(
+  () => [!!me.value, tab.value] as const,
+  ([loggedIn, cur]) => {
+    if (loggedIn && cur === 'ai') checkNet()
+    if (!loggedIn) netOnline.value = null
+  },
+)
 
 function switchTab(key: string) {
   if (tabs.some((x) => x.key === key)) router.push({ name: key })
@@ -357,6 +389,7 @@ async function doLogout() {
   }
   setCsrfToken('')
   me.value = null
+  netOnline.value = null
   router.push({ name: 'overview' })
   loginMode.value = 'login'
   loginError.value = ''
@@ -368,5 +401,12 @@ onMounted(async () => {
   await fetchMe()
   await loadSetup()
   booted.value = true
+  if (me.value) checkNet()
+  netTimer = window.setInterval(() => {
+    if (me.value && tab.value === 'ai') checkNet()
+  }, 60000)
+})
+onUnmounted(() => {
+  if (netTimer) window.clearInterval(netTimer)
 })
 </script>

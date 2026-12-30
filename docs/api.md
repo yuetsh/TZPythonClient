@@ -109,6 +109,7 @@
 | GET/POST | `/api/admin/ai/config` | `{enabled, api_key, base_url, model, timeout_ms, max_concurrency, auto_apply, clear_key?}`；`GET` 返回 `has_key` 与 `api_key_masked` |
 | POST | `/api/admin/ai/test` | 测试 `GET {base_url}/models` |
 | GET/POST | `/api/admin/report/config` | `{enabled, url, token, mode, room_id, school, room_name, teacher_name}`，`mode`: `after_grading`（默认）/ `on_submit`；不填 `token` 时须填 `school`、`room_name`、`teacher_name`。未填写时会自动补齐：学校取学生名单学校，机房名称取“本机房”设置，教师姓名取当前登录账号 |
+| GET | `/api/admin/report/directory` | 从数据中心公开接口 `GET {数据中心根地址}/api/directory` 拉取已登记的学校机房 `{schools, rooms:[{school, room_name}]}`（根地址由 `report.url` 去掉 `/api/report` 得到，未配置时用默认数据中心） |
 | POST | `/api/admin/report/push` | 立即上报未同步记录，返回 `{count, message}` |
 | GET | `/api/admin/report/logs` | 最近 50 条上报日志 |
 
@@ -204,6 +205,21 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 - 非 2xx 或网络错误：记录 `sync_error` 与失败日志，提交保持未同步，下次定时任务（每 30 秒，`enabled=true` 时）或手动“立即上报”重试。
 - 中心端按 `(room_id, exam_id, exam_no)` 做 upsert，`client_uuid` 用于幂等去重。
 - 失败时不会丢失本地数据；也可随时用“导出成绩 JSON/CSV”离线摆渡。
+
+### 公开目录接口（外部中心 → 教师机）
+
+中心提供无需鉴权的只读接口 `GET /api/directory`，返回已登记（启用中）及历史上报数据中出现的学校机房，供教师机在「AI 阅卷与上报 → 数据上报」中点击“拉取数据中心学校机房”后选择填入学校名称、机房名称：
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "schools": ["台州市第一职业技术学校"],
+    "rooms": [{"school": "台州市第一职业技术学校", "room_name": "1号机房"}]
+  }
+}
+```
 
 ## 5. DeepSeek AI 阅卷请求
 

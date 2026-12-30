@@ -50,10 +50,13 @@ type ReportRecord struct {
 }
 
 type ReportBatch struct {
-	RoomID  string         `json:"room_id"`
-	ExamID  string         `json:"exam_id"`
-	BatchID string         `json:"batch_id"`
-	Records []ReportRecord `json:"records"`
+	RoomID      string         `json:"room_id"`
+	School      string         `json:"school,omitempty"`
+	RoomName    string         `json:"room_name,omitempty"`
+	TeacherName string         `json:"teacher_name,omitempty"`
+	ExamID      string         `json:"exam_id"`
+	BatchID     string         `json:"batch_id"`
+	Records     []ReportRecord `json:"records"`
 }
 
 func (s *Service) reportRoomID(cfg ReportConfig) string {
@@ -177,7 +180,10 @@ func (s *Service) PushNow(manual bool) (int, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	batch := ReportBatch{RoomID: s.reportRoomID(cfg), ExamID: examID, BatchID: auth.NewUUID(), Records: records}
+	batch := ReportBatch{
+		RoomID: s.reportRoomID(cfg), School: cfg.School, RoomName: cfg.RoomName, TeacherName: cfg.TeacherName,
+		ExamID: examID, BatchID: auth.NewUUID(), Records: records,
+	}
 	body, err := json.Marshal(batch)
 	if err != nil {
 		return 0, err

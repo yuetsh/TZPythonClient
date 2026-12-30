@@ -263,11 +263,14 @@ func (s *Service) GetSubmissionDetail(id int64) (*SubmissionDetail, error) {
 // ---------- 上报配置 ----------
 
 type ReportConfig struct {
-	Enabled bool   `json:"enabled"`
-	URL     string `json:"url"`
-	Token   string `json:"token"`
-	Mode    string `json:"mode"` // after_grading / on_submit
-	RoomID  string `json:"room_id"`
+	Enabled     bool   `json:"enabled"`
+	URL         string `json:"url"`
+	Token       string `json:"token"`
+	Mode        string `json:"mode"` // after_grading / on_submit
+	RoomID      string `json:"room_id"`
+	School      string `json:"school"`
+	RoomName    string `json:"room_name"`
+	TeacherName string `json:"teacher_name"`
 }
 
 func (s *Service) GetReportConfig() ReportConfig {
@@ -285,11 +288,17 @@ func (s *Service) SaveReportConfig(c ReportConfig, actor string) error {
 	c.URL = strings.TrimSpace(c.URL)
 	c.Token = strings.TrimSpace(c.Token)
 	c.RoomID = strings.TrimSpace(c.RoomID)
+	c.School = strings.TrimSpace(c.School)
+	c.RoomName = strings.TrimSpace(c.RoomName)
+	c.TeacherName = strings.TrimSpace(c.TeacherName)
 	if c.URL != "" {
 		u, err := url.Parse(c.URL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return errors.New("上报地址必须是 http:// 或 https:// 开头的完整 URL")
 		}
+	}
+	if c.Token == "" && (c.School == "" || c.RoomName == "" || c.TeacherName == "") {
+		return errors.New("请填写学校名称、机房名称和教师姓名")
 	}
 	if c.Mode != "on_submit" {
 		c.Mode = "after_grading"

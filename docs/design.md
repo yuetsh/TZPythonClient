@@ -592,7 +592,7 @@ draft ──(试卷校验通过)──▶ ready ──(教师点“开考”)─
 | GET | `/api/admin/export/submissions.csv` / `.json` | 导出提交 CSV（带 BOM）/ JSON（`exam_id` 可选） |
 | GET/POST | `/api/admin/ai/config` | 读取（Key 掩码）/ 保存 DeepSeek AI 配置（`clear_key` 可清除 Key） |
 | POST | `/api/admin/ai/test` | 测试 DeepSeek Key 连通性（`GET /models`） |
-| GET/POST | `/api/admin/report/config` | 读取 / 保存上报配置（`enabled`、`url`、`token`、`mode`、`room_id`） |
+| GET/POST | `/api/admin/report/config` | 读取 / 保存上报配置（`enabled`、`url`、`token`、`mode`、`room_id`、`school`、`room_name`、`teacher_name`；无 `token` 时后三项必填） |
 | POST | `/api/admin/report/push` | 手动触发上报 |
 | GET | `/api/admin/report/logs` | 最近 50 条上报日志 |
 
@@ -625,12 +625,15 @@ JSON 为同名字段对象数组。
 
 ```
 POST {report.url}
-Authorization: Bearer <report.token>
+Authorization: Bearer <report.token>   （仅令牌方式需要）
 X-Room-Id: <room_id>
 Content-Type: application/json
 
 {
   "room_id": "room-01",
+  "school": "台州市第一职业技术学校",
+  "room_name": "1号机房",
+  "teacher_name": "张老师",
   "exam_id": "2026-final-01",
   "batch_id": "uuid",
   "records": [
@@ -662,7 +665,8 @@ Content-Type: application/json
 - 失败保留 `synced=0`，按指数退避重试（1m/5m/15m/30m，最多可配置）
 - 同一版本重试时 `client_uuid`、`revision` 不变，中心可按 `client_uuid` 或 `(room_id, exam_id, exam_no)` 去重
 - **唯一提交语义**：每人每场只对应中心的一条记录，中心以 `(room_id, exam_id, exam_no)` 为键 **upsert**（按 `revision`/`updated_at` 幂等去重）
-- 可选签名：`X-Signature: hex(HMAC-SHA256(token, rawBody))`（`tzpythoncenter` 强制要求 `report.token`，留空会返回 401）
+- 免上报码：`report.token` 留空时以批次中的 `school` + `room_name` 识别机房、`teacher_name` 记录上报教师，中心首次见到该学校机房时自动登记；三项均不能为空
+- 可选签名：`X-Signature: hex(HMAC-SHA256(token, rawBody))`（仅令牌方式；`tzpythoncenter` 无令牌时不再强制要求 `report.token`）
 - 上报时机：默认**考试结束后且阅卷完成**再上报；若开启“提交即上报”，提交后即推送该记录
 
 ### 8.3 文件导出（摆渡/兜底）

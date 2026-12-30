@@ -33,18 +33,22 @@
         <div class="ctl"><n-checkbox v-model:checked="reportForm.enabled">启用（每 30 秒尝试上报一次未同步数据）</n-checkbox></div>
       </div>
       <div class="form-row">
-        <label>机房上报码</label>
-        <div class="ctl"><n-input v-model:value="reportForm.token" placeholder="在中心「学校与机房」页面生成的上报码" autocomplete="off" /></div>
+        <label>学校名称</label>
+        <div class="ctl" style="max-width: 420px"><n-input v-model:value="reportForm.school" placeholder="例如：台州市第一职业技术学校" /></div>
+      </div>
+      <div class="form-row">
+        <label>机房名称</label>
+        <div class="ctl" style="max-width: 420px"><n-input v-model:value="reportForm.room_name" placeholder="例如：1号机房" /></div>
+      </div>
+      <div class="form-row">
+        <label>教师姓名</label>
+        <div class="ctl" style="max-width: 420px"><n-input v-model:value="reportForm.teacher_name" placeholder="例如：张三" /></div>
       </div>
       <div class="form-row">
         <label>上报时机</label>
         <div class="ctl" style="max-width: 360px">
           <n-select v-model:value="reportForm.mode" :options="reportModeOptions" />
         </div>
-      </div>
-      <div class="form-row">
-        <label>机房标识（可选）</label>
-        <div class="ctl" style="max-width: 320px"><n-input v-model:value="reportForm.room_id" placeholder="上报到 tzpythoncenter 时可留空，中心按上报码自动识别机房" /></div>
       </div>
       <n-alert v-if="reportMsg" type="success" :bordered="false" :show-icon="false" style="margin-bottom: 12px">{{ reportMsg }}</n-alert>
       <div class="row">
@@ -91,7 +95,7 @@ const aiMsgOk = ref(true)
 const aiForm = reactive({ enabled: false, api_key: '', base_url: 'https://api.deepseek.com', model: 'deepseek-chat', timeout_ms: 30000, max_concurrency: 2, auto_apply: false })
 
 const defaultReportURL = 'https://tzpython.xuyue.cc/api/report'
-const reportForm = reactive({ enabled: false, url: defaultReportURL, token: '', mode: 'after_grading', room_id: '' })
+const reportForm = reactive({ enabled: false, url: defaultReportURL, token: '', mode: 'after_grading', room_id: '', school: '', room_name: '', teacher_name: '' })
 const reportModeOptions = [
   { label: '阅卷完成后上报（推荐，成绩完整）', value: 'after_grading' },
   { label: '提交即上报', value: 'on_submit' },
@@ -189,6 +193,9 @@ async function loadReport() {
     reportForm.token = c.token || ''
     reportForm.mode = c.mode || 'after_grading'
     reportForm.room_id = c.room_id || ''
+    reportForm.school = c.school || ''
+    reportForm.room_name = c.room_name || ''
+    reportForm.teacher_name = c.teacher_name || ''
   } catch (e) {
     /* ignore */
   }
@@ -198,12 +205,15 @@ async function saveReport() {
   reportBusy.value = true
   reportMsg.value = ''
   try {
-    const c = await adminApi<any>('POST', '/api/admin/report/config', { ...reportForm })
+    const c = await adminApi<any>('POST', '/api/admin/report/config', { ...reportForm, token: '' })
     reportForm.enabled = !!c.enabled
     reportForm.url = defaultReportURL
     reportForm.token = c.token || ''
     reportForm.mode = c.mode || 'after_grading'
     reportForm.room_id = c.room_id || ''
+    reportForm.school = c.school || ''
+    reportForm.room_name = c.room_name || ''
+    reportForm.teacher_name = c.teacher_name || ''
     reportMsg.value = '上报配置已保存'
   } catch (e: any) {
     fb.error(e.message || '保存失败')

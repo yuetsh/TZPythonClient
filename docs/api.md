@@ -107,7 +107,7 @@
 | GET | `/api/admin/export/submissions.json?exam_id=` | 导出 JSON（`{"exam_id","records":[...]}`，与上报记录同构） |
 | GET/POST | `/api/admin/ai/config` | `{enabled, api_key, base_url, model, timeout_ms, max_concurrency, auto_apply, clear_key?}`；`GET` 返回 `has_key` 与 `api_key_masked` |
 | POST | `/api/admin/ai/test` | 测试 `GET {base_url}/models` |
-| GET/POST | `/api/admin/report/config` | `{enabled, url, token, mode, room_id}`，`mode`: `after_grading`（默认）/ `on_submit` |
+| GET/POST | `/api/admin/report/config` | `{enabled, url, token, mode, room_id, school, room_name, teacher_name}`，`mode`: `after_grading`（默认）/ `on_submit`；不填 `token` 时须填 `school`、`room_name`、`teacher_name` |
 | POST | `/api/admin/report/push` | 立即上报未同步记录，返回 `{count, message}` |
 | GET | `/api/admin/report/logs` | 最近 50 条上报日志 |
 
@@ -158,6 +158,9 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 ```json
 {
   "room_id": "room-1",
+  "school": "台州市第一职业技术学校",
+  "room_name": "1号机房",
+  "teacher_name": "张老师",
   "exam_id": "e_xxxx",
   "batch_id": "uuid",
   "records": [
@@ -191,7 +194,8 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 
 - `Content-Type: application/json`
 - `X-Room-Id: <room_id>`（优先 `report.room_id`，其次系统设置的本机房 ID，最后 `"room"`）
-- `token` 非空时：`Authorization: Bearer <token>` 与 `X-Signature: hex(HMAC-SHA256(token, 原始请求体))`。注意：上报到 `tzpythoncenter` 时令牌必填（留空会被中心以 401/40100 拒绝），令牌即中心管理台「学校与机房」页面为每个机房生成的「机房上报码」；绑定机房后中心按上报码自动识别机房，教师机可不填 `room_id`。
+- **免上报码方式（推荐）**：`token` 留空时，在 `report.school`、`report.room_name`、`report.teacher_name` 填写学校名称、机房名称、教师姓名，程序会随批次发送 `school`、`room_name`、`teacher_name` 字段。中心按「学校 + 机房名称」识别机房，首次上报自动登记，并记录教师姓名与每次上报批次；三项缺一不可。
+- 传统令牌方式（兼容）：`token` 非空时仍发送 `Authorization: Bearer <token>` 与 `X-Signature: hex(HMAC-SHA256(token, 原始请求体))`，中心按令牌绑定的机房识别；令牌可在中心管理台「学校与机房」页面生成。
 
 响应约定：
 

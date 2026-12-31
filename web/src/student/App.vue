@@ -21,15 +21,22 @@
         </div>
         <form @submit.prevent="doLogin">
           <label class="form-label">姓名</label>
-          <n-select
-            v-model:value="login.selectedExamNo"
-            :options="studentSelectOptions"
-            :loading="loadingStudents"
-            :filter="filterStudent"
-            filterable
-            placeholder="请选择你的姓名"
-            :disabled="loggingIn"
-          />
+          <div v-if="loadingStudents" class="name-hint">正在加载学生名单…</div>
+          <div v-else-if="studentTiles.length === 0" class="name-hint">暂无学生名单，请联系监考老师</div>
+          <div v-else class="name-grid">
+            <button
+              v-for="st in studentTiles"
+              :key="st.exam_no"
+              type="button"
+              class="name-chip"
+              :class="{ active: login.selectedExamNo === st.exam_no }"
+              :disabled="loggingIn"
+              @click="login.selectedExamNo = st.exam_no"
+            >
+              <span class="name-main">{{ st.name }}</span>
+              <span v-if="st.extra" class="name-sub">{{ st.extra }}</span>
+            </button>
+          </div>
           <label class="form-label">准考证号</label>
           <n-input v-model:value="login.exam_no" autocomplete="off" placeholder="请输入准考证号" :disabled="loggingIn" @keyup.enter="doLogin" />
           <div v-if="studentLoadError" class="form-hint" style="color: var(--err); margin-top: 6px">{{ studentLoadError }}</div>
@@ -180,22 +187,15 @@ const loginError = ref('')
 const students = ref<any[]>([])
 const loadingStudents = ref(false)
 const studentLoadError = ref('')
-const studentSelectOptions = computed(() => {
+const studentTiles = computed(() => {
   const counts: Record<string, number> = {}
   for (const s of students.value) counts[s.name] = (counts[s.name] || 0) + 1
   return students.value.map((s) => {
     const dup = (counts[s.name] || 0) > 1
-    const extra = dup ? (s.class_name ? `（${s.class_name}）` : `（${s.exam_no}）`) : ''
-    return { label: `${s.name}${extra}`, value: s.exam_no }
+    const extra = dup ? (s.class_name || s.room_name || s.exam_no) : ''
+    return { exam_no: s.exam_no, name: s.name, extra }
   })
 })
-function filterStudent(pattern: string, option: any) {
-  const p = (pattern || '').trim().toLowerCase()
-  if (!p) return true
-  const s = students.value.find((x) => x.exam_no === option.value)
-  if (!s) return true
-  return `${s.name} ${s.class_name || ''} ${s.room_name || ''} ${s.exam_no}`.toLowerCase().includes(p)
-}
 async function loadStudents() {
   loadingStudents.value = true
   try {
@@ -596,6 +596,14 @@ onBeforeUnmount(() => {
 .brand h1 { font-size: 20px; margin: 0 0 6px; line-height: 1.4; }
 .brand .sub { margin: 0; color: var(--muted); font-size: 14px; }
 .form-label { display: block; margin: 12px 0 6px; font-size: 14px; color: #475569; }
+.name-hint { padding: 10px 0; color: var(--muted); font-size: 13px; }
+.name-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; max-height: 250px; overflow-y: auto; padding: 2px; }
+.name-chip { appearance: none; border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 10px 6px; cursor: pointer; text-align: center; color: var(--text); font-size: 15px; line-height: 1.3; font-family: inherit; transition: all .15s; }
+.name-chip:hover:not(:disabled) { border-color: var(--primary); background: #eff6ff; }
+.name-chip.active { border-color: var(--primary); background: var(--primary); color: #fff; box-shadow: 0 0 0 2px rgba(37, 99, 235, .15); }
+.name-chip:disabled { opacity: .6; cursor: not-allowed; }
+.name-chip .name-main { display: block; }
+.name-chip .name-sub { display: block; font-size: 11px; opacity: .75; margin-top: 2px; }
 .foot { margin-top: 18px; color: var(--muted); font-size: 13px; text-align: center; }
 
 .overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, .55); z-index: 100; display: flex; align-items: center; justify-content: center; padding: 20px; }

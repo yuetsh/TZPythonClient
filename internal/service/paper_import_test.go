@@ -159,6 +159,52 @@ func TestImportExamZipMissingImageCleansUploads(t *testing.T) {
 	}
 }
 
+func TestImportExamplePaperZip(t *testing.T) {
+	svc, dir := newImportTestService(t)
+	data, err := os.ReadFile(filepath.Join("..", "..", "examples", "test-paper.zip"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := svc.ImportExamFile("test-paper.zip", data, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.QuestionCount != 6 || e.TotalScore != 100 {
+		t.Fatalf("unexpected exam stats: questions=%d total=%.0f", e.QuestionCount, e.TotalScore)
+	}
+	if uploadCount(t, dir) != 6 {
+		t.Fatalf("expected 6 uploaded images, got %d", uploadCount(t, dir))
+	}
+	for _, q := range e.Paper.Questions {
+		if !strings.Contains(q.Stem, `src="/files/`) {
+			t.Fatalf("question %s missing image url: %s", q.ID, q.Stem)
+		}
+	}
+}
+
+func TestImportExamZipWithoutImages(t *testing.T) {
+	svc, dir := newImportTestService(t)
+	paper := `{
+	  "title": "无图测试卷",
+	  "paper": {
+	    "questions": [
+	      {"id": "q1", "type": "judge", "stem": "<p>Python 使用缩进表示代码块。</p>", "score": 10, "answer": true}
+	    ]
+	  }
+	}`
+	z := makeZip(t, map[string][]byte{"paper.json": []byte(paper)})
+	e, err := svc.ImportExamFile("无图测试卷.zip", z, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Title != "无图测试卷" || e.QuestionCount != 1 || e.TotalScore != 10 {
+		t.Fatalf("unexpected exam: %+v", e)
+	}
+	if uploadCount(t, dir) != 0 {
+		t.Fatalf("expected no uploads, got %d", uploadCount(t, dir))
+	}
+}
+
 func TestImportExamZipValidationErrorCleansUploads(t *testing.T) {
 	svc, dir := newImportTestService(t)
 	png, err := base64.StdEncoding.DecodeString(tinyPNGBase64)

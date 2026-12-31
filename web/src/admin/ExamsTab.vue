@@ -336,19 +336,20 @@
         <span>{{ sessionEndText }}</span>
       </div>
       <div class="muted" style="margin: 4px 0 10px">
-        考生名单（已选 <strong>{{ sessionModal.student_exam_nos.length }}</strong> 人）：只有名单内的学生能看到并参加本场考试
+        考生名单（已选 <strong>{{ sessionModal.student_exam_nos.length }}</strong> 人）：只有名单内的学生能看到并参加本场考试；已提交过本试卷的考生标记“已提交”，默认不选中，如需补考可手动勾选
       </div>
       <div class="row" style="margin-bottom: 8px; flex-wrap: wrap">
         <n-input v-model:value="sessionFilter.q" placeholder="搜索姓名 / 准考证号" clearable style="width: 190px" />
         <n-select v-model:value="sessionFilter.class_id" :options="classFilterOptions" style="width: 150px" />
         <span style="flex: 1"></span>
-        <n-button size="small" @click="selectAllFilteredStudents">全选筛选结果</n-button>
+        <n-button size="small" @click="selectAllFilteredStudents">全选未提交</n-button>
         <n-button size="small" @click="sessionModal.student_exam_nos = []">清空已选</n-button>
       </div>
       <div class="student-pick">
         <n-checkbox-group v-model:value="sessionModal.student_exam_nos">
           <div v-for="st in filteredSessionStudents" :key="st.exam_no" class="pick-row">
             <n-checkbox :value="st.exam_no" :label="`${st.name}（${st.exam_no}）${st.class_name || '无班级'}`" />
+            <span v-if="submittedExamNoSet.has(st.exam_no)" class="muted" style="font-size: 12px; color: #c2410c">已提交</span>
           </div>
           <div v-if="filteredSessionStudents.length === 0" class="muted" style="padding: 12px">没有符合条件的学生</div>
         </n-checkbox-group>
@@ -378,6 +379,8 @@ const exams = ref<any[]>([])
 const classes = ref<any[]>([])
 const students = ref<any[]>([])
 const sessions = ref<any[]>([])
+const submittedExamNos = ref<string[]>([])
+const submittedExamNoSet = computed(() => new Set(submittedExamNos.value))
 const error = ref('')
 const editing = ref(false)
 const saving = ref(false)
@@ -822,26 +825,35 @@ async function pullCenterPaper(p: any) {
   }
 }
 
-function openSessionModal(exam: any, sess?: any) {
+async function loadSubmittedExamNos(examID: string) {
+  try {
+    const list = await adminApi<string[]>('GET', `/api/admin/exams/${encodeURIComponent(examID)}/submitted-exam-nos`)
+    submittedExamNos.value = Array.isArray(list) ? list : []
+  } catch {
+    submittedExamNos.value = []
+  }
+}
+
+async function openSessionModal(exam: any, sess?: any) {
   sessionFilter.q = ''
   sessionFilter.school = defaultSessionSchool()
   sessionFilter.class_id = ''
   if (sess) {
     try {
-      adminApi<any>('GET', `/api/admin/sessions/${sess.id}`).then((full) => {
-        sessionModal.id = full.id
-        sessionModal.exam_id = full.exam_id
-        sessionModal.examTitle = full.exam_title
-        sessionModal.name = full.name || ''
-        sessionModal.room_id = full.room_id || ''
-        const st = new Date(full.start_at)
-        sessionModal.startDate = new Date(st.getFullYear(), st.getMonth(), st.getDate()).getTime()
-        sessionModal.startTime = `${String(st.getHours()).padStart(2, '0')}:${String(st.getMinutes()).padStart(2, '0')}`
-        const ms = new Date(full.end_at).getTime() - st.getTime()
-        sessionModal.duration = Math.max(1, Math.round(ms / 60000) || Number(sessionModal.duration || 60))
-        sessionModal.student_exam_nos = (full.student_exam_nos || []).slice()
-        sessionModal.show = true
-      }).catch((err: any) => fb.error(err.message || '加载场次失败'))
+      const full = await adminApi<any>('GET', `/api/admin/sessions/${sess.id}`)
+      await loadSubmittedExamNos(full.exam_id)
+      sessionModal.id = full.id
+      sessionModal.exam_id = full.exam_id
+      sessionModal.examTitle = full.exam_title
+      sessionModal.name = full.name || ''
+      sessionModal.room_id = full.room_id || ''
+      const st = new Date(full.start_at)
+      sessionModal.startDate = new Date(st.getFullYear(), st.getMonth(), st.getDate()).getTime()
+      sessionModal.startTime = `${String(st.getHours()).padStart(2, '0')}:${String(st.getMinutes()).padStart(2, '0')}`
+      const ms = new Date(full.end_at).getTime() - st.getTime()
+      sessionModal.duration = Math.max(1, Math.round(ms / 60000) || Number(sessionModal.duration || 60))
+      sessionModal.student_exam_nos = (full.student_exam_nos || []).slice()
+      sessionModal.show = true
     } catch (err: any) {
       fb.error(err.message || '加载场次失败')
     }
@@ -858,9 +870,12 @@ function openSessionModal(exam: any, sess?: any) {
   const nowDate = new Date(now)
   sessionModal.startDate = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime()
   sessionModal.startTime = `${String(nowDate.getHours()).padStart(2, '0')}:${String(nowDate.getMinutes()).padStart(2, '0')}`
-  sessionModal.duration = duration
-  // 默认选中当前学校范围内的全部考生，可按需取消请假/不参加的学生
-  sessionModal.student_exam_nos = filteredSessionStudents.value.map((st) => st.exam_no)
+  await loadSubmittedExamNos(exam.id)
+  // 默认选中当前学校范围内、本试卷尚未提交过的考生，可按需取消请假/不参加的学生
+  const submitted = submittedExamNoSet.value
+  sessionModal.student_exam_nos = filteredSessionStudents.value
+    .filter((st) => !submitted.has(st.exam_no))
+    .map((st) => st.exam_no)
   sessionModal.show = true
 }
 
@@ -871,7 +886,11 @@ function defaultSessionSchool() {
 
 function selectAllFilteredStudents() {
   const merged = new Set<string>(sessionModal.student_exam_nos || [])
-  for (const st of filteredSessionStudents.value) merged.add(st.exam_no)
+  const submitted = submittedExamNoSet.value
+  for (const st of filteredSessionStudents.value) {
+    if (submitted.has(st.exam_no)) continue
+    merged.add(st.exam_no)
+  }
   sessionModal.student_exam_nos = Array.from(merged)
 }
 

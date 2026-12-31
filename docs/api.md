@@ -106,6 +106,7 @@
 | GET | `/api/admin/exams/center` | 从数据中心拉取试卷库列表（`GET {中心}/api/papers`，中心地址由上报配置的 URL 推导），返回 `[{id, title, filename, size, updated_at, created_at}]`；中心不支持或不可达返回 400 |
 | POST | `/api/admin/exams/import-center` | `{"id"}`：从数据中心下载该试卷（`GET {中心}/api/papers/{id}/download`，`.json` 或 `.zip`）并走本机导入流程，返回新建的试卷；找不到（404）或下载/导入失败返回 400 |
 | GET/DELETE | `/api/admin/exams/{id}` | 详情 / 删除（已有提交时拒绝） |
+| GET | `/api/admin/exams/{id}/submitted-exam-nos` | 该试卷已有提交记录的考号列表（跨场次），安排场次时已提交考生默认不选中 |
 | GET/POST | `/api/admin/sessions` | 考试场次列表 / 新建场次 `{exam_id, room_id, name, start_at, end_at, student_nos:[...]}`（同机房时间不可重叠，同一考生时间不可重叠，名单不能为空） |
 | GET/PUT/DELETE | `/api/admin/sessions/{id}` | 场次详情 / 修改 / 删除（有提交时拒绝） |
 | POST | `/api/admin/sessions/{id}/end` | 结束场次（自动提交有草稿的未交卷学生） |

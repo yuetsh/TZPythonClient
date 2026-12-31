@@ -199,6 +199,24 @@ func (s *Service) normalizeRoster(in []string) ([]string, error) {
 	return out, nil
 }
 
+// ExamSubmittedExamNos 返回该试卷已有提交记录的考号（跨场次）。
+// 安排新场次时用于默认不选中已考过本试卷的考生，避免同一场次批次误选已考学生。
+func (s *Service) ExamSubmittedExamNos(examID string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT exam_no FROM submissions WHERE exam_id=? AND status='submitted' ORDER BY exam_no`, examID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var no string
+		if err := rows.Scan(&no); err == nil {
+			out = append(out, no)
+		}
+	}
+	return out, rows.Err()
+}
+
 // checkSessionConflicts 检查场次时间窗口是否与同机房场次、同一考生其他场次重叠。
 func (s *Service) checkSessionConflicts(excludeID, roomID, startStr, endStr string, roster []string) error {
 	var name, st, et string

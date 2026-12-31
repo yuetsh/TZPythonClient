@@ -112,6 +112,7 @@ func (s *Server) routes() {
 			r.Get("/exams/center", s.adminCenterPapers)
 			r.Post("/exams/import-center", s.adminImportCenterPaper)
 			r.Post("/exams/{id}/fetch-answers", s.adminFetchExamAnswers)
+			r.Get("/exams/{id}/submitted-exam-nos", s.adminExamSubmittedExamNos)
 			r.Get("/exams/{id}", s.adminGetExam)
 			r.Delete("/exams/{id}", s.adminDeleteExam)
 			r.Get("/sessions", s.adminListSessions)

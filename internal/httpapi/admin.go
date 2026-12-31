@@ -587,6 +587,15 @@ func (s *Server) adminDeleteExam(w http.ResponseWriter, r *http.Request) {
 	ok(w, nil)
 }
 
+func (s *Server) adminExamSubmittedExamNos(w http.ResponseWriter, r *http.Request) {
+	list, err := s.svc.ExamSubmittedExamNos(chi.URLParam(r, "id"))
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	ok(w, list)
+}
+
 func (s *Server) adminListSessions(w http.ResponseWriter, r *http.Request) {
 	list, err := s.svc.ListExamSessions()
 	if err != nil {

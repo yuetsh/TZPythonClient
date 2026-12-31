@@ -161,3 +161,40 @@ func TestReplaceImportSoftDeletesMissingStudents(t *testing.T) {
 		t.Fatalf("export lost name after replace import: %s err=%v", exported, err)
 	}
 }
+
+func TestExamSubmittedExamNos(t *testing.T) {
+	svc, roomID := newSessionTestService(t)
+	exam := newTestExam(t, svc, "已提交考号测试")
+	other := newTestExam(t, svc, "另一张试卷")
+	now := time.Now().UTC()
+	s1, err := svc.CreateExamSession(SessionInput{
+		ExamID: exam.ID, RoomID: roomID("303"), Name: "第一场",
+		StartAt: fmtTime(now.Add(-time.Minute)), EndAt: fmtTime(now.Add(30 * time.Minute)),
+		StudentExamNos: []string{"S001", "S002"},
+	}, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := svc.CreateExamSession(SessionInput{
+		ExamID: other.ID, RoomID: roomID("303"), Name: "另一卷场",
+		StartAt: fmtTime(now.Add(2 * time.Hour)), EndAt: fmtTime(now.Add(3 * time.Hour)),
+		StudentExamNos: []string{"S003"},
+	}, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	answers := map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}
+	if _, _, err := svc.StudentSubmit("S001", answers, "10.0.0.1", "test"); err != nil {
+		t.Fatal(err)
+	}
+	nos, err := svc.ExamSubmittedExamNos(exam.ID)
+	if err != nil || len(nos) != 1 || nos[0] != "S001" {
+		t.Fatalf("submitted exam nos = %v err=%v", nos, err)
+	}
+	otherNos, err := svc.ExamSubmittedExamNos(other.ID)
+	if err != nil || len(otherNos) != 0 {
+		t.Fatalf("other exam submitted nos = %v err=%v", otherNos, err)
+	}
+	_ = s1
+	_ = s2
+}

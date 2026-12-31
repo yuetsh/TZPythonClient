@@ -34,9 +34,9 @@ func TestReportInfoDefaults(t *testing.T) {
 	if err := svc.UpdateGeneralSettings("r1", "", false, ""); err != nil {
 		t.Fatal(err)
 	}
-	school, room, teacher := svc.ReportInfoDefaults("teacher01")
-	if school != "测试学校" || room != "1号机房" || teacher != "teacher01" {
-		t.Fatalf("defaults = %q %q %q", school, room, teacher)
+	school, room := svc.ReportInfoDefaults()
+	if school != "测试学校" || room != "1号机房" {
+		t.Fatalf("defaults = %q %q", school, room)
 	}
 
 	// 配置为空时保存自动补齐
@@ -45,16 +45,16 @@ func TestReportInfoDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved := svc.GetReportConfig()
-	if saved.School != "测试学校" || saved.RoomName != "1号机房" || saved.TeacherName != "teacher01" {
+	if saved.School != "测试学校" || saved.RoomName != "1号机房" {
 		t.Fatalf("saved = %+v", saved)
 	}
 	// 已填写的值不被覆盖
-	cfg2 := ReportConfig{Enabled: true, URL: "https://example.com/api/report", School: "指定学校", RoomName: "指定机房", TeacherName: "张老师"}
+	cfg2 := ReportConfig{Enabled: true, URL: "https://example.com/api/report", School: "指定学校", RoomName: "指定机房"}
 	if err := svc.SaveReportConfig(cfg2, "teacher01"); err != nil {
 		t.Fatal(err)
 	}
 	saved = svc.GetReportConfig()
-	if saved.School != "指定学校" || saved.RoomName != "指定机房" || saved.TeacherName != "张老师" {
+	if saved.School != "指定学校" || saved.RoomName != "指定机房" {
 		t.Fatalf("explicit values overwritten: %+v", saved)
 	}
 }

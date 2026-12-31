@@ -267,10 +267,9 @@ type ReportConfig struct {
 	URL         string `json:"url"`
 	Token       string `json:"token"`
 	Mode        string `json:"mode"` // after_grading / on_submit
-	RoomID      string `json:"room_id"`
-	School      string `json:"school"`
-	RoomName    string `json:"room_name"`
-	TeacherName string `json:"teacher_name"`
+	RoomID   string `json:"room_id"`
+	School   string `json:"school"`
+	RoomName string `json:"room_name"`
 }
 
 func (s *Service) GetReportConfig() ReportConfig {
@@ -285,9 +284,8 @@ func (s *Service) GetReportConfig() ReportConfig {
 }
 
 // ReportInfoDefaults 从本机现有数据推断上报身份信息：
-// 学校取当前机房（或全部）学生名单中的学校，机房名称取“本机房”设置，教师姓名取当前登录账号。
-func (s *Service) ReportInfoDefaults(actor string) (school, roomName, teacherName string) {
-	teacherName = strings.TrimSpace(actor)
+// 学校取当前机房（或全部）学生名单中的学校，机房名称取“本机房”设置。
+func (s *Service) ReportInfoDefaults() (school, roomName string) {
 	gs := s.GetGeneralSettings()
 	school = strings.TrimSpace(gs.School)
 	roomID := strings.TrimSpace(gs.RoomID)
@@ -322,42 +320,35 @@ func (s *Service) ReportInfoDefaults(actor string) (school, roomName, teacherNam
 			}
 		}
 	}
-	if teacherName == "" {
-		_ = s.db.QueryRow(`SELECT username FROM admins ORDER BY CASE WHEN username='admin' THEN 1 ELSE 0 END, username LIMIT 1`).Scan(&teacherName)
-	}
-	return school, roomName, teacherName
+	return school, roomName
 }
 
-// FillReportDefaults 为上报配置中未填写的学校、机房名称、教师姓名补上本机默认值。
-func (s *Service) FillReportDefaults(c *ReportConfig, actor string) {
-	school, roomName, teacher := s.ReportInfoDefaults(actor)
+// FillReportDefaults 为上报配置中未填写的学校、机房名称补上本机默认值。
+func (s *Service) FillReportDefaults(c *ReportConfig) {
+	school, roomName := s.ReportInfoDefaults()
 	if strings.TrimSpace(c.School) == "" {
 		c.School = school
 	}
 	if strings.TrimSpace(c.RoomName) == "" {
 		c.RoomName = roomName
 	}
-	if strings.TrimSpace(c.TeacherName) == "" {
-		c.TeacherName = teacher
-	}
 }
 
 func (s *Service) SaveReportConfig(c ReportConfig, actor string) error {
-	s.FillReportDefaults(&c, actor)
+	s.FillReportDefaults(&c)
 	c.URL = strings.TrimSpace(c.URL)
 	c.Token = strings.TrimSpace(c.Token)
 	c.RoomID = strings.TrimSpace(c.RoomID)
 	c.School = strings.TrimSpace(c.School)
 	c.RoomName = strings.TrimSpace(c.RoomName)
-	c.TeacherName = strings.TrimSpace(c.TeacherName)
 	if c.URL != "" {
 		u, err := url.Parse(c.URL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return errors.New("上报地址必须是 http:// 或 https:// 开头的完整 URL")
 		}
 	}
-	if c.Token == "" && (c.School == "" || c.RoomName == "" || c.TeacherName == "") {
-		return errors.New("请填写学校名称、机房名称和教师姓名")
+	if c.Token == "" && (c.School == "" || c.RoomName == "") {
+		return errors.New("请填写学校名称和机房名称")
 	}
 	if c.Mode != "on_submit" {
 		c.Mode = "after_grading"

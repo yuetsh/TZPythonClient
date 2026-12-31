@@ -60,13 +60,6 @@
         </div>
       </div>
       <div class="form-row">
-        <label>教师姓名</label>
-        <div class="ctl" style="max-width: 420px">
-          <n-input v-model:value="reportForm.teacher_name" placeholder="例如：张三" />
-          <div class="form-hint">默认当前登录教师账号，可修改为真实姓名</div>
-        </div>
-      </div>
-      <div class="form-row">
         <label>上报时机</label>
         <div class="ctl" style="max-width: 360px">
           <n-select v-model:value="reportForm.mode" :options="reportModeOptions" />
@@ -140,7 +133,7 @@ const aiMsgOk = ref(true)
 const aiForm = reactive({ enabled: false, api_key: '', base_url: 'https://api.deepseek.com', model: 'deepseek-chat', timeout_ms: 30000, max_concurrency: 2, auto_apply: false })
 
 const defaultReportURL = 'https://tzpython.xuyue.cc/api/report'
-const reportForm = reactive({ enabled: false, url: defaultReportURL, token: '', mode: 'after_grading', room_id: '', school: '', room_name: '', teacher_name: '' })
+const reportForm = reactive({ enabled: false, url: defaultReportURL, token: '', mode: 'after_grading', room_id: '', school: '', room_name: '' })
 const reportModeOptions = [
   { label: '阅卷完成后上报（推荐，成绩完整）', value: 'after_grading' },
   { label: '提交即上报', value: 'on_submit' },
@@ -240,7 +233,6 @@ async function loadReport() {
     reportForm.room_id = c.room_id || ''
     reportForm.school = c.school || ''
     reportForm.room_name = c.room_name || ''
-    reportForm.teacher_name = c.teacher_name || ''
   } catch (e) {
     /* ignore */
   }
@@ -258,7 +250,6 @@ async function saveReport() {
     reportForm.room_id = c.room_id || ''
     reportForm.school = c.school || ''
     reportForm.room_name = c.room_name || ''
-    reportForm.teacher_name = c.teacher_name || ''
     reportMsg.value = '上报配置已保存'
   } catch (e: any) {
     fb.error(e.message || '保存失败')

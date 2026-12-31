@@ -83,7 +83,7 @@ func TestReportInfoDefaultsUsesMachineSchool(t *testing.T) {
 	if err := svc.UpdateGeneralSettings("r1", "本机设置学校", false, ""); err != nil {
 		t.Fatal(err)
 	}
-	school, room, _ := svc.ReportInfoDefaults("teacher01")
+	school, room := svc.ReportInfoDefaults()
 	if school != "本机设置学校" || room != "1号机房" {
 		t.Fatalf("defaults = %q %q", school, room)
 	}

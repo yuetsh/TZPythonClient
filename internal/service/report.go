@@ -51,11 +51,10 @@ type ReportRecord struct {
 }
 
 type ReportBatch struct {
-	RoomID      string         `json:"room_id"`
-	School      string         `json:"school,omitempty"`
-	RoomName    string         `json:"room_name,omitempty"`
-	TeacherName string         `json:"teacher_name,omitempty"`
-	ExamID      string         `json:"exam_id"`
+	RoomID   string         `json:"room_id"`
+	School   string         `json:"school,omitempty"`
+	RoomName string         `json:"room_name,omitempty"`
+	ExamID   string         `json:"exam_id"`
 	BatchID     string         `json:"batch_id"`
 	Records     []ReportRecord `json:"records"`
 }
@@ -165,7 +164,7 @@ func (s *Service) PushNow(manual bool) (int, error) {
 	if strings.TrimSpace(cfg.URL) == "" {
 		return 0, errors.New("未配置上报地址")
 	}
-	s.FillReportDefaults(&cfg, "")
+	s.FillReportDefaults(&cfg)
 	var examID string
 	q := `SELECT exam_id FROM submissions WHERE status='submitted' AND synced=0`
 	if cfg.Mode != "on_submit" {
@@ -183,7 +182,7 @@ func (s *Service) PushNow(manual bool) (int, error) {
 		return 0, nil
 	}
 	batch := ReportBatch{
-		RoomID: s.reportRoomID(cfg), School: cfg.School, RoomName: cfg.RoomName, TeacherName: cfg.TeacherName,
+		RoomID: s.reportRoomID(cfg), School: cfg.School, RoomName: cfg.RoomName,
 		ExamID: examID, BatchID: auth.NewUUID(), Records: records,
 	}
 	body, err := json.Marshal(batch)

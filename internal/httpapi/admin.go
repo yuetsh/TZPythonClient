@@ -589,7 +589,7 @@ func (s *Server) adminTestAI(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminGetReportConfig(w http.ResponseWriter, r *http.Request) {
 	c := s.svc.GetReportConfig()
-	s.svc.FillReportDefaults(&c, subjectOf(r))
+	s.svc.FillReportDefaults(&c)
 	ok(w, c)
 }
 

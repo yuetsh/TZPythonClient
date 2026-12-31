@@ -61,7 +61,7 @@ func TestPullReportDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := New(db, dir, "test", nil)
-	if err := svc.SaveReportConfig(ReportConfig{Enabled: true, URL: srv.URL + "/api/report", School: "x", RoomName: "y", TeacherName: "z"}, "teacher"); err != nil {
+	if err := svc.SaveReportConfig(ReportConfig{Enabled: true, URL: srv.URL + "/api/report", School: "x", RoomName: "y"}, "teacher"); err != nil {
 		t.Fatal(err)
 	}
 	got, err := svc.PullReportDirectory()

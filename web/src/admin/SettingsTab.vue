@@ -10,10 +10,9 @@
       <div class="form-row">
         <label>本机学校</label>
         <div class="ctl" style="max-width: 380px">
-          <n-select v-if="netOnline !== false" v-model:value="form.school" :options="schoolOptions" filterable tag placeholder="选择或输入学校名称" />
-          <n-input v-else v-model:value="form.school" :maxlength="100" placeholder="请输入学校名称" />
+          <n-select v-model:value="form.school" :options="schoolOptions" filterable tag placeholder="选择或输入学校名称" />
           <div class="form-hint">
-            用于数据上报默认学校；{{ netOnline === false ? '当前无网络，可直接手动填写学校与机房' : '联网时可通过右上角按钮从数据中心下拉选择' }}
+            用于数据上报默认学校；可通过右上角按钮从数据中心下拉选择
           </div>
         </div>
       </div>
@@ -21,14 +20,13 @@
         <label>本机房</label>
         <div class="ctl" style="max-width: 380px">
           <n-select
-            v-if="netOnline !== false"
             v-model:value="form.room_name"
             :options="roomOptions"
             :disabled="!form.school"
             filterable
-            placeholder="从数据中心选择机房"
+            tag
+            placeholder="选择或输入机房名称"
           />
-          <n-input v-else v-model:value="form.room_name" :maxlength="64" placeholder="请输入机房名称" />
         </div>
       </div>
       <div class="form-row">
@@ -198,7 +196,6 @@ const emit = defineEmits<{ (e: 'password-changed'): void; (e: 'machine-changed')
 const localSchools = ref<string[]>([])
 const centerSchools = ref<string[]>([])
 const centerRooms = ref<{ school: string; room_name: string }[]>([])
-const netOnline = ref<boolean | null>(null)
 const schoolOptions = computed(() => {
   const set = new Set<string>()
   const base = centerSchools.value.length ? centerSchools.value : localSchools.value
@@ -245,24 +242,20 @@ const clearBusy = ref(false)
 
 async function load() {
   try {
-    const [s, inf, as, opts, net] = await Promise.all([
+    const [s, inf, as, opts] = await Promise.all([
       adminApi<any>('GET', '/api/admin/settings'),
       adminApi<any>('GET', '/api/admin/info'),
       adminApi<any[]>('GET', '/api/admin/admins'),
       adminApi<any>('GET', '/api/admin/machine/options'),
-      adminApi<any>('GET', '/api/admin/network/status').catch(() => null),
     ])
-    if (net) netOnline.value = !!net.online
     centerSchools.value = []
     centerRooms.value = []
-    if (netOnline.value) {
-      try {
-        const d = await adminApi<any>('GET', '/api/admin/report/directory')
-        centerSchools.value = Array.isArray(d.schools) ? d.schools : []
-        centerRooms.value = Array.isArray(d.rooms) ? d.rooms : []
-      } catch (e) {
-        /* 拉取失败时回退本机数据 */
-      }
+    try {
+      const d = await adminApi<any>('GET', '/api/admin/report/directory')
+      centerSchools.value = Array.isArray(d.schools) ? d.schools : []
+      centerRooms.value = Array.isArray(d.rooms) ? d.rooms : []
+    } catch (e) {
+      /* 拉取失败时回退本机数据 */
     }
     info.value = inf
     admins.value = as

@@ -10,7 +10,7 @@
     @update:show="onShowChange"
   >
     <div class="form-hint" style="margin-bottom: 12px; line-height: 1.7">
-      选择本机所在的学校和机房（必填），用于数据上报和考试归属。有网络时从数据中心下拉选择；没有网络时直接填写学校与机房名称。
+      选择本机所在的学校和机房（必填），用于数据上报和考试归属。从数据中心下拉选择学校与机房。
     </div>
 
     <div class="row" style="align-items: center; flex-wrap: wrap; margin-bottom: 14px">
@@ -22,33 +22,31 @@
       <label>学校名称</label>
       <div class="ctl" style="max-width: 380px">
         <n-select
-          v-if="isOnline"
           v-model:value="school"
           :options="schoolOptions"
           :loading="loadingOptions"
           filterable
-          placeholder="从数据中心选择学校"
+          tag
+          placeholder="从数据中心选择或输入学校"
         />
-        <n-input v-else v-model:value="school" :maxlength="100" placeholder="请输入学校名称" />
       </div>
     </div>
     <div class="form-row">
       <label>机房名称</label>
       <div class="ctl" style="max-width: 380px">
         <n-select
-          v-if="isOnline"
           v-model:value="roomName"
           :options="roomOptions"
           :loading="loadingOptions"
           :disabled="!school"
           filterable
-          placeholder="从数据中心选择机房"
+          tag
+          placeholder="从数据中心选择或输入机房"
         />
-        <n-input v-else v-model:value="roomName" :maxlength="64" placeholder="请输入机房名称" />
       </div>
     </div>
     <div class="form-hint" v-if="!hasLocalData" style="margin-bottom: 8px">
-      本机还没有导入学生名单或机房数据，可直接手动输入，或联网后从数据中心拉取；保存后会同步创建机房。
+      本机还没有学生名单或机房数据，可从数据中心选择或直接输入学校与机房名称；保存后会同步创建机房。
     </div>
     <n-alert v-if="error" type="error" :bordered="false" :show-icon="false" style="margin-top: 10px">{{ error }}</n-alert>
 
@@ -87,13 +85,11 @@ const centerRooms = ref<DirRoom[]>([])
 const school = ref<string | null>(null)
 const roomName = ref<string | null>(null)
 
-// checking / online / offline / failed
-const netState = ref<'checking' | 'online' | 'offline' | 'failed'>('checking')
+// checking / online / failed
+const netState = ref<'checking' | 'online' | 'failed'>('checking')
 const netError = ref('')
 
-const isOnline = computed(() => netState.value === 'online')
-
-// 有网络时学校/机房来自数据中心目录；选择学校后机房只列该校的机房。
+// 学校/机房来自数据中心目录；选择学校后机房只列该校的机房。
 const schoolOptions = computed(() => {
   const set = new Set<string>()
   for (const s of centerSchools.value) {
@@ -123,17 +119,15 @@ const hasLocalData = computed(() => localSchools.value.length > 0 || localRooms.
 
 const netBadgeClass = computed(() => {
   if (netState.value === 'online') return 'ok'
-  if (netState.value === 'offline' || netState.value === 'failed') return 'err'
+  if (netState.value === 'failed') return 'err'
   return 'info'
 })
 const netBadgeText = computed(() => {
   switch (netState.value) {
     case 'checking':
-      return '正在检测外网连接…'
+      return '正在从数据中心拉取学校与机房…'
     case 'online':
       return `已连接外网，已从数据中心拉取 ${centerSchools.value.length} 所学校、${centerRooms.value.length} 个机房`
-    case 'offline':
-      return '未连接外网，仅使用本地数据，可手动输入'
     case 'failed':
       return `外网已连接，但拉取数据中心失败：${netError.value || '未知错误'}`
   }
@@ -151,26 +145,13 @@ async function pullCenter() {
   netState.value = 'checking'
   netError.value = ''
   try {
-    let online = false
-    try {
-      const st = await adminApi<any>('GET', '/api/admin/network/status')
-      online = !!st.online
-    } catch (e: any) {
-      online = false
-    }
-    if (!online) {
-      netState.value = 'offline'
-      return
-    }
-    try {
-      const d = await adminApi<any>('GET', '/api/admin/report/directory')
-      centerSchools.value = Array.isArray(d.schools) ? d.schools : []
-      centerRooms.value = Array.isArray(d.rooms) ? d.rooms : []
-      netState.value = 'online'
-    } catch (e: any) {
-      netState.value = 'failed'
-      netError.value = e.message || '拉取失败'
-    }
+    const d = await adminApi<any>('GET', '/api/admin/report/directory')
+    centerSchools.value = Array.isArray(d.schools) ? d.schools : []
+    centerRooms.value = Array.isArray(d.rooms) ? d.rooms : []
+    netState.value = 'online'
+  } catch (e: any) {
+    netState.value = 'failed'
+    netError.value = e.message || '拉取失败'
   } finally {
     pulling.value = false
   }

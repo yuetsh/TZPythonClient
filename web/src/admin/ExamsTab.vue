@@ -9,8 +9,6 @@
           <div class="actions">
             <n-button @click="load">刷新</n-button>
             <n-button @click="openCenterModal">从数据中心拉取</n-button>
-            <n-button :disabled="importing" @click="triggerImport">{{ importing ? '导入中…' : '导入试卷' }}</n-button>
-            <input ref="fileInput" type="file" accept=".json,.zip,application/json,application/zip" style="display: none" @change="onImportFile" />
             <n-button type="primary" @click="newExam">新建试卷</n-button>
           </div>
         </div>
@@ -244,49 +242,40 @@
     </template>
 
     <!-- 从数据中心拉取试卷 -->
-    <n-modal v-model:show="centerModal.show" preset="card" title="从数据中心拉取试卷" :mask-closable="!centerModal.pullingId && !centerModal.uploading" style="max-width: 780px; width: calc(100% - 32px)">
+    <n-modal v-model:show="centerModal.show" preset="card" title="从数据中心拉取试卷" :mask-closable="!centerModal.pullingId" style="max-width: 780px; width: calc(100% - 32px)">
       <div class="row" style="margin-bottom: 10px; align-items: center; flex-wrap: wrap">
         <span class="badge" :class="centerNetBadgeClass">{{ centerNetBadgeText }}</span>
         <span style="flex: 1"></span>
-        <n-button size="small" :loading="centerModal.loading" :disabled="!!centerModal.pullingId || centerModal.uploading" @click="loadCenterPapers">刷新</n-button>
+        <n-button size="small" :loading="centerModal.loading" :disabled="!!centerModal.pullingId" @click="loadCenterPapers">刷新</n-button>
       </div>
       <n-alert v-if="centerModal.error" type="error" :bordered="false" style="margin-bottom: 12px">{{ centerModal.error }}</n-alert>
 
-      <template v-if="centerModal.netState === 'offline'">
-        <div class="muted" style="font-size: 13px; line-height: 1.8; padding: 8px 0 12px">
-          当前未连接外网，无法从数据中心拉取试卷。可直接上传本地试卷文件（<b>.json</b> 或 <b>.zip</b>，zip 内含 1 个 JSON 与图片，≤ 60 MB）导入本机。
-        </div>
-      </template>
-      <template v-else>
-        <div class="muted" style="font-size: 13px; margin-bottom: 10px">
-          试卷由数据中心「试卷库」统一维护，拉取后直接导入本机试卷列表（草稿状态）。没有外网时也可上传本地试卷文件。
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>标题</th><th>文件名</th><th>大小</th><th>更新时间</th><th style="width: 100px">操作</th></tr></thead>
-            <tbody>
-              <tr v-for="p in centerModal.papers" :key="p.id">
-                <td><strong>{{ p.title }}</strong></td>
-                <td class="muted break">{{ p.filename }}</td>
-                <td class="muted" style="white-space: nowrap">{{ fmtSize(p.size) }}</td>
-                <td class="muted" style="font-size: 12px; white-space: nowrap">{{ fmtDateTime(p.updated_at) }}</td>
-                <td>
-                  <n-button size="small" type="primary" :loading="centerModal.pullingId === p.id" :disabled="!!centerModal.pullingId || centerModal.uploading" @click="pullCenterPaper(p)">拉取</n-button>
-                </td>
-              </tr>
-              <tr v-if="centerModal.loading"><td colspan="5" class="empty">正在检测外网并拉取试卷列表…</td></tr>
-              <tr v-else-if="centerModal.netState === 'failed'"><td colspan="5" class="empty">连接数据中心失败，可点击“刷新”重试，或直接上传本地试卷文件</td></tr>
-              <tr v-else-if="centerModal.papers.length === 0"><td colspan="5" class="empty">数据中心试卷库暂无试卷，可上传本地试卷文件导入</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </template>
+      <div class="muted" style="font-size: 13px; margin-bottom: 10px">
+        试卷由数据中心「试卷库」统一维护，拉取后直接导入本机试卷列表（草稿状态）。
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>标题</th><th>文件名</th><th>大小</th><th>更新时间</th><th style="width: 100px">操作</th></tr></thead>
+          <tbody>
+            <tr v-for="p in centerModal.papers" :key="p.id">
+              <td><strong>{{ p.title }}</strong></td>
+              <td class="muted break">{{ p.filename }}</td>
+              <td class="muted" style="white-space: nowrap">{{ fmtSize(p.size) }}</td>
+              <td class="muted" style="font-size: 12px; white-space: nowrap">{{ fmtDateTime(p.updated_at) }}</td>
+              <td>
+                <n-button size="small" type="primary" :loading="centerModal.pullingId === p.id" :disabled="!!centerModal.pullingId" @click="pullCenterPaper(p)">拉取</n-button>
+              </td>
+            </tr>
+            <tr v-if="centerModal.loading"><td colspan="5" class="empty">正在拉取数据中心试卷列表…</td></tr>
+            <tr v-else-if="centerModal.netState === 'failed'"><td colspan="5" class="empty">连接数据中心失败，可点击“刷新”重试</td></tr>
+            <tr v-else-if="centerModal.papers.length === 0"><td colspan="5" class="empty">数据中心试卷库暂无试卷</td></tr>
+          </tbody>
+        </table>
+      </div>
 
       <div class="row" style="justify-content: flex-end; margin-top: 16px; align-items: center">
-        <input ref="centerUploadInput" type="file" accept=".json,.zip,application/json,application/zip" style="display: none" @change="onCenterUploadFile" />
-        <n-button :loading="centerModal.uploading" :disabled="centerModal.loading || !!centerModal.pullingId || centerModal.uploading" @click="triggerCenterUpload">{{ centerModal.uploading ? '上传中…' : '上传本地试卷' }}</n-button>
         <span style="flex: 1"></span>
-        <n-button :disabled="!!centerModal.pullingId || centerModal.uploading" @click="centerModal.show = false">关闭</n-button>
+        <n-button :disabled="!!centerModal.pullingId" @click="centerModal.show = false">关闭</n-button>
       </div>
     </n-modal>
 
@@ -372,18 +361,14 @@ const error = ref('')
 const editing = ref(false)
 const saving = ref(false)
 const editError = ref('')
-const importing = ref(false)
-const fileInput = ref<HTMLInputElement | null>(null)
 const centerModal = reactive({
   show: false,
   loading: false,
   error: '',
-  netState: 'checking' as 'checking' | 'online' | 'offline' | 'failed',
+  netState: 'checking' as 'checking' | 'online' | 'failed',
   papers: [] as any[],
   pullingId: '',
-  uploading: false,
 })
-const centerUploadInput = ref<HTMLInputElement | null>(null)
 let keySeq = 0
 
 const form = reactive<any>({ id: '', title: '', duration_min: 60, multiple_partial: false, questions: [] as any[] })
@@ -466,17 +451,15 @@ function sessionStatusType(s: string): 'success' | 'default' | 'warning' | 'erro
 }
 const centerNetBadgeClass = computed(() => {
   if (centerModal.netState === 'online') return 'ok'
-  if (centerModal.netState === 'offline' || centerModal.netState === 'failed') return 'err'
+  if (centerModal.netState === 'failed') return 'err'
   return 'info'
 })
 const centerNetBadgeText = computed(() => {
   switch (centerModal.netState) {
     case 'checking':
-      return '正在检测外网连接…'
+      return '正在从数据中心拉取试卷列表…'
     case 'online':
       return `已连接外网，数据中心共有 ${centerModal.papers.length} 份试卷可拉取`
-    case 'offline':
-      return '未连接外网，可上传本地试卷文件导入'
     case 'failed':
       return `外网已连接，但拉取数据中心试卷列表失败`
   }
@@ -732,34 +715,6 @@ async function saveExam() {
   }
 }
 
-function triggerImport() {
-  if (importing.value) return
-  if (fileInput.value) {
-    fileInput.value.value = ''
-    fileInput.value.click()
-  }
-}
-
-async function onImportFile(ev: Event) {
-  const input = ev.target as HTMLInputElement
-  const f = input.files && input.files[0]
-  if (!f) return
-  importing.value = true
-  error.value = ''
-  try {
-    const fd = new FormData()
-    fd.append('file', f, f.name)
-    const created = await adminApi<any>('POST', '/api/admin/exams/import', fd)
-    await load()
-    fb.ok(`已导入试卷「${created.title}」：共 ${created.question_count} 题，总分 ${created.total_score} 分。当前为草稿状态，可在列表中点击“编辑”查看，或点击“安排场次”设置考试。`)
-  } catch (e: any) {
-    error.value = '导入试卷失败：' + (e.message || '未知错误')
-  } finally {
-    importing.value = false
-    input.value = ''
-  }
-}
-
 async function openCenterModal() {
   centerModal.show = true
   centerModal.papers = []
@@ -773,34 +728,20 @@ async function loadCenterPapers() {
   centerModal.error = ''
   centerModal.netState = 'checking'
   try {
-    let online = false
-    try {
-      const st = await adminApi<any>('GET', '/api/admin/network/status')
-      online = !!st.online
-    } catch (e: any) {
-      online = false
-    }
-    if (!online) {
-      centerModal.papers = []
-      centerModal.netState = 'offline'
-      return
-    }
-    try {
-      const list = await adminApi<any[]>('GET', '/api/admin/exams/center')
-      centerModal.papers = Array.isArray(list) ? list : []
-      centerModal.netState = 'online'
-    } catch (e: any) {
-      centerModal.papers = []
-      centerModal.netState = 'failed'
-      centerModal.error = e.message || '拉取数据中心试卷列表失败'
-    }
+    const list = await adminApi<any[]>('GET', '/api/admin/exams/center')
+    centerModal.papers = Array.isArray(list) ? list : []
+    centerModal.netState = 'online'
+  } catch (e: any) {
+    centerModal.papers = []
+    centerModal.netState = 'failed'
+    centerModal.error = e.message || '拉取数据中心试卷列表失败'
   } finally {
     centerModal.loading = false
   }
 }
 
 async function pullCenterPaper(p: any) {
-  if (centerModal.pullingId || centerModal.uploading) return
+  if (centerModal.pullingId) return
   centerModal.pullingId = p.id
   try {
     const created = await adminApi<any>('POST', '/api/admin/exams/import-center', { id: p.id })
@@ -811,35 +752,6 @@ async function pullCenterPaper(p: any) {
     fb.error('拉取试卷失败：' + (e.message || '未知错误'))
   } finally {
     centerModal.pullingId = ''
-  }
-}
-
-function triggerCenterUpload() {
-  if (centerModal.uploading || centerModal.pullingId) return
-  if (centerUploadInput.value) {
-    centerUploadInput.value.value = ''
-    centerUploadInput.value.click()
-  }
-}
-
-async function onCenterUploadFile(ev: Event) {
-  const input = ev.target as HTMLInputElement
-  const f = input.files && input.files[0]
-  if (!f) return
-  centerModal.uploading = true
-  centerModal.error = ''
-  try {
-    const fd = new FormData()
-    fd.append('file', f, f.name)
-    const created = await adminApi<any>('POST', '/api/admin/exams/import', fd)
-    centerModal.show = false
-    await load()
-    fb.ok(`已上传本地试卷「${created.title}」：共 ${created.question_count} 题，总分 ${created.total_score} 分。当前为草稿状态，可在列表中点击“编辑”查看，或点击“安排场次”设置考试。`)
-  } catch (e: any) {
-    centerModal.error = '上传本地试卷失败：' + (e.message || '未知错误')
-  } finally {
-    centerModal.uploading = false
-    input.value = ''
   }
 }
 

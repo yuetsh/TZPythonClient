@@ -149,7 +149,7 @@
         <header class="a-top">
           <h2 style="display: flex; align-items: center; gap: 8px">
             {{ currentTabLabel }}
-            <span v-if="netOnline !== null" class="badge" :class="netOnline ? 'ok' : 'err'">{{ netOnline ? '已连接外网' : '未连接外网' }}</span>
+            <span v-if="netOnline === true" class="badge ok">已连接外网</span>
           </h2>
           <div class="row" style="gap: 12px; align-items: center; flex-wrap: wrap">
             <span v-if="machine.school || machine.roomName" class="muted">

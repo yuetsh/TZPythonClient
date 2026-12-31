@@ -172,6 +172,13 @@ func (s *Service) DeleteRoom(id string) error {
 	if n > 0 {
 		return fmt.Errorf("该机房下还有 %d 名学生，无法删除", n)
 	}
+	var sc int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM exam_sessions WHERE room_id=?`, id).Scan(&sc); err != nil {
+		return err
+	}
+	if sc > 0 {
+		return fmt.Errorf("该机房还有 %d 个考试场次，无法删除", sc)
+	}
 	res, err := s.db.Exec(`DELETE FROM rooms WHERE id=?`, id)
 	if err != nil {
 		return err
@@ -338,6 +345,7 @@ func (s *Service) SaveStudent(in StudentInput) error {
 }
 
 func (s *Service) DeleteStudent(examNo string) error {
+	_, _ = s.db.Exec(`DELETE FROM exam_session_students WHERE exam_no=?`, examNo)
 	res, err := s.db.Exec(`DELETE FROM students WHERE exam_no=?`, examNo)
 	if err != nil {
 		return err
@@ -373,6 +381,9 @@ func (s *Service) ImportStudents(rows []ImportRow, replace bool) (imported int, 
 		}
 	}()
 	if replace {
+		if _, err = tx.Exec(`DELETE FROM exam_session_students`); err != nil {
+			return
+		}
 		if _, err = tx.Exec(`DELETE FROM students`); err != nil {
 			return
 		}

@@ -29,25 +29,37 @@
         <h3>当前考试</h3>
         <n-button size="small" @click="emit('navigate', 'exams')">前往试卷与考试</n-button>
       </div>
-      <template v-if="info.current_exam">
-        <div class="row" style="margin-bottom: 10px">
-          <strong style="font-size: 16px">{{ info.current_exam.title }}</strong>
-          <span class="badge" :class="statusClass(info.current_exam.status)">{{ statusLabel(info.current_exam.status) }}</span>
-          <span class="muted">时长 {{ info.current_exam.duration_min }} 分钟｜{{ info.current_exam.question_count }} 题｜总分 {{ info.current_exam.total_score }}</span>
+      <template v-if="info.current_session">
+        <div class="row" style="margin-bottom: 8px; flex-wrap: wrap">
+          <strong style="font-size: 16px">{{ info.current_session.exam_title }}</strong>
+          <span class="tag">{{ info.current_session.name }}</span>
+          <span class="badge" :class="statusClass(info.current_session.status)">{{ sessionLabel(info.current_session.status) }}</span>
+          <span class="muted">机房 {{ info.current_session.room_name || '不限' }}｜考生 {{ info.current_session.student_count }} 人</span>
         </div>
-        <div class="row" v-if="info.current_exam.status === 'running'">
+        <div class="muted" style="font-size: 13px; margin-bottom: 10px">
+          考试时间：{{ fmtDateTime(info.current_session.start_at) }} ~ {{ fmtDateTime(info.current_session.end_at) }}
+        </div>
+        <div class="row" v-if="info.current_session.status === 'running'">
           <span>剩余时间：<strong class="mono" style="font-size: 18px; color: var(--primary)">{{ fmtTime(remaining) }}</strong></span>
-          <span class="muted">已提交 {{ info.current_exam.submitted_count }} / 草稿 {{ Math.max(0, info.current_exam.submission_count - info.current_exam.submitted_count) }}</span>
+          <span class="muted">已提交 {{ info.current_session.submitted_count }} / 草稿 {{ Math.max(0, info.current_session.submission_count - info.current_session.submitted_count) }}</span>
           <span style="flex: 1"></span>
           <n-button size="small" @click="extend(10)">延时 10 分钟</n-button>
           <n-button size="small" type="error" secondary @click="endExam">结束考试</n-button>
         </div>
-        <div class="row" v-else-if="info.current_exam.status === 'ended'">
-          <span class="muted">已结束｜已提交 {{ info.current_exam.submitted_count }} 份</span>
-          <n-button size="small" @click="emit('navigate', 'grading')">查看提交与阅卷</n-button>
+        <div class="row" v-else-if="info.current_session.status === 'scheduled'">
+          <span class="muted">场次尚未开始，到达开始时间后学生端自动进入答题。</span>
+          <span style="flex: 1"></span>
+          <n-button size="small" type="error" secondary @click="endExam">取消场次</n-button>
         </div>
         <div class="row" v-else>
-          <span class="muted">尚未开考。请到“试卷与考试”中点击“开考”。</span>
+          <span class="muted">已结束｜已提交 {{ info.current_session.submitted_count }} 份</span>
+          <n-button size="small" @click="emit('navigate', 'grading')">查看提交与阅卷</n-button>
+        </div>
+      </template>
+      <template v-else-if="info.current_exam">
+        <div class="row">
+          <strong style="font-size: 16px">{{ info.current_exam.title }}</strong>
+          <span class="muted">尚未安排场次。请到“试卷与考试”中点击“安排场次”。</span>
         </div>
       </template>
       <div v-else class="empty">还没有试卷，请先到“试卷与考试”中创建试卷。</div>
@@ -70,7 +82,7 @@
 <script setup lang="ts">
 import { h, ref, onMounted, onBeforeUnmount } from 'vue'
 import { NInputNumber } from 'naive-ui'
-import { adminApi } from '../shared/api'
+import { adminApi, fmtDateTime } from '../shared/api'
 import { useFeedback } from '../shared/feedback'
 
 const fb = useFeedback()
@@ -83,8 +95,8 @@ const remaining = ref(0)
 let timer: any = null
 let loadTimer: any = null
 
-function statusLabel(s: string) {
-  const m: Record<string, string> = { draft: '草稿', ready: '待开考', running: '进行中', ended: '已结束' }
+function sessionLabel(s: string) {
+  const m: Record<string, string> = { scheduled: '未开始', running: '进行中', ended: '已结束' }
   return m[s] || s
 }
 function statusClass(s: string) {
@@ -103,8 +115,8 @@ async function load() {
   try {
     info.value = await adminApi<any>('GET', '/api/admin/info')
     error.value = ''
-    if (info.value.current_exam && info.value.current_exam.status === 'running') {
-      remaining.value = info.value.current_exam.remaining_seconds || 0
+    if (info.value.current_session && info.value.current_session.status === 'running') {
+      remaining.value = info.value.current_session.remaining_seconds || 0
     }
   } catch (e: any) {
     error.value = e.message || '加载失败'
@@ -120,7 +132,7 @@ async function copy(text: string) {
 }
 
 async function extend(minutes: number) {
-  const cur = info.value?.current_exam
+  const cur = info.value?.current_session
   if (!cur) return
   const n = ref(minutes)
   fb.dialog.create({
@@ -144,7 +156,7 @@ async function extend(minutes: number) {
       const minutesNum = n.value
       if (!minutesNum || minutesNum <= 0) return
       try {
-        await adminApi('POST', `/api/admin/exams/${cur.id}/extend`, { minutes: minutesNum })
+        await adminApi('POST', `/api/admin/sessions/${cur.id}/extend`, { minutes: minutesNum })
         await load()
       } catch (e: any) {
         fb.error(e.message || '延时失败')
@@ -154,11 +166,11 @@ async function extend(minutes: number) {
 }
 
 async function endExam() {
-  const cur = info.value?.current_exam
+  const cur = info.value?.current_session
   if (!cur) return
   if (!(await fb.confirm('确定结束考试吗？未提交的草稿将自动转为已提交，之后学生不能再提交。'))) return
   try {
-    await adminApi('POST', `/api/admin/exams/${cur.id}/end`)
+    await adminApi('POST', `/api/admin/sessions/${cur.id}/end`)
     await load()
   } catch (e: any) {
     fb.error(e.message || '操作失败')

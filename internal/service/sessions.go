@@ -1,0 +1,592 @@
+package service
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"tzpython/internal/auth"
+)
+
+type SessionStudent struct {
+	ExamNo    string `json:"exam_no"`
+	Name      string `json:"name"`
+	ClassName string `json:"class_name"`
+	RoomName  string `json:"room_name"`
+}
+
+// Session 场次：一张试卷在一个机房、一个时间窗口内的一场考试，指定考生名单。
+type Session struct {
+	ID               string            `json:"id"`
+	ExamID           string            `json:"exam_id"`
+	ExamTitle        string            `json:"exam_title"`
+	RoomID           string            `json:"room_id"`
+	RoomName         string            `json:"room_name"`
+	Name             string            `json:"name"`
+	StartAt          string            `json:"start_at"`
+	EndAt            string            `json:"end_at"`
+	Status           string            `json:"status"` // scheduled / running / ended
+	RemainingSeconds int64             `json:"remaining_seconds"`
+	StudentCount     int               `json:"student_count"`
+	SubmissionCount  int               `json:"submission_count"`
+	SubmittedCount   int               `json:"submitted_count"`
+	Students         []SessionStudent  `json:"students,omitempty"`
+	StudentExamNos   []string          `json:"student_exam_nos,omitempty"`
+}
+
+// SessionInput 创建/修改场次的入参。
+type SessionInput struct {
+	ExamID         string   `json:"exam_id"`
+	RoomID         string   `json:"room_id"`
+	Name           string   `json:"name"`
+	StartAt        string   `json:"start_at"`
+	EndAt          string   `json:"end_at"`
+	StudentExamNos []string `json:"student_exam_nos"`
+}
+
+func parseSessionTime(v string) (time.Time, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return time.Time{}, errors.New("缺少时间")
+	}
+	if t, err := time.Parse(time.RFC3339, v); err == nil {
+		return t.UTC().Truncate(time.Second), nil
+	}
+	if t, err := time.Parse("2006-01-02T15:04:05", v); err == nil {
+		return t.UTC().Truncate(time.Second), nil
+	}
+	return time.Time{}, errors.New("时间格式不正确")
+}
+
+
+// sessionState 返回场次此刻状态：早于开始时间为 scheduled，窗口内为 running，否则 ended。
+func sessionState(storedStatus, startAt, endAt string, now time.Time) string {
+	if storedStatus == "ended" {
+		return "ended"
+	}
+	if end, ok := parseTime(endAt); ok && !end.After(now) {
+		return "ended"
+	}
+	if start, ok := parseTime(startAt); ok && now.Before(start) {
+		return "scheduled"
+	}
+	return "running"
+}
+
+func (s *Service) loadSession(id string, withStudents bool) (*Session, error) {
+	var ss Session
+	var storedStatus string
+	err := s.db.QueryRow(`SELECT es.id, es.exam_id, e.title, es.room_id, COALESCE(r.name,''), es.name, es.start_at, es.end_at, es.status
+		FROM exam_sessions es JOIN exams e ON e.id = es.exam_id
+		LEFT JOIN rooms r ON r.id = es.room_id WHERE es.id=?`, id).
+		Scan(&ss.ID, &ss.ExamID, &ss.ExamTitle, &ss.RoomID, &ss.RoomName, &ss.Name, &ss.StartAt, &ss.EndAt, &storedStatus)
+	if err != nil {
+		return nil, errNotFound
+	}
+	now := time.Now().UTC()
+	ss.Status = sessionState(storedStatus, ss.StartAt, ss.EndAt, now)
+	if ss.Status == "running" {
+		if end, ok := parseTime(ss.EndAt); ok {
+			sec := int64(end.Sub(now).Seconds() + 0.999)
+			if sec < 0 {
+				sec = 0
+			}
+			ss.RemainingSeconds = sec
+		}
+	}
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM exam_session_students WHERE session_id=?`, id).Scan(&ss.StudentCount)
+	_ = s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(CASE WHEN status='submitted' THEN 1 ELSE 0 END),0) FROM submissions WHERE session_id=?`, id).
+		Scan(&ss.SubmissionCount, &ss.SubmittedCount)
+	if withStudents {
+		rows, err := s.db.Query(`SELECT ss.exam_no, COALESCE(st.name,''), COALESCE(c.name,''), COALESCE(r.name,'')
+			FROM exam_session_students ss
+			LEFT JOIN students st ON st.exam_no = ss.exam_no
+			LEFT JOIN classes c ON c.id = st.class_id
+			LEFT JOIN rooms r ON r.id = st.room_id
+			WHERE ss.session_id=? ORDER BY ss.exam_no`, id)
+		if err == nil {
+			ss.Students = []SessionStudent{}
+			for rows.Next() {
+				var it SessionStudent
+				if rows.Scan(&it.ExamNo, &it.Name, &it.ClassName, &it.RoomName) == nil {
+					ss.Students = append(ss.Students, it)
+					ss.StudentExamNos = append(ss.StudentExamNos, it.ExamNo)
+				}
+			}
+			rows.Close()
+		}
+		if ss.Students == nil {
+			ss.Students = []SessionStudent{}
+		}
+		if ss.StudentExamNos == nil {
+			ss.StudentExamNos = []string{}
+		}
+	}
+	return &ss, nil
+}
+
+func (s *Service) ListExamSessions() ([]Session, error) {
+	rows, err := s.db.Query(`SELECT id FROM exam_sessions ORDER BY start_at ASC, id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	out := make([]Session, 0, len(ids))
+	for _, id := range ids {
+		if ss, err := s.loadSession(id, false); err == nil {
+			out = append(out, *ss)
+		}
+	}
+	return out, nil
+}
+
+func (s *Service) GetExamSession(id string) (*Session, error) {
+	return s.loadSession(id, true)
+}
+
+func (s *Service) sessionRoster(id string) []string {
+	rows, err := s.db.Query(`SELECT exam_no FROM exam_session_students WHERE session_id=? ORDER BY exam_no`, id)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var no string
+		if rows.Scan(&no) == nil {
+			out = append(out, no)
+		}
+	}
+	return out
+}
+
+// normalizeRoster 去重并校验学生是否存在。
+func (s *Service) normalizeRoster(in []string) ([]string, error) {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, no := range in {
+		no = strings.TrimSpace(no)
+		if no == "" || seen[no] {
+			continue
+		}
+		seen[no] = true
+		out = append(out, no)
+	}
+	if len(out) == 0 {
+		return out, nil
+	}
+	var missing []string
+	for _, no := range out {
+		var n int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM students WHERE exam_no=?`, no).Scan(&n); err != nil || n == 0 {
+			missing = append(missing, no)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("学生不存在：%s", strings.Join(missing, "、"))
+	}
+	return out, nil
+}
+
+// checkSessionConflicts 检查场次时间窗口是否与同机房场次、同一考生其他场次重叠。
+func (s *Service) checkSessionConflicts(excludeID, roomID, startStr, endStr string, roster []string) error {
+	var name, st, et string
+	err := s.db.QueryRow(`SELECT name, start_at, end_at FROM exam_sessions
+		WHERE id<>? AND status<>'ended' AND start_at < ? AND end_at > ?
+		AND (room_id='' OR ?='' OR room_id=?)
+		LIMIT 1`, excludeID, endStr, startStr, roomID, roomID).Scan(&name, &st, &et)
+	if err == nil {
+		return fmt.Errorf("机房时间冲突：与场次「%s」（%s ~ %s）重叠", name, fmtTimeDisplay(st), fmtTimeDisplay(et))
+	}
+	if err != sql.ErrNoRows {
+		return err
+	}
+	if len(roster) == 0 {
+		return nil
+	}
+	ph := strings.TrimRight(strings.Repeat("?,", len(roster)), ",")
+	args := []any{excludeID, endStr, startStr}
+	for _, no := range roster {
+		args = append(args, no)
+	}
+	var examNo, studentName, sname, sst, set string
+	err = s.db.QueryRow(`SELECT ss.exam_no, COALESCE(st.name,''), es.name, es.start_at, es.end_at
+		FROM exam_session_students ss
+		JOIN exam_sessions es ON es.id = ss.session_id
+		LEFT JOIN students st ON st.exam_no = ss.exam_no
+		WHERE ss.session_id<>? AND es.status<>'ended' AND es.start_at < ? AND es.end_at > ?
+		AND ss.exam_no IN (`+ph+`) LIMIT 1`, args...).Scan(&examNo, &studentName, &sname, &sst, &set)
+	if err == nil {
+		label := examNo
+		if studentName != "" {
+			label = studentName + "（" + examNo + "）"
+		}
+		return fmt.Errorf("考生时间冲突：%s 已安排在重叠场次「%s」（%s ~ %s）", label, sname, fmtTimeDisplay(sst), fmtTimeDisplay(set))
+	}
+	if err != sql.ErrNoRows {
+		return err
+	}
+	return nil
+}
+
+func fmtTimeDisplay(v string) string {
+	if t, ok := parseTime(v); ok {
+		return t.Local().Format("2006-01-02 15:04")
+	}
+	return v
+}
+
+func (s *Service) CreateExamSession(in SessionInput, actor string) (*Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	examID := strings.TrimSpace(in.ExamID)
+	if examID == "" {
+		return nil, errors.New("请选择试卷")
+	}
+	exam, err := s.loadExam(examID)
+	if err != nil {
+		return nil, errors.New("试卷不存在")
+	}
+	if exam.Paper == nil || len(exam.Paper.Questions) == 0 {
+		return nil, errors.New("试卷没有题目，无法开考")
+	}
+	roomID := strings.TrimSpace(in.RoomID)
+	if roomID != "" {
+		var n int
+		_ = s.db.QueryRow(`SELECT COUNT(*) FROM rooms WHERE id=?`, roomID).Scan(&n)
+		if n == 0 {
+			return nil, errors.New("所选机房不存在")
+		}
+	}
+	startAt, err := parseSessionTime(in.StartAt)
+	if err != nil {
+		return nil, errors.New("开始时间格式不正确")
+	}
+	endAt, err := parseSessionTime(in.EndAt)
+	if err != nil {
+		return nil, errors.New("结束时间格式不正确")
+	}
+	if !endAt.After(startAt) {
+		return nil, errors.New("结束时间必须晚于开始时间")
+	}
+	roster, err := s.normalizeRoster(in.StudentExamNos)
+	if err != nil {
+		return nil, err
+	}
+	if len(roster) == 0 {
+		return nil, errors.New("请至少选择一名考生")
+	}
+	startStr, endStr := fmtTime(startAt), fmtTime(endAt)
+	if err := s.checkSessionConflicts("", roomID, startStr, endStr, roster); err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		var n int
+		_ = s.db.QueryRow(`SELECT COUNT(*) FROM exam_sessions WHERE exam_id=?`, examID).Scan(&n)
+		name = fmt.Sprintf("第 %d 场", n+1)
+	}
+	now := nowStr()
+	id := "s_" + auth.RandomToken(6)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO exam_sessions(id, exam_id, room_id, name, start_at, end_at, status, created_at, updated_at)
+		VALUES(?,?,?,?,?,?,'scheduled',?,?)`, id, examID, roomID, name, startStr, endStr, now, now); err != nil {
+		return nil, err
+	}
+	for _, no := range roster {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO exam_session_students(session_id, exam_no) VALUES(?,?)`, id, no); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	s.Audit(actor, "session_create", fmt.Sprintf("%s %s %s~%s students=%d", id, name, startStr, endStr, len(roster)))
+	return s.loadSession(id, true)
+}
+
+func (s *Service) UpdateExamSession(id string, in SessionInput, actor string) (*Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur, err := s.loadSession(id, false)
+	if err != nil {
+		return nil, err
+	}
+	if cur.Status != "scheduled" {
+		return nil, errors.New("场次已开始或已结束，不能修改")
+	}
+	exam, err := s.loadExam(cur.ExamID)
+	if err != nil {
+		return nil, errors.New("试卷不存在")
+	}
+	_ = exam
+	roomID := strings.TrimSpace(in.RoomID)
+	if roomID != "" {
+		var n int
+		_ = s.db.QueryRow(`SELECT COUNT(*) FROM rooms WHERE id=?`, roomID).Scan(&n)
+		if n == 0 {
+			return nil, errors.New("所选机房不存在")
+		}
+	}
+	startAt, err := parseSessionTime(in.StartAt)
+	if err != nil {
+		return nil, errors.New("开始时间格式不正确")
+	}
+	endAt, err := parseSessionTime(in.EndAt)
+	if err != nil {
+		return nil, errors.New("结束时间格式不正确")
+	}
+	if !endAt.After(startAt) {
+		return nil, errors.New("结束时间必须晚于开始时间")
+	}
+	if !startAt.After(time.Now().UTC()) {
+		return nil, errors.New("开始时间必须晚于当前时间，已开始的场次不能修改")
+	}
+	roster, err := s.normalizeRoster(in.StudentExamNos)
+	if err != nil {
+		return nil, err
+	}
+	if len(roster) == 0 {
+		return nil, errors.New("请至少选择一名考生")
+	}
+	startStr, endStr := fmtTime(startAt), fmtTime(endAt)
+	if err := s.checkSessionConflicts(id, roomID, startStr, endStr, roster); err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		name = cur.Name
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE exam_sessions SET room_id=?, name=?, start_at=?, end_at=?, updated_at=? WHERE id=?`,
+		roomID, name, startStr, endStr, nowStr(), id); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(`DELETE FROM exam_session_students WHERE session_id=?`, id); err != nil {
+		return nil, err
+	}
+	for _, no := range roster {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO exam_session_students(session_id, exam_no) VALUES(?,?)`, id, no); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	s.Audit(actor, "session_update", fmt.Sprintf("%s %s %s~%s students=%d", id, name, startStr, endStr, len(roster)))
+	return s.loadSession(id, true)
+}
+
+// endSessionLocked 结束场次并自动提交草稿。调用方需持有 s.mu。
+func (s *Service) endSessionLocked(cur *Session, actor string, auto bool) error {
+	now := nowStr()
+	if _, err := s.db.Exec(`UPDATE exam_sessions SET status='ended', end_at=?, updated_at=? WHERE id=?`, now, now, cur.ID); err != nil {
+		return err
+	}
+	exam, err := s.loadExam(cur.ExamID)
+	if err != nil {
+		return err
+	}
+	type pending struct{ examNo, answers string }
+	rows, err := s.db.Query(`SELECT exam_no, answers_json FROM submissions WHERE session_id=? AND status='draft'`, cur.ID)
+	if err == nil {
+		var list []pending
+		for rows.Next() {
+			var p pending
+			if rows.Scan(&p.examNo, &p.answers) == nil {
+				list = append(list, p)
+			}
+		}
+		rows.Close()
+		for _, p := range list {
+			var m map[string]json.RawMessage
+			if json.Unmarshal([]byte(p.answers), &m) == nil && len(m) > 0 {
+				_, _, _ = s.submitLocked(exam, cur.ID, p.examNo, m, "", "", true)
+			}
+		}
+	}
+	if auto {
+		s.Audit("system", "session_auto_end", cur.ID)
+	} else {
+		s.Audit(actor, "session_end", cur.ID)
+	}
+	return nil
+}
+
+// EndSession 手动结束场次。
+func (s *Service) EndExamSession(id, actor string, auto bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur, err := s.loadSession(id, false)
+	if err != nil {
+		return err
+	}
+	// 已到结束时间但尚未被定时任务落库的场次，视同已结束。
+	var stored string
+	_ = s.db.QueryRow(`SELECT status FROM exam_sessions WHERE id=?`, id).Scan(&stored)
+	if stored == "ended" || cur.Status == "ended" {
+		if auto || stored == "ended" {
+			return nil
+		}
+		return errors.New("该场次已结束")
+	}
+	return s.endSessionLocked(cur, actor, auto)
+}
+
+func (s *Service) ExtendExamSession(id string, minutes int, actor string) (*Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if minutes <= 0 || minutes > 600 {
+		return nil, errors.New("延长时间应在 1–600 分钟之间")
+	}
+	cur, err := s.loadSession(id, false)
+	if err != nil {
+		return nil, err
+	}
+	if cur.Status != "running" {
+		return nil, errors.New("只有进行中的场次可以延时")
+	}
+	end, ok := parseTime(cur.EndAt)
+	if !ok {
+		return nil, errors.New("场次结束时间异常")
+	}
+	newEnd := end.Add(time.Duration(minutes) * time.Minute).UTC().Truncate(time.Second)
+	roster := s.sessionRoster(id)
+	if err := s.checkSessionConflicts(id, cur.RoomID, cur.StartAt, fmtTime(newEnd), roster); err != nil {
+		return nil, errors.New("延长后" + err.Error())
+	}
+	if _, err := s.db.Exec(`UPDATE exam_sessions SET end_at=?, updated_at=? WHERE id=?`, fmtTime(newEnd), nowStr(), id); err != nil {
+		return nil, err
+	}
+	s.Audit(actor, "session_extend", fmt.Sprintf("%s +%dmin", id, minutes))
+	return s.loadSession(id, false)
+}
+
+func (s *Service) DeleteExamSession(id, actor string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur, err := s.loadSession(id, false)
+	if err != nil {
+		return err
+	}
+	var n int
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM submissions WHERE session_id=?`, id).Scan(&n)
+	if n > 0 {
+		return errors.New("该场次已有学生作答记录，不能删除")
+	}
+	if cur.Status == "running" {
+		return errors.New("场次进行中，请先结束")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM exam_session_students WHERE session_id=?`, id); err != nil {
+		return err
+	}
+	res, err := tx.Exec(`DELETE FROM exam_sessions WHERE id=?`, id)
+	if err != nil {
+		return err
+	}
+	if r, _ := res.RowsAffected(); r == 0 {
+		return errNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.Audit(actor, "session_delete", id)
+	return nil
+}
+
+// checkSessionTimeouts 自动结束所有已到结束时间的场次。
+func (s *Service) checkSessionTimeouts() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := nowStr()
+	rows, err := s.db.Query(`SELECT id FROM exam_sessions WHERE status<>'ended' AND end_at <= ?`, now)
+	if err != nil {
+		return
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	for _, id := range ids {
+		if cur, err := s.loadSession(id, false); err == nil {
+			_ = s.endSessionLocked(cur, "system", true)
+		}
+	}
+}
+
+// findStudentSessionLocked 查找学生的场次：进行中 > 最近下一场 > 最近结束的一场。
+// 返回 state: running / scheduled / ended / no_exam。
+func (s *Service) findStudentSessionLocked(examNo string, now time.Time) (*Session, string) {
+	nowStr := fmtTime(now)
+	var id string
+	// 进行中
+	if err := s.db.QueryRow(`SELECT es.id FROM exam_sessions es
+		JOIN exam_session_students ss ON ss.session_id = es.id
+		WHERE ss.exam_no=? AND es.status<>'ended' AND es.start_at <= ? AND es.end_at > ?
+		ORDER BY es.start_at DESC, es.id DESC LIMIT 1`, examNo, nowStr, nowStr).Scan(&id); err == nil {
+		if ss, err := s.loadSession(id, false); err == nil {
+			return ss, "running"
+		}
+	}
+	// 下一场未开始
+	if err := s.db.QueryRow(`SELECT es.id FROM exam_sessions es
+		JOIN exam_session_students ss ON ss.session_id = es.id
+		WHERE ss.exam_no=? AND es.status<>'ended' AND es.start_at > ?
+		ORDER BY es.start_at ASC, es.id ASC LIMIT 1`, examNo, nowStr).Scan(&id); err == nil {
+		if ss, err := s.loadSession(id, false); err == nil {
+			return ss, "scheduled"
+		}
+	}
+	// 最近已结束
+	if err := s.db.QueryRow(`SELECT es.id FROM exam_sessions es
+		JOIN exam_session_students ss ON ss.session_id = es.id
+		WHERE ss.exam_no=? AND (es.status='ended' OR es.end_at <= ?)
+		ORDER BY es.end_at DESC, es.id DESC LIMIT 1`, examNo, nowStr).Scan(&id); err == nil {
+		if ss, err := s.loadSession(id, false); err == nil {
+			return ss, "ended"
+		}
+	}
+	return nil, "no_exam"
+}
+
+// resolveStudentExam 返回学生当前场次及其试卷。
+func (s *Service) resolveStudentExam(examNo string, now time.Time) (*Session, *Exam, string, error) {
+	sess, state := s.findStudentSessionLocked(examNo, now)
+	if sess == nil {
+		return nil, nil, "no_exam", errNotFound
+	}
+	exam, err := s.loadExam(sess.ExamID)
+	if err != nil {
+		return nil, nil, "no_exam", err
+	}
+	return sess, exam, state, nil
+}

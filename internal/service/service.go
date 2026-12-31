@@ -125,7 +125,7 @@ func (s *Service) tickLoop() {
 		case <-s.stopCh:
 			return
 		case <-t1.C:
-			s.checkExamTimeout()
+			s.checkSessionTimeouts()
 		case <-t2.C:
 			_, _ = s.db.Exec(`DELETE FROM sessions WHERE expires_at < ?`, nowStr())
 		}

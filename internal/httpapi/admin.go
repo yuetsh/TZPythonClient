@@ -37,7 +37,7 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) adminLogout(w http.ResponseWriter, r *http.Request) {
-	s.svc.DeleteSession("admin", tokenOf(r))
+	s.svc.DeleteExamSession("admin", tokenOf(r))
 	clearCookie(w, adminCookie, "/api/admin")
 	ok(w, nil)
 }
@@ -418,35 +418,31 @@ func (s *Server) adminDeleteExam(w http.ResponseWriter, r *http.Request) {
 	ok(w, nil)
 }
 
-func (s *Server) adminStartExam(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		StartAt string `json:"start_at"`
-		EndAt   string `json:"end_at"`
+func (s *Server) adminListSessions(w http.ResponseWriter, r *http.Request) {
+	list, err := s.svc.ListExamSessions()
+	if err != nil {
+		s.internalError(w, err)
+		return
 	}
-	if err := readJSONOptional(r, &in); err != nil {
+	ok(w, list)
+}
+
+func (s *Server) adminGetSession(w http.ResponseWriter, r *http.Request) {
+	e, err := s.svc.GetExamSession(chi.URLParam(r, "id"))
+	if err != nil {
+		fail(w, http.StatusNotFound, 40401, "场次不存在")
+		return
+	}
+	ok(w, e)
+}
+
+func (s *Server) adminCreateSession(w http.ResponseWriter, r *http.Request) {
+	var in service.SessionInput
+	if err := readJSON(r, &in); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
-	parse := func(v string) (time.Time, bool) {
-		v = strings.TrimSpace(v)
-		if v == "" {
-			return time.Time{}, true
-		}
-		if t, err := time.Parse(time.RFC3339, v); err == nil {
-			return t, true
-		}
-		if t, err := time.Parse("2006-01-02T15:04:05", v); err == nil {
-			return t, true
-		}
-		return time.Time{}, false
-	}
-	startAt, ok1 := parse(in.StartAt)
-	endAt, ok2 := parse(in.EndAt)
-	if !ok1 || !ok2 {
-		fail(w, http.StatusBadRequest, 40001, "开始或结束时间格式不正确")
-		return
-	}
-	e, err := s.svc.StartExam(chi.URLParam(r, "id"), subjectOf(r), startAt, endAt)
+	e, err := s.svc.CreateExamSession(in, subjectOf(r))
 	if err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
@@ -454,15 +450,37 @@ func (s *Server) adminStartExam(w http.ResponseWriter, r *http.Request) {
 	ok(w, e)
 }
 
-func (s *Server) adminEndExam(w http.ResponseWriter, r *http.Request) {
-	if err := s.svc.EndExam(chi.URLParam(r, "id"), subjectOf(r), false); err != nil {
+func (s *Server) adminUpdateSession(w http.ResponseWriter, r *http.Request) {
+	var in service.SessionInput
+	if err := readJSON(r, &in); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	e, err := s.svc.UpdateExamSession(chi.URLParam(r, "id"), in, subjectOf(r))
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	ok(w, e)
+}
+
+func (s *Server) adminDeleteSession(w http.ResponseWriter, r *http.Request) {
+	if err := s.svc.DeleteExamSession(chi.URLParam(r, "id"), subjectOf(r)); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
 	ok(w, nil)
 }
 
-func (s *Server) adminExtendExam(w http.ResponseWriter, r *http.Request) {
+func (s *Server) adminEndSession(w http.ResponseWriter, r *http.Request) {
+	if err := s.svc.EndExamSession(chi.URLParam(r, "id"), subjectOf(r), false); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	ok(w, nil)
+}
+
+func (s *Server) adminExtendSession(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Minutes int `json:"minutes"`
 	}
@@ -470,7 +488,7 @@ func (s *Server) adminExtendExam(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
-	e, err := s.svc.ExtendExam(chi.URLParam(r, "id"), in.Minutes, subjectOf(r))
+	e, err := s.svc.ExtendExamSession(chi.URLParam(r, "id"), in.Minutes, subjectOf(r))
 	if err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return

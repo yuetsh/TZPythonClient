@@ -23,6 +23,7 @@ type ServerInfo struct {
 	RoomName        string   `json:"room_name"`
 	EnforceRoom     bool     `json:"enforce_room"`
 	CurrentExam     *Exam    `json:"current_exam"`
+	CurrentSession  *Session `json:"current_session"`
 	StudentCount    int      `json:"student_count"`
 	ClassCount      int      `json:"class_count"`
 	RoomCount       int      `json:"room_count"`
@@ -114,6 +115,7 @@ func (s *Service) Info(appName string) ServerInfo {
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM exams`).Scan(&info.ExamCount)
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM submissions WHERE status='submitted'`).Scan(&info.SubmissionCount)
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM submission_scores WHERE status IN ('pending_grade','ai_suggested','ai_pending','pending_run')`).Scan(&info.PendingGrade)
+	info.CurrentSession = s.CurrentSession()
 	info.CurrentExam = s.CurrentExam()
 	if gs.RoomID != "" {
 		_ = s.db.QueryRow(`SELECT name FROM rooms WHERE id=?`, gs.RoomID).Scan(&info.RoomName)

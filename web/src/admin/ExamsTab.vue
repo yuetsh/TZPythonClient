@@ -17,21 +17,15 @@
           <table>
             <thead>
               <tr>
-                <th>标题</th><th>状态</th><th>时长</th><th>考试时间</th><th>题数</th><th>总分</th><th>机房</th><th>提交</th><th>更新时间</th><th style="width: 300px">操作</th>
+                <th>标题</th><th>状态</th><th>场次</th><th>时长</th><th>题数</th><th>总分</th><th>默认机房</th><th>提交</th><th>更新时间</th><th style="width: 300px">操作</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="e in exams" :key="e.id">
                 <td><strong>{{ e.title }}</strong><div class="muted mono" style="font-size: 12px">{{ e.id }}</div></td>
                 <td><n-tag size="small" :type="statusType(e.status)" :bordered="false" round>{{ statusLabel(e.status) }}</n-tag></td>
+                <td>{{ e.session_count || 0 }}</td>
                 <td>{{ e.duration_min }} 分钟</td>
-                <td style="font-size: 12px">
-                  <template v-if="e.start_at || e.end_at">
-                    <div>{{ fmtShort(e.start_at) }}</div>
-                    <div class="muted">至 {{ fmtShort(e.end_at) }}</div>
-                  </template>
-                  <span v-else class="muted">—</span>
-                </td>
                 <td>{{ e.question_count }}</td>
                 <td>{{ e.total_score }}</td>
                 <td>{{ e.room_name || '不限' }}</td>
@@ -39,16 +33,57 @@
                 <td class="muted" style="font-size: 12px">{{ fmtDateTime(e.updated_at) }}</td>
                 <td>
                   <div class="actions">
-                    <n-button v-if="e.status !== 'running' && e.status !== 'ended'" size="small" @click="openEdit(e.id)">编辑</n-button>
-                    <n-button v-if="e.status !== 'running' && e.status !== 'ended'" size="small" type="primary" @click="startExam(e)">开考</n-button>
-                    <n-button v-if="e.status === 'running'" size="small" @click="extendExam(e)">延时</n-button>
-                    <n-button v-if="e.status === 'running'" size="small" type="error" secondary @click="endExam(e)">结束</n-button>
+                    <n-button v-if="!e.session_count && e.status !== 'running' && e.status !== 'ended'" size="small" @click="openEdit(e.id)">编辑</n-button>
+                    <n-button size="small" type="primary" @click="openSessionModal(e)">安排场次</n-button>
                     <n-button v-if="e.status === 'ended' || e.submitted_count > 0" size="small" @click="emit('goto-grading', e.id)">阅卷 / 成绩</n-button>
-                    <n-button v-if="e.status !== 'running' && e.submission_count === 0" size="small" type="error" secondary @click="deleteExam(e)">删除</n-button>
+                    <n-button v-if="e.status !== 'running' && e.submission_count === 0 && !e.session_count" size="small" type="error" secondary @click="deleteExam(e)">删除</n-button>
                   </div>
                 </td>
               </tr>
               <tr v-if="exams.length === 0"><td colspan="10" class="empty">还没有试卷，点击右上角“新建试卷”开始出题</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 考试场次 -->
+      <div class="panel" style="margin-top: 16px">
+        <div class="panel-title-row">
+          <h3>考试场次</h3>
+          <div class="muted" style="font-size: 13px">同一机房、同一考生的场次时间不能重叠</div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>场次</th><th>试卷</th><th>机房</th><th>考生</th><th>考试时间</th><th>状态</th><th>提交</th><th style="width: 280px">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="ss in sessions" :key="ss.id">
+                <td><strong>{{ ss.name }}</strong><div class="muted mono" style="font-size: 12px">{{ ss.id }}</div></td>
+                <td>{{ ss.exam_title }}</td>
+                <td>{{ ss.room_name || '不限机房' }}</td>
+                <td>{{ ss.student_count }} 人</td>
+                <td style="font-size: 12px">
+                  <div>{{ fmtShort(ss.start_at) }}</div>
+                  <div class="muted">至 {{ fmtShort(ss.end_at) }}</div>
+                </td>
+                <td>
+                  <n-tag size="small" :type="sessionStatusType(ss.status)" :bordered="false" round>{{ sessionStatusLabel(ss.status) }}</n-tag>
+                  <span v-if="ss.status === 'running'" class="muted" style="font-size: 12px; margin-left: 6px">剩 {{ fmtRemain(ss.remaining_seconds) }}</span>
+                </td>
+                <td>{{ ss.submitted_count }} / {{ ss.submission_count }}</td>
+                <td>
+                  <div class="actions">
+                    <n-button v-if="ss.status === 'scheduled'" size="small" @click="openSessionModal(null, ss)">编辑</n-button>
+                    <n-button v-if="ss.status === 'running'" size="small" @click="extendSession(ss)">延时</n-button>
+                    <n-button v-if="ss.status !== 'ended'" size="small" type="error" secondary @click="endSession(ss)">结束</n-button>
+                    <n-button v-if="ss.status !== 'running' && ss.submission_count === 0" size="small" type="error" secondary @click="deleteSession(ss)">删除</n-button>
+                  </div>
+                </td>
+              </tr>
+              <tr v-if="sessions.length === 0"><td colspan="8" class="empty">还没有考试场次，请在试卷列表中点击“安排场次”</td></tr>
             </tbody>
           </table>
         </div>
@@ -215,35 +250,60 @@
       </div>
     </template>
 
-    <!-- 开考时间设置 -->
-    <n-modal v-model:show="startModal.show" preset="card" title="开考设置" :mask-closable="false" style="max-width: 440px; width: calc(100% - 32px)">
-      <div class="muted" style="margin-bottom: 12px">{{ startModal.title }}（试卷时长 {{ startModal.duration }} 分钟）</div>
+    <!-- 新建 / 编辑场次 -->
+    <n-modal v-model:show="sessionModal.show" preset="card" :title="sessionModal.id ? '编辑场次' : `安排场次：${sessionModal.examTitle}`" :mask-closable="false" style="max-width: 720px; width: calc(100% - 32px)">
+      <div class="start-row">
+        <label>场次名称</label>
+        <n-input v-model:value="sessionModal.name" placeholder="如：上午第一场（留空自动命名）" :maxlength="60" />
+      </div>
+      <div class="start-row">
+        <label>机房</label>
+        <n-select v-model:value="sessionModal.room_id" :options="sessionRoomOptions" />
+      </div>
       <div class="start-row">
         <label>开始时间</label>
         <n-date-picker
-          v-model:value="startModal.start"
+          v-model:value="sessionModal.start"
           type="datetime"
           format="yyyy-MM-dd HH:mm"
           :clearable="false"
           style="width: 100%"
-          @update:value="onStartTimeChange"
+          @update:value="onSessionStartChange"
         />
       </div>
       <div class="start-row">
         <label>结束时间</label>
-        <n-date-picker v-model:value="startModal.end" type="datetime" format="yyyy-MM-dd HH:mm" :clearable="false" style="width: 100%" />
+        <n-date-picker v-model:value="sessionModal.end" type="datetime" format="yyyy-MM-dd HH:mm" :clearable="false" style="width: 100%" />
       </div>
-      <div class="muted" style="margin-top: 8px">开始时间晚于当前时间时，学生端将在开始时间到达后自动进入答题。</div>
-      <div class="row" style="justify-content: flex-end; margin-top: 18px">
-        <n-button @click="startModal.show = false">取消</n-button>
-        <n-button type="primary" :loading="startModal.saving" @click="confirmStart">开始考试</n-button>
+      <div class="muted" style="margin: 4px 0 10px">
+        考生名单（已选 <strong>{{ sessionModal.student_exam_nos.length }}</strong> 人）：只有名单内的学生能看到并参加本场考试
+      </div>
+      <div class="row" style="margin-bottom: 8px; flex-wrap: wrap">
+        <n-input v-model:value="sessionFilter.q" placeholder="搜索姓名 / 准考证号" clearable style="width: 190px" />
+        <n-select v-model:value="sessionFilter.class_id" :options="classFilterOptions" style="width: 150px" />
+        <n-select v-model:value="sessionFilter.room_id" :options="sessionRoomFilterOptions" style="width: 150px" />
+        <span style="flex: 1"></span>
+        <n-button size="small" @click="selectAllFilteredStudents">全选筛选结果</n-button>
+        <n-button size="small" @click="sessionModal.student_exam_nos = []">清空已选</n-button>
+      </div>
+      <div class="student-pick">
+        <n-checkbox-group v-model:value="sessionModal.student_exam_nos">
+          <div v-for="st in filteredSessionStudents" :key="st.exam_no" class="pick-row">
+            <n-checkbox :value="st.exam_no" :label="`${st.name}（${st.exam_no}）${st.class_name || '无班级'}${st.room_name ? '｜' + st.room_name : ''}`" />
+          </div>
+          <div v-if="filteredSessionStudents.length === 0" class="muted" style="padding: 12px">没有符合条件的学生</div>
+        </n-checkbox-group>
+      </div>
+      <div class="row" style="justify-content: flex-end; margin-top: 16px">
+        <n-button @click="sessionModal.show = false">取消</n-button>
+        <n-button type="primary" :loading="sessionModal.saving" @click="saveSession">{{ sessionModal.id ? '保存' : '创建并开考' }}</n-button>
       </div>
     </n-modal>
   </div>
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent, h, reactive, ref, computed, onMounted } from 'vue'
+import { defineAsyncComponent, h, reactive, ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { NInputNumber } from 'naive-ui'
 import { adminApi, fmtDateTime } from '../shared/api'
 import { useFeedback } from '../shared/feedback'
@@ -256,6 +316,9 @@ const emit = defineEmits<{ (e: 'goto-grading', examID: string): void }>()
 
 const exams = ref<any[]>([])
 const rooms = ref<any[]>([])
+const classes = ref<any[]>([])
+const students = ref<any[]>([])
+const sessions = ref<any[]>([])
 const error = ref('')
 const editing = ref(false)
 const saving = ref(false)
@@ -266,12 +329,40 @@ let keySeq = 0
 
 const form = reactive<any>({ id: '', title: '', duration_min: 60, room_id: '', multiple_partial: false, questions: [] as any[] })
 
-const startModal = reactive<any>({ show: false, saving: false, exam: null as any, title: '', duration: 60, start: 0, end: 0 })
+const sessionModal = reactive<any>({
+  show: false, saving: false, id: '', exam_id: '', examTitle: '', duration: 60,
+  name: '', room_id: '', start: 0, end: 0, student_exam_nos: [] as string[],
+})
+const sessionFilter = reactive({ q: '', class_id: '', room_id: '' })
 
 const roomOptions = computed(() => [
   { label: '不限机房（所有学生可参加）', value: '' },
   ...rooms.value.map((r) => ({ label: r.name, value: r.id })),
 ])
+const sessionRoomOptions = computed(() => [
+  { label: '不限机房', value: '' },
+  ...rooms.value.map((r) => ({ label: r.name, value: r.id })),
+])
+const classFilterOptions = computed(() => [
+  { label: '全部班级', value: '' },
+  ...classes.value.map((c) => ({ label: c.name, value: c.id })),
+])
+const sessionRoomFilterOptions = computed(() => [
+  { label: '全部机房', value: '' },
+  ...rooms.value.map((r) => ({ label: r.name, value: r.id })),
+])
+const filteredSessionStudents = computed(() => {
+  const q = (sessionFilter.q || '').trim().toLowerCase()
+  return students.value.filter((st) => {
+    if (sessionFilter.class_id && st.class_id !== sessionFilter.class_id) return false
+    if (sessionFilter.room_id && st.room_id !== sessionFilter.room_id) return false
+    if (q) {
+      const hay = `${st.name || ''} ${st.exam_no || ''}`.toLowerCase()
+      if (!hay.includes(q)) return false
+    }
+    return true
+  })
+})
 const typeOptions = [
   { label: '单选题', value: 'single' },
   { label: '多选题', value: 'multiple' },
@@ -301,12 +392,36 @@ function statusLabel(s: string) {
 function statusType(s: string): 'success' | 'default' | 'warning' | 'error' {
   return s === 'running' ? 'success' : s === 'ended' ? 'default' : 'warning'
 }
+function sessionStatusLabel(s: string) {
+  const m: Record<string, string> = { scheduled: '未开始', running: '进行中', ended: '已结束' }
+  return m[s] || s
+}
+function sessionStatusType(s: string): 'success' | 'default' | 'warning' | 'error' {
+  return s === 'running' ? 'success' : s === 'ended' ? 'default' : 'warning'
+}
+function fmtRemain(sec: number) {
+  sec = Math.max(0, Math.floor(sec || 0))
+  const h = Math.floor(sec / 3600)
+  const m = Math.floor((sec % 3600) / 60)
+  const s = sec % 60
+  const p = (n: number) => String(n).padStart(2, '0')
+  return h > 0 ? `${h}:${p(m)}:${p(s)}` : `${p(m)}:${p(s)}`
+}
 
 async function load() {
   try {
-    const [es, rs] = await Promise.all([adminApi<any[]>('GET', '/api/admin/exams'), adminApi<any[]>('GET', '/api/admin/rooms')])
+    const [es, rs, cs, sts, sss] = await Promise.all([
+      adminApi<any[]>('GET', '/api/admin/exams'),
+      adminApi<any[]>('GET', '/api/admin/rooms'),
+      adminApi<any[]>('GET', '/api/admin/classes'),
+      adminApi<any[]>('GET', '/api/admin/students'),
+      adminApi<any[]>('GET', '/api/admin/sessions'),
+    ])
     exams.value = es
     rooms.value = rs
+    classes.value = cs
+    students.value = sts
+    sessions.value = sss
     error.value = ''
   } catch (e: any) {
     error.value = e.message || '加载失败'
@@ -571,7 +686,7 @@ async function onImportFile(ev: Event) {
     }
     const created = await adminApi<any>('POST', '/api/admin/exams', payload)
     await load()
-    fb.ok(`已导入试卷「${created.title}」：共 ${created.question_count} 题，总分 ${created.total_score} 分。当前为草稿状态，可在列表中点击“编辑”查看或直接“开考”。`)
+    fb.ok(`已导入试卷「${created.title}」：共 ${created.question_count} 题，总分 ${created.total_score} 分。当前为草稿状态，可在列表中点击“编辑”查看，或点击“安排场次”设置考试。`)
   } catch (e: any) {
     error.value = '导入试卷失败：' + (e.message || '未知错误')
   } finally {
@@ -580,65 +695,119 @@ async function onImportFile(ev: Event) {
   }
 }
 
-async function startExam(e: any) {
+function openSessionModal(exam: any, sess?: any) {
+  sessionFilter.q = ''
+  sessionFilter.class_id = ''
+  if (sess) {
+    try {
+      adminApi<any>('GET', `/api/admin/sessions/${sess.id}`).then((full) => {
+        sessionModal.id = full.id
+        sessionModal.exam_id = full.exam_id
+        sessionModal.examTitle = full.exam_title
+        sessionModal.name = full.name || ''
+        sessionModal.room_id = full.room_id || ''
+        sessionModal.start = new Date(full.start_at).getTime()
+        sessionModal.end = new Date(full.end_at).getTime()
+        sessionModal.student_exam_nos = (full.student_exam_nos || []).slice()
+        sessionFilter.room_id = full.room_id || ''
+        sessionModal.show = true
+      }).catch((err: any) => fb.error(err.message || '加载场次失败'))
+    } catch (err: any) {
+      fb.error(err.message || '加载场次失败')
+    }
+    return
+  }
   const now = Date.now()
-  startModal.exam = e
-  startModal.title = e.title
-  startModal.duration = e.duration_min
-  startModal.start = now
-  startModal.end = now + Number(e.duration_min || 60) * 60000
-  startModal.show = true
+  const duration = Number(exam.duration_min || 60)
+  sessionModal.id = ''
+  sessionModal.exam_id = exam.id
+  sessionModal.examTitle = exam.title
+  sessionModal.duration = duration
+  sessionModal.name = ''
+  sessionModal.room_id = exam.room_id || ''
+  sessionModal.start = now
+  sessionModal.end = now + duration * 60000
+  sessionModal.student_exam_nos = []
+  sessionFilter.room_id = exam.room_id || ''
+  sessionModal.show = true
 }
 
-function onStartTimeChange(v: number | null) {
+function onSessionStartChange(v: number | null) {
   if (!v) return
-  startModal.start = v
-  if (!startModal.end || startModal.end <= v) {
-    startModal.end = v + Number(startModal.duration || 60) * 60000
+  sessionModal.start = v
+  if (!sessionModal.id && (!sessionModal.end || sessionModal.end <= v)) {
+    sessionModal.end = v + Number(sessionModal.duration || 60) * 60000
   }
 }
 
-async function confirmStart() {
-  if (startModal.saving) return
-  const e = startModal.exam
-  if (!e) return
-  if (!startModal.start || !startModal.end) {
+function selectAllFilteredStudents() {
+  const merged = new Set<string>(sessionModal.student_exam_nos || [])
+  for (const st of filteredSessionStudents.value) merged.add(st.exam_no)
+  sessionModal.student_exam_nos = Array.from(merged)
+}
+
+async function saveSession() {
+  if (sessionModal.saving) return
+  if (!sessionModal.start || !sessionModal.end) {
     fb.error('请选择开始和结束时间')
     return
   }
-  if (startModal.end <= startModal.start) {
+  if (sessionModal.end <= sessionModal.start) {
     fb.error('结束时间必须晚于开始时间')
     return
   }
-  startModal.saving = true
+  if (!sessionModal.student_exam_nos || sessionModal.student_exam_nos.length === 0) {
+    fb.error('请至少选择一名考生')
+    return
+  }
+  const payload = {
+    exam_id: sessionModal.exam_id,
+    room_id: sessionModal.room_id,
+    name: sessionModal.name || '',
+    start_at: new Date(sessionModal.start).toISOString(),
+    end_at: new Date(sessionModal.end).toISOString(),
+    student_exam_nos: sessionModal.student_exam_nos,
+  }
+  sessionModal.saving = true
   try {
-    await adminApi('POST', `/api/admin/exams/${e.id}/start`, {
-      start_at: new Date(startModal.start).toISOString(),
-      end_at: new Date(startModal.end).toISOString(),
-    })
-    startModal.show = false
+    if (sessionModal.id) {
+      await adminApi('PUT', `/api/admin/sessions/${sessionModal.id}`, payload)
+    } else {
+      await adminApi('POST', '/api/admin/sessions', payload)
+    }
+    sessionModal.show = false
     await load()
   } catch (err: any) {
-    fb.error(err.message || '开考失败')
+    fb.error(err.message || '保存场次失败')
   } finally {
-    startModal.saving = false
+    sessionModal.saving = false
   }
 }
 
-async function endExam(e: any) {
-  if (!(await fb.confirm(`确定结束考试“${e.title}”吗？未提交的草稿将自动转为已提交，之后学生不能再修改。`))) return
+async function endSession(ss: any) {
+  if (!(await fb.confirm(`确定结束场次“${ss.name}”吗？未提交的草稿将自动转为已提交，之后学生不能再修改。`))) return
   try {
-    await adminApi('POST', `/api/admin/exams/${e.id}/end`)
+    await adminApi('POST', `/api/admin/sessions/${ss.id}/end`)
     await load()
   } catch (err: any) {
     fb.error(err.message || '操作失败')
   }
 }
 
-async function extendExam(e: any) {
+async function deleteSession(ss: any) {
+  if (!(await fb.confirm(`确定删除场次“${ss.name}”吗？此操作不可恢复。`))) return
+  try {
+    await adminApi('DELETE', `/api/admin/sessions/${ss.id}`)
+    await load()
+  } catch (err: any) {
+    fb.error(err.message || '删除失败')
+  }
+}
+
+async function extendSession(ss: any) {
   const n = ref(10)
   fb.dialog.create({
-    title: `延时“${e.title}”`,
+    title: `延时“${ss.name}”`,
     content: () =>
       h('div', { style: 'display: flex; align-items: center; gap: 8px; margin-top: 12px' }, [
         h('span', null, '延长'),
@@ -658,7 +827,7 @@ async function extendExam(e: any) {
       const minutesNum = n.value
       if (!minutesNum || minutesNum <= 0) return
       try {
-        await adminApi('POST', `/api/admin/exams/${e.id}/extend`, { minutes: minutesNum })
+        await adminApi('POST', `/api/admin/sessions/${ss.id}/extend`, { minutes: minutesNum })
         await load()
       } catch (err: any) {
         fb.error(err.message || '延时失败')
@@ -677,13 +846,23 @@ async function deleteExam(e: any) {
   }
 }
 
-onMounted(load)
+let refreshTimer: any = null
+onMounted(() => {
+  load()
+  refreshTimer = setInterval(() => {
+    if (!editing.value && !sessionModal.show) load()
+  }, 5000)
+})
+onBeforeUnmount(() => clearInterval(refreshTimer))
 </script>
 
 <style scoped>
 .q-edit { border-left: 4px solid var(--primary); }
 .start-row { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 .start-row > label { flex: 0 0 72px; color: var(--muted); }
+.student-pick { border: 1px solid var(--line); border-radius: 8px; padding: 8px; max-height: 240px; overflow-y: auto; background: #fff; }
+.pick-row { padding: 4px 6px; border-radius: 6px; }
+.pick-row:hover { background: #f1f5f9; }
 .opt-row { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
 .opt-row > .opt-key { flex: 0 0 70px; width: 70px; }
 .opt-row > .opt-text { flex: 1 1 160px; min-width: 0; width: auto; }

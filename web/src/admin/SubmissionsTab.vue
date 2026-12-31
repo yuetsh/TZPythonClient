@@ -60,7 +60,7 @@
           <div>
             <h3 style="margin: 0 0 4px">{{ selected.name || selected.exam_no }} <span class="muted mono" style="font-size: 14px">{{ selected.exam_no }}</span></h3>
             <div class="muted" style="font-size: 13px">
-              {{ selected.exam_title }}｜{{ selected.class_name || '无班级' }}｜提交时间 {{ fmtDateTime(selected.submitted_at) }}
+              {{ selected.exam_title }}<template v-if="selected.session_name">（{{ selected.session_name }}）</template>｜{{ selected.class_name || '无班级' }}｜提交时间 {{ fmtDateTime(selected.submitted_at) }}
             </div>
             <div class="row" style="margin-top: 8px">
               <span class="badge info">总分 {{ scoreText(selected.total_score) }}</span>

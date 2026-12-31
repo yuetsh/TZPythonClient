@@ -38,6 +38,8 @@ type RunRow struct {
 type SubmissionListItem struct {
 	ID             int64    `json:"id"`
 	ExamID         string   `json:"exam_id"`
+	SessionID      string   `json:"session_id"`
+	SessionName    string   `json:"session_name"`
 	ExamTitle      string   `json:"exam_title"`
 	ExamNo         string   `json:"exam_no"`
 	Name           string   `json:"name"`
@@ -75,11 +77,12 @@ func nullFloat(n sql.NullFloat64) *float64 {
 }
 
 func (s *Service) ListSubmissions(examID, status, q string) ([]SubmissionListItem, error) {
-	sqlStr := `SELECT s.id, s.exam_id, e.title, s.exam_no, COALESCE(st.name,''), COALESCE(c.name,''), COALESCE(r.name,''),
+	sqlStr := `SELECT s.id, s.exam_id, s.session_id, COALESCE(es.name,''), e.title, s.exam_no, COALESCE(st.name,''), COALESCE(c.name,''), COALESCE(r.name,''),
 		s.status, s.grading_status, s.total_score, s.objective_score, s.program_score, s.revision,
 		COALESCE(s.submitted_at,''), s.updated_at, s.synced, s.sync_error
 		FROM submissions s
 		JOIN exams e ON e.id = s.exam_id
+		LEFT JOIN exam_sessions es ON es.id = s.session_id
 		LEFT JOIN students st ON st.exam_no = s.exam_no
 		LEFT JOIN classes c ON c.id = st.class_id
 		LEFT JOIN rooms r ON r.id = st.room_id
@@ -125,7 +128,7 @@ func scanSubmissionItem(sc interface{ Scan(...any) error }) (SubmissionListItem,
 	var it SubmissionListItem
 	var total, obj, prog sql.NullFloat64
 	var synced int
-	err := sc.Scan(&it.ID, &it.ExamID, &it.ExamTitle, &it.ExamNo, &it.Name, &it.ClassName, &it.RoomName,
+	err := sc.Scan(&it.ID, &it.ExamID, &it.SessionID, &it.SessionName, &it.ExamTitle, &it.ExamNo, &it.Name, &it.ClassName, &it.RoomName,
 		&it.Status, &it.GradingStatus, &total, &obj, &prog, &it.Revision,
 		&it.SubmittedAt, &it.UpdatedAt, &synced, &it.SyncError)
 	it.TotalScore, it.ObjectiveScore, it.ProgramScore = nullFloat(total), nullFloat(obj), nullFloat(prog)
@@ -143,14 +146,29 @@ func (s *Service) listDraftStudents(examID, q string) ([]SubmissionListItem, err
 	if examID == "" {
 		return []SubmissionListItem{}, nil
 	}
-	sqlStr := `SELECT st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,''), s.id, s.status, s.grading_status, s.total_score, s.objective_score, s.program_score, s.revision, s.submitted_at, s.updated_at, s.synced, s.sync_error
-		FROM students st
-		LEFT JOIN classes c ON c.id=st.class_id
-		LEFT JOIN rooms r ON r.id=st.room_id
-		LEFT JOIN submissions s ON s.exam_no=st.exam_no AND s.exam_id=?
-		WHERE (s.id IS NULL OR s.status='draft')`
+	// 如果该试卷已有场次，未提交名单按最近一个场次的考生名单统计
+	var sessID string
+	_ = s.db.QueryRow(`SELECT id FROM exam_sessions WHERE exam_id=? ORDER BY start_at DESC, id DESC LIMIT 1`, examID).Scan(&sessID)
+	var sqlStr string
 	var args []any
-	args = append(args, examID)
+	if sessID != "" {
+		sqlStr = `SELECT st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,''), s.id, s.status, s.grading_status, s.total_score, s.objective_score, s.program_score, s.revision, s.submitted_at, s.updated_at, s.synced, s.sync_error
+			FROM exam_session_students ss
+			JOIN students st ON st.exam_no=ss.exam_no
+			LEFT JOIN classes c ON c.id=st.class_id
+			LEFT JOIN rooms r ON r.id=st.room_id
+			LEFT JOIN submissions s ON s.exam_no=st.exam_no AND s.session_id=?
+			WHERE ss.session_id=? AND (s.id IS NULL OR s.status='draft')`
+		args = append(args, sessID, sessID)
+	} else {
+		sqlStr = `SELECT st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,''), s.id, s.status, s.grading_status, s.total_score, s.objective_score, s.program_score, s.revision, s.submitted_at, s.updated_at, s.synced, s.sync_error
+			FROM students st
+			LEFT JOIN classes c ON c.id=st.class_id
+			LEFT JOIN rooms r ON r.id=st.room_id
+			LEFT JOIN submissions s ON s.exam_no=st.exam_no AND s.exam_id=?
+			WHERE (s.id IS NULL OR s.status='draft')`
+		args = append(args, examID)
+	}
 	if q = strings.TrimSpace(q); q != "" {
 		sqlStr += ` AND (st.exam_no LIKE ? OR st.name LIKE ?)`
 		like := "%" + q + "%"
@@ -174,6 +192,7 @@ func (s *Service) listDraftStudents(examID, q string) ([]SubmissionListItem, err
 			return nil, err
 		}
 		it.ExamID = examID
+		it.SessionID = sessID
 		it.Name, it.ClassName, it.RoomName = name, cls, room
 		it.ID = id.Int64
 		it.Status = "draft"
@@ -234,14 +253,15 @@ func (s *Service) GetSubmissionDetail(id int64) (*SubmissionDetail, error) {
 	var total, obj, prog sql.NullFloat64
 	var synced int
 	var answersJSON string
-	err := s.db.QueryRow(`SELECT s.id, s.exam_id, e.title, s.exam_no, COALESCE(st.name,''), COALESCE(c.name,''), COALESCE(r.name,''),
+	err := s.db.QueryRow(`SELECT s.id, s.exam_id, s.session_id, COALESCE(es.name,''), e.title, s.exam_no, COALESCE(st.name,''), COALESCE(c.name,''), COALESCE(r.name,''),
 		s.status, s.grading_status, s.total_score, s.objective_score, s.program_score, s.revision,
 		COALESCE(s.submitted_at,''), s.updated_at, s.synced, s.sync_error, s.ip, s.ua, s.client_uuid, s.answers_json
 		FROM submissions s JOIN exams e ON e.id=s.exam_id
+		LEFT JOIN exam_sessions es ON es.id=s.session_id
 		LEFT JOIN students st ON st.exam_no=s.exam_no
 		LEFT JOIN classes c ON c.id=st.class_id
 		LEFT JOIN rooms r ON r.id=st.room_id WHERE s.id=?`, id).
-		Scan(&d.ID, &d.ExamID, &d.ExamTitle, &d.ExamNo, &d.Name, &d.ClassName, &d.RoomName,
+		Scan(&d.ID, &d.ExamID, &d.SessionID, &d.SessionName, &d.ExamTitle, &d.ExamNo, &d.Name, &d.ClassName, &d.RoomName,
 			&d.Status, &d.GradingStatus, &total, &obj, &prog, &d.Revision,
 			&d.SubmittedAt, &d.UpdatedAt, &synced, &d.SyncError, &d.IP, &d.UA, &d.ClientUUID, &answersJSON)
 	if err != nil {

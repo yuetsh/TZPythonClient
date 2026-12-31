@@ -27,6 +27,8 @@ type StudentQuestion struct {
 type StudentExam struct {
 	Status           string                     `json:"status"` // no_exam / ready / running / ended
 	ExamID           string                     `json:"exam_id,omitempty"`
+	SessionID        string                     `json:"session_id,omitempty"`
+	SessionName      string                     `json:"session_name,omitempty"`
 	Title            string                     `json:"title,omitempty"`
 	DurationMin      int                        `json:"duration_min,omitempty"`
 	StartAt          string                     `json:"start_at,omitempty"`
@@ -149,24 +151,23 @@ func (s *Service) StudentGetExam(examNo string) (*StudentExam, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ex, err := s.currentExamLocked()
-	if err != nil {
-		return res, nil
-	}
-	if ex.RoomID != "" && st.RoomID != ex.RoomID {
+	sess, ex, state, rerr := s.resolveStudentExam(examNo, time.Now().UTC())
+	if rerr != nil || sess == nil || ex == nil {
 		return res, nil
 	}
 	ex.fillComputed()
 	res.ExamID = ex.ID
+	res.SessionID = sess.ID
+	res.SessionName = sess.Name
 	res.Title = ex.Title
 	res.DurationMin = ex.DurationMin
-	res.StartAt = ex.StartAt
-	res.EndAt = ex.EndAt
+	res.StartAt = sess.StartAt
+	res.EndAt = sess.EndAt
 
 	var subID int64
 	var subStatus, answersJSON, submittedAt string
 	var rev int
-	serr := s.db.QueryRow(`SELECT id, status, answers_json, revision, COALESCE(submitted_at,'') FROM submissions WHERE exam_id=? AND exam_no=?`, ex.ID, examNo).
+	serr := s.db.QueryRow(`SELECT id, status, answers_json, revision, COALESCE(submitted_at,'') FROM submissions WHERE session_id=? AND exam_no=?`, sess.ID, examNo).
 		Scan(&subID, &subStatus, &answersJSON, &rev, &submittedAt)
 	if serr == nil {
 		res.Submitted = subStatus == "submitted"
@@ -178,18 +179,14 @@ func (s *Service) StudentGetExam(examNo string) (*StudentExam, error) {
 		}
 	}
 
-	switch ex.Status {
+	switch state {
 	case "running":
-		if !examHasStarted(ex, time.Now().UTC()) {
-			res.Status = "ready"
-			return res, nil
-		}
 		res.Status = "running"
-		res.RemainingSeconds = ex.RemainingSeconds
+		res.RemainingSeconds = sess.RemainingSeconds
 		res.Questions = studentQuestions(ex.Paper)
 	case "ended":
 		res.Status = "ended"
-	default: // draft / ready：尚未开考
+	default:
 		res.Status = "ready"
 	}
 	return res, nil
@@ -199,32 +196,29 @@ func (s *Service) StudentGetExam(examNo string) (*StudentExam, error) {
 func (s *Service) StudentSaveDraft(examNo string, answers map[string]json.RawMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st, _, err := s.getStudent(examNo)
-	if err != nil {
+	if _, _, err := s.getStudent(examNo); err != nil {
 		return err
 	}
-	ex, err := s.currentExamLocked()
-	if err != nil || ex.Status != "running" {
+	now := time.Now().UTC()
+	sess, ex, state, rerr := s.resolveStudentExam(examNo, now)
+	if rerr != nil || state != "running" {
+		if state == "scheduled" {
+			return errors.New("考试尚未开始")
+		}
 		return errors.New("考试未在进行中")
 	}
-	if ex.RoomID != "" && st.RoomID != ex.RoomID {
-		return errors.New("非本考场考生")
-	}
-	if !examHasStarted(ex, time.Now().UTC()) {
-		return errors.New("考试尚未开始")
-	}
-	if t, ok := parseTime(ex.EndAt); ok && time.Now().UTC().After(t.Add(graceSeconds*time.Second)) {
+	if t, ok := parseTime(sess.EndAt); ok && now.After(t.Add(graceSeconds*time.Second)) {
 		return errors.New("考试已结束")
 	}
 	cleaned := cleanAnswers(ex.Paper, answers)
 	b, _ := json.Marshal(cleaned)
-	now := nowStr()
+	nowS := nowStr()
 	var id int64
 	var curStatus string
-	err = s.db.QueryRow(`SELECT id, status FROM submissions WHERE exam_id=? AND exam_no=?`, ex.ID, examNo).Scan(&id, &curStatus)
+	err := s.db.QueryRow(`SELECT id, status FROM submissions WHERE session_id=? AND exam_no=?`, sess.ID, examNo).Scan(&id, &curStatus)
 	if err == sql.ErrNoRows {
-		_, err = s.db.Exec(`INSERT INTO submissions(exam_id, exam_no, answers_json, status, grading_status, revision, client_uuid, started_at, created_at, updated_at)
-			VALUES(?,?,?,'draft','none',0,'',?,?,?)`, ex.ID, examNo, string(b), now, now, now)
+		_, err = s.db.Exec(`INSERT INTO submissions(session_id, exam_id, exam_no, answers_json, status, grading_status, revision, client_uuid, started_at, created_at, updated_at)
+			VALUES(?,?,?,?,'draft','none',0,'',?,?,?)`, sess.ID, ex.ID, examNo, string(b), nowS, nowS, nowS)
 		return err
 	}
 	if err != nil {
@@ -233,7 +227,7 @@ func (s *Service) StudentSaveDraft(examNo string, answers map[string]json.RawMes
 	if curStatus == "submitted" {
 		return errors.New("试卷已提交，不能修改答案")
 	}
-	_, err = s.db.Exec(`UPDATE submissions SET answers_json=?, updated_at=? WHERE id=?`, string(b), now, id)
+	_, err = s.db.Exec(`UPDATE submissions SET answers_json=?, updated_at=? WHERE id=?`, string(b), nowS, id)
 	return err
 }
 
@@ -241,50 +235,47 @@ func (s *Service) StudentSaveDraft(examNo string, answers map[string]json.RawMes
 func (s *Service) StudentSubmit(examNo string, answers map[string]json.RawMessage, ip, ua string) (revision int, submittedAt string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st, _, err := s.getStudent(examNo)
-	if err != nil {
+	if _, _, err := s.getStudent(examNo); err != nil {
 		return 0, "", err
 	}
-	ex, err := s.currentExamLocked()
-	if err != nil {
+	now := time.Now().UTC()
+	sess, ex, state, rerr := s.resolveStudentExam(examNo, now)
+	if rerr != nil || sess == nil {
 		return 0, "", errors.New("当前没有考试")
 	}
-	if ex.Status != "running" {
-		return 0, "", errors.New("考试已结束，无法提交")
-	}
-	if ex.RoomID != "" && st.RoomID != ex.RoomID {
-		return 0, "", errors.New("非本考场考生")
-	}
-	if !examHasStarted(ex, time.Now().UTC()) {
+	if state == "scheduled" {
 		return 0, "", errors.New("考试尚未开始，无法提交")
 	}
-	if t, ok := parseTime(ex.EndAt); ok && time.Now().UTC().After(t.Add(graceSeconds*time.Second)) {
+	if state != "running" {
+		return 0, "", errors.New("考试已结束，无法提交")
+	}
+	if t, ok := parseTime(sess.EndAt); ok && now.After(t.Add(graceSeconds*time.Second)) {
 		return 0, "", errors.New("考试已结束，无法提交")
 	}
 	var curStatus string
-	if qerr := s.db.QueryRow(`SELECT status FROM submissions WHERE exam_id=? AND exam_no=?`, ex.ID, examNo).Scan(&curStatus); qerr == nil && curStatus == "submitted" {
+	if qerr := s.db.QueryRow(`SELECT status FROM submissions WHERE session_id=? AND exam_no=?`, sess.ID, examNo).Scan(&curStatus); qerr == nil && curStatus == "submitted" {
 		return 0, "", errors.New("试卷已提交，不能重复提交")
 	}
 	var cleaned map[string]json.RawMessage
 	if answers != nil {
 		cleaned = cleanAnswers(ex.Paper, answers)
 	}
-	rev, at, err := s.submitLocked(ex, examNo, cleaned, ip, ua, false)
+	rev, at, err := s.submitLocked(ex, sess.ID, examNo, cleaned, ip, ua, false)
 	if err == nil {
-		s.Audit(examNo, "student_submit", ex.ID+" rev="+itoa(rev))
+		s.Audit(examNo, "student_submit", sess.ID+" rev="+itoa(rev))
 	}
 	return rev, at, err
 }
 
 // submitLocked 写入唯一提交记录并判分入队；已提交的记录不允许覆盖。调用方需持有 s.mu。
-func (s *Service) submitLocked(ex *Exam, examNo string, answers map[string]json.RawMessage, ip, ua string, auto bool) (revision int, submittedAt string, err error) {
+func (s *Service) submitLocked(ex *Exam, sessionID, examNo string, answers map[string]json.RawMessage, ip, ua string, auto bool) (revision int, submittedAt string, err error) {
 	paper := ex.Paper
 	now := nowStr()
 	submittedAt = now
 	var subID int64
 	var curStatus, curAnswers, clientUUID string
 	var curRev int
-	err = s.db.QueryRow(`SELECT id, status, answers_json, revision, client_uuid FROM submissions WHERE exam_id=? AND exam_no=?`, ex.ID, examNo).
+	err = s.db.QueryRow(`SELECT id, status, answers_json, revision, client_uuid FROM submissions WHERE session_id=? AND exam_no=?`, sessionID, examNo).
 		Scan(&subID, &curStatus, &curAnswers, &curRev, &clientUUID)
 	isNew := false
 	if err == sql.ErrNoRows {
@@ -295,9 +286,9 @@ func (s *Service) submitLocked(ex *Exam, examNo string, answers map[string]json.
 		}
 		b, _ := json.Marshal(answers)
 		revision = 1
-		res, ierr := s.db.Exec(`INSERT INTO submissions(exam_id, exam_no, answers_json, status, grading_status, revision, client_uuid, started_at, submitted_at, ip, ua, synced, created_at, updated_at)
-			VALUES(?,?,?,'submitted','grading',?,?,?,?,?,?,0,?,?)`,
-			ex.ID, examNo, string(b), revision, clientUUID, now, now, ip, ua, now, now)
+		res, ierr := s.db.Exec(`INSERT INTO submissions(session_id, exam_id, exam_no, answers_json, status, grading_status, revision, client_uuid, started_at, submitted_at, ip, ua, synced, created_at, updated_at)
+			VALUES(?,?,?,?,'submitted','grading',?,?,?,?,?,?,0,?,?)`,
+			sessionID, ex.ID, examNo, string(b), revision, clientUUID, now, now, ip, ua, now, now)
 		if ierr != nil {
 			return 0, "", ierr
 		}
@@ -353,6 +344,7 @@ func (s *Service) submitLocked(ex *Exam, examNo string, answers map[string]json.
 // StudentStatus 学生端轻量轮询：登录态、考试状态、提交状态。
 type StudentStatus struct {
 	ExamStatus       string `json:"exam_status"`
+	SessionID        string `json:"session_id,omitempty"`
 	RemainingSeconds int64  `json:"remaining_seconds"`
 	Submitted        bool   `json:"submitted"`
 	Revision         int    `json:"revision"`
@@ -363,25 +355,21 @@ func (s *Service) StudentStatus(examNo string) (*StudentStatus, error) {
 	out := &StudentStatus{ExamStatus: "no_exam", ServerTime: nowStr()}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ex, err := s.currentExamLocked()
-	if err == nil {
-		ex.fillComputed()
-		switch ex.Status {
+	sess, _, state, rerr := s.resolveStudentExam(examNo, time.Now().UTC())
+	if rerr == nil && sess != nil {
+		out.SessionID = sess.ID
+		switch state {
 		case "running":
-			if !examHasStarted(ex, time.Now().UTC()) {
-				out.ExamStatus = "ready"
-			} else {
-				out.ExamStatus = "running"
-				out.RemainingSeconds = ex.RemainingSeconds
-			}
+			out.ExamStatus = "running"
+			out.RemainingSeconds = sess.RemainingSeconds
+		case "scheduled":
+			out.ExamStatus = "ready"
 		case "ended":
 			out.ExamStatus = "ended"
-		default:
-			out.ExamStatus = "ready"
 		}
 		var status string
 		var rev int
-		if err := s.db.QueryRow(`SELECT status, revision FROM submissions WHERE exam_id=? AND exam_no=?`, ex.ID, examNo).Scan(&status, &rev); err == nil {
+		if err := s.db.QueryRow(`SELECT status, revision FROM submissions WHERE session_id=? AND exam_no=?`, sess.ID, examNo).Scan(&status, &rev); err == nil {
 			out.Submitted = status == "submitted"
 			out.Revision = rev
 		}

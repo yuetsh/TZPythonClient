@@ -12,6 +12,7 @@ type ClearResult struct {
 	Rooms        int64 `json:"rooms"`
 	Students     int64 `json:"students"`
 	Exams        int64 `json:"exams"`
+	Sessions     int64 `json:"sessions"`
 	Submissions  int64 `json:"submissions"`
 	Scores       int64 `json:"scores"`
 	Runs         int64 `json:"runs"`
@@ -58,6 +59,7 @@ func (s *Service) ClearAllData() (ClearResult, error) {
 	defer tx.Rollback()
 
 	var res ClearResult
+	var ignored int64
 	for _, item := range []struct {
 		dst   *int64
 		query string
@@ -65,6 +67,8 @@ func (s *Service) ClearAllData() (ClearResult, error) {
 		{&res.Scores, `DELETE FROM submission_scores`},
 		{&res.Runs, `DELETE FROM program_runs`},
 		{&res.Submissions, `DELETE FROM submissions`},
+		{&ignored, `DELETE FROM exam_session_students`},
+		{&res.Sessions, `DELETE FROM exam_sessions`},
 		{&res.Exams, `DELETE FROM exams`},
 		{&res.Students, `DELETE FROM students`},
 		{&res.Classes, `DELETE FROM classes`},
@@ -118,10 +122,12 @@ func (s *Service) ClearStudentData() (ClearStudentDataResult, error) {
 	defer tx.Rollback()
 
 	var res ClearStudentDataResult
+	var rosterDeleted int64
 	for _, item := range []struct {
 		dst   *int64
 		query string
 	}{
+		{&rosterDeleted, `DELETE FROM exam_session_students`},
 		{&res.Students, `DELETE FROM students`},
 		{&res.Classes, `DELETE FROM classes`},
 		{&res.Rooms, `DELETE FROM rooms`},

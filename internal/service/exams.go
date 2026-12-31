@@ -174,6 +174,7 @@ type Exam struct {
 	TotalScore       float64      `json:"total_score"`
 	SubmissionCount  int          `json:"submission_count"`
 	SubmittedCount   int          `json:"submitted_count"`
+	SessionCount     int          `json:"session_count"`
 }
 
 func (s *Service) loadExam(id string) (*Exam, error) {
@@ -192,8 +193,66 @@ func (s *Service) loadExam(id string) (*Exam, error) {
 	}
 	e.Paper = paper
 	e.RoomName = roomName.String
+	s.applySessions(&e)
 	e.fillComputed()
 	return &e, nil
+}
+
+// applySessions 根据试卷的场次计算试卷聚合状态，并用当前场次填充起止时间。
+func (s *Service) applySessions(e *Exam) {
+	rows, err := s.db.Query(`SELECT status, start_at, end_at FROM exam_sessions WHERE exam_id=?`, e.ID)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	var list []sessionBrief
+	for rows.Next() {
+		var b sessionBrief
+		if rows.Scan(&b.status, &b.startAt, &b.endAt) == nil {
+			list = append(list, b)
+		}
+	}
+	e.SessionCount = len(list)
+	if len(list) == 0 {
+		if e.Status == "running" || e.Status == "ended" {
+			e.Status = "ready"
+		}
+		return
+	}
+	now := time.Now().UTC()
+	var active, scheduled, ended *sessionBrief
+	for i := range list {
+		it := &list[i]
+		switch sessionState(it.status, it.startAt, it.endAt, now) {
+		case "running":
+			if active == nil || it.startAt > active.startAt {
+				active = it
+			}
+		case "scheduled":
+			if scheduled == nil || it.startAt < scheduled.startAt {
+				scheduled = it
+			}
+		default:
+			if ended == nil || it.endAt > ended.endAt {
+				ended = it
+			}
+		}
+	}
+	switch {
+	case active != nil:
+		e.Status = "running"
+		e.StartAt, e.EndAt = active.startAt, active.endAt
+	case scheduled != nil:
+		e.Status = "ready"
+		e.StartAt, e.EndAt = scheduled.startAt, scheduled.endAt
+	case ended != nil:
+		e.Status = "ended"
+		e.StartAt, e.EndAt = ended.startAt, ended.endAt
+	}
+}
+
+type sessionBrief struct {
+	status, startAt, endAt string
 }
 
 type sqlNullString struct{ String string }
@@ -223,13 +282,6 @@ func (e *Exam) fillComputed() {
 	}
 }
 
-// examHasStarted 判断考试是否已到开考时间（未设置开始时间视为已开始）。
-func examHasStarted(e *Exam, now time.Time) bool {
-	if st, ok := parseTime(e.StartAt); ok && now.Before(st) {
-		return false
-	}
-	return true
-}
 
 func (s *Service) fillExamCounts(e *Exam) {
 	_ = s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(CASE WHEN status='submitted' THEN 1 ELSE 0 END),0) FROM submissions WHERE exam_id=?`, e.ID).
@@ -315,8 +367,8 @@ func (s *Service) SaveExam(in ExamInput, actor string) (*Exam, error) {
 	if cur.Status == "running" {
 		return nil, errors.New("考试进行中，不能修改试卷")
 	}
-	if cur.Status == "ended" {
-		return nil, errors.New("考试已结束，不能修改试卷")
+	if cur.SessionCount > 0 {
+		return nil, errors.New("试卷已安排场次，不能修改试卷；如需调整请先删除未使用的场次")
 	}
 	if _, err := s.db.Exec(`UPDATE exams SET title=?, duration_min=?, paper_json=?, room_id=?, updated_at=? WHERE id=?`,
 		in.Title, in.DurationMin, string(paperJSON), in.RoomID, now, id); err != nil {
@@ -341,185 +393,94 @@ func (s *Service) DeleteExam(id string, actor string) error {
 	if n > 0 {
 		return errors.New("该试卷已有学生作答记录，不能删除")
 	}
-	if _, err := s.db.Exec(`DELETE FROM exams WHERE id=?`, id); err != nil {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM exam_session_students WHERE session_id IN (SELECT id FROM exam_sessions WHERE exam_id=?)`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM exam_sessions WHERE exam_id=?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM exams WHERE id=?`, id); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	s.Audit(actor, "exam_delete", id)
 	return nil
 }
 
-// StartExam 开考，可指定开始与结束时间；未指定时默认立即开始、时长为试卷设定时长。
-func (s *Service) StartExam(id, actor string, startAt, endAt time.Time) (*Exam, error) {
+// StartExam 兼容旧接口：按试卷默认机房和全部启用学生创建一场立即开始的场次。
+func (s *Service) StartExam(id, actor string, startAt, endAt time.Time) (*Session, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	cur, err := s.loadExam(id)
+	exam, err := s.loadExam(id)
+	s.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
-	if cur.Status == "running" {
-		return nil, errors.New("该考试已在进行中")
-	}
-	if cur.Status == "ended" {
-		return nil, errors.New("该考试已结束，不能再次开考")
-	}
-	var running int
-	_ = s.db.QueryRow(`SELECT COUNT(*) FROM exams WHERE status='running'`).Scan(&running)
-	if running > 0 {
-		return nil, errors.New("已有考试正在进行，请先结束当前考试")
-	}
-	if cur.Paper == nil || len(cur.Paper.Questions) == 0 {
-		return nil, errors.New("试卷没有题目，无法开考")
+	var roster []string
+	rows, qerr := s.db.Query(`SELECT exam_no FROM students WHERE status='active' AND (?='' OR room_id=?) ORDER BY exam_no`, exam.RoomID, exam.RoomID)
+	if qerr == nil {
+		for rows.Next() {
+			var no string
+			if rows.Scan(&no) == nil {
+				roster = append(roster, no)
+			}
+		}
+		rows.Close()
 	}
 	now := time.Now().UTC()
 	if startAt.IsZero() {
 		startAt = now
 	}
-	startAt = startAt.UTC().Truncate(time.Second)
 	if endAt.IsZero() {
-		endAt = startAt.Add(time.Duration(cur.DurationMin) * time.Minute)
+		endAt = startAt.Add(time.Duration(exam.DurationMin) * time.Minute)
 	}
-	endAt = endAt.UTC().Truncate(time.Second)
-	if !endAt.After(startAt) {
-		return nil, errors.New("结束时间必须晚于开始时间")
-	}
-	startStr := fmtTime(startAt)
-	endStr := fmtTime(endAt)
-	if _, err := s.db.Exec(`UPDATE exams SET status='running', start_at=?, end_at=?, updated_at=? WHERE id=?`, startStr, endStr, nowStr(), id); err != nil {
-		return nil, err
-	}
-	s.Audit(actor, "exam_start", fmt.Sprintf("%s %s ~ %s", id, startStr, endStr))
-	return s.loadExam(id)
+	return s.CreateExamSession(SessionInput{
+		ExamID:         id,
+		RoomID:         exam.RoomID,
+		StartAt:        fmtTime(startAt),
+		EndAt:          fmtTime(endAt),
+		StudentExamNos: roster,
+	}, actor)
 }
 
-// EndExam 结束考试，并将未提交的非空草稿自动转为提交。
-func (s *Service) EndExam(id, actor string, auto bool) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	cur, err := s.loadExam(id)
-	if err != nil {
-		return err
-	}
-	if cur.Status != "running" {
-		if auto {
-			return nil
-		}
-		return errors.New("考试未在进行中")
-	}
+// CurrentSession 返回当前最相关的场次：进行中优先，否则最近下一场，否则最近已结束。
+func (s *Service) CurrentSession() *Session {
 	now := nowStr()
-	if _, err := s.db.Exec(`UPDATE exams SET status='ended', end_at=?, updated_at=? WHERE id=?`, now, now, id); err != nil {
-		return err
-	}
-	// 未提交的草稿自动提交（包括空草稿？空草稿视为未参加，不生成提交）
-	type pending struct{ examNo, answers string }
-	rows, err := s.db.Query(`SELECT exam_no, answers_json FROM submissions WHERE exam_id=? AND status='draft'`, id)
-	if err == nil {
-		var list []pending
-		for rows.Next() {
-			var p pending
-			if rows.Scan(&p.examNo, &p.answers) == nil {
-				list = append(list, p)
-			}
-		}
-		rows.Close()
-		for _, p := range list {
-			var m map[string]json.RawMessage
-			if json.Unmarshal([]byte(p.answers), &m) == nil && len(m) > 0 {
-				_, _, _ = s.submitLocked(cur, p.examNo, m, "", "", true)
-			}
+	var id string
+	if err := s.db.QueryRow(`SELECT id FROM exam_sessions WHERE status<>'ended' AND start_at<=? AND end_at>? ORDER BY start_at DESC, id DESC LIMIT 1`, now, now).Scan(&id); err == nil {
+		if ss, err := s.loadSession(id, false); err == nil {
+			return ss
 		}
 	}
-	if auto {
-		s.Audit("system", "exam_auto_end", id)
-	} else {
-		s.Audit(actor, "exam_end", id)
+	if err := s.db.QueryRow(`SELECT id FROM exam_sessions WHERE status<>'ended' AND start_at>? ORDER BY start_at ASC, id ASC LIMIT 1`, now).Scan(&id); err == nil {
+		if ss, err := s.loadSession(id, false); err == nil {
+			return ss
+		}
+	}
+	if err := s.db.QueryRow(`SELECT id FROM exam_sessions WHERE status='ended' OR end_at<=? ORDER BY end_at DESC, id DESC LIMIT 1`, now).Scan(&id); err == nil {
+		if ss, err := s.loadSession(id, false); err == nil {
+			return ss
+		}
 	}
 	return nil
 }
 
-func (s *Service) ExtendExam(id string, minutes int, actor string) (*Exam, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if minutes <= 0 || minutes > 600 {
-		return nil, errors.New("延长时间应在 1–600 分钟之间")
-	}
-	cur, err := s.loadExam(id)
-	if err != nil {
-		return nil, err
-	}
-	if cur.Status != "running" {
-		return nil, errors.New("只有进行中的考试可以延时")
-	}
-	end, ok := parseTime(cur.EndAt)
-	if !ok {
-		return nil, errors.New("考试结束时间异常")
-	}
-	newEnd := fmtTime(end.Add(time.Duration(minutes) * time.Minute))
-	if _, err := s.db.Exec(`UPDATE exams SET end_at=?, updated_at=? WHERE id=?`, newEnd, nowStr(), id); err != nil {
-		return nil, err
-	}
-	s.Audit(actor, "exam_extend", fmt.Sprintf("%s +%dmin", id, minutes))
-	return s.loadExam(id)
-}
-
-// currentExamLocked 返回当前考试：进行中优先，否则最近一场 ready/ended 考试。
-func (s *Service) currentExamLocked() (*Exam, error) {
-	var id string
-	err := s.db.QueryRow(`SELECT id FROM exams WHERE status='running' ORDER BY updated_at DESC LIMIT 1`).Scan(&id)
-	if err != nil {
-		err = s.db.QueryRow(`SELECT id FROM exams WHERE status IN ('draft','ready','ended') ORDER BY updated_at DESC LIMIT 1`).Scan(&id)
-		if err != nil {
-			return nil, errNotFound
-		}
-	}
-	return s.loadExam(id)
-}
-
+// CurrentExam 返回当前场次对应的试卷（可能为空）。
 func (s *Service) CurrentExam() *Exam {
-	e, err := s.currentExamLocked()
+	cur := s.CurrentSession()
+	if cur == nil {
+		return nil
+	}
+	e, err := s.loadExam(cur.ExamID)
 	if err != nil {
 		return nil
 	}
-	e.fillComputed()
 	s.fillExamCounts(e)
 	return e
-}
-
-func (s *Service) checkExamTimeout() {
-	s.mu.Lock()
-	var id, endAt string
-	err := s.db.QueryRow(`SELECT id, COALESCE(end_at,'') FROM exams WHERE status='running' LIMIT 1`).Scan(&id, &endAt)
-	if err != nil {
-		s.mu.Unlock()
-		return
-	}
-	t, ok := parseTime(endAt)
-	expired := ok && time.Now().UTC().After(t)
-	if expired {
-		// 先在锁内结束；EndExam 会再次加锁，因此这里手动执行等价逻辑。
-		cur, lerr := s.loadExam(id)
-		if lerr == nil {
-			now := nowStr()
-			_, _ = s.db.Exec(`UPDATE exams SET status='ended', end_at=?, updated_at=? WHERE id=?`, now, now, id)
-			rows, qerr := s.db.Query(`SELECT exam_no, answers_json FROM submissions WHERE exam_id=? AND status='draft'`, id)
-			type pending struct{ examNo, answers string }
-			var list []pending
-			if qerr == nil {
-				for rows.Next() {
-					var p pending
-					if rows.Scan(&p.examNo, &p.answers) == nil {
-						list = append(list, p)
-					}
-				}
-				rows.Close()
-			}
-			for _, p := range list {
-				var m map[string]json.RawMessage
-				if json.Unmarshal([]byte(p.answers), &m) == nil && len(m) > 0 {
-					_, _, _ = s.submitLocked(cur, p.examNo, m, "", "", true)
-				}
-			}
-			s.Audit("system", "exam_auto_end", id)
-		}
-	}
-	s.mu.Unlock()
 }

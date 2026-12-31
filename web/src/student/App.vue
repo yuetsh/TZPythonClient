@@ -54,6 +54,7 @@
       <header class="topbar">
         <div class="tb-left">
           <strong class="tb-title">{{ exam.title || '考试' }}</strong>
+          <span v-if="exam.session_name" class="tb-session">{{ exam.session_name }}</span>
           <span class="tb-student">{{ exam.student_name }}｜{{ exam.exam_no }}</span>
         </div>
         <div class="tb-right">
@@ -75,8 +76,9 @@
 
         <div v-else-if="exam.status === 'ready'" class="center-box card msg-card">
           <h2>考试尚未开始</h2>
+          <p class="muted" v-if="exam.session_name">本场：{{ exam.session_name }}</p>
           <p class="muted" v-if="exam.start_at">考试开始时间：{{ fmtDateTime(exam.start_at) }}</p>
-          <p class="muted">请稍候，监考老师开考后页面会自动进入答题。</p>
+          <p class="muted">请稍候，开始时间到达后页面会自动进入答题。</p>
         </div>
 
         <div v-else-if="exam.status === 'ended'" class="center-box card msg-card">
@@ -614,6 +616,7 @@ onBeforeUnmount(() => {
 
 .topbar { position: sticky; top: 0; z-index: 20; height: 58px; background: #fff; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; padding: 0 20px; gap: 12px; }
 .tb-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.tb-session { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #eff6ff; color: #1d4ed8; font-weight: 600; white-space: nowrap; }
 .tb-title { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tb-student { color: var(--muted); font-size: 13px; white-space: nowrap; }
 .tb-right { display: flex; align-items: center; gap: 12px; white-space: nowrap; }

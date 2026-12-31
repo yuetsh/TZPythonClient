@@ -84,3 +84,39 @@ func TestReportInfoDefaultsUsesMachineSchool(t *testing.T) {
 		t.Fatalf("defaults = %q %q", school, room)
 	}
 }
+
+func TestResolveRoomAssignsSchoolOnFirstSetup(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.Migrate(db, tzpython.MigrationsFS); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(db, dir, "test", nil)
+
+	// 首次设置学校机房时，学校还未写入设置，机房也应归入传入的学校
+	id, err := svc.ResolveRoom("第一机房", "椒江二职")
+	if err != nil || id == "" {
+		t.Fatalf("ResolveRoom = %q, %v", id, err)
+	}
+	if err := svc.UpdateGeneralSettings(id, "椒江二职", ""); err != nil {
+		t.Fatal(err)
+	}
+	rooms, err := svc.ListRooms()
+	if err != nil || len(rooms) != 1 || rooms[0].Name != "第一机房" || rooms[0].School != "椒江二职" {
+		t.Fatalf("rooms after first setup = %+v err=%v", rooms, err)
+	}
+
+	// 历史遗留的 school 为空机房应归入当前本机学校并可见
+	now := nowStr()
+	if _, err := db.Exec(`INSERT INTO rooms(id,name,school,created_at,updated_at) VALUES('r_legacy','旧机房','','` + now + `','` + now + `')`); err != nil {
+		t.Fatal(err)
+	}
+	rooms, err = svc.ListRooms()
+	if err != nil || len(rooms) != 2 {
+		t.Fatalf("rooms with legacy orphan = %+v err=%v", rooms, err)
+	}
+}

@@ -128,11 +128,16 @@ func (s *Service) DeleteClass(id string) error {
 // ---------- 机房 ----------
 
 func (s *Service) ListRooms(school ...string) ([]OrgItem, error) {
+	sch := s.orgSchoolFilter(school)
+	if sch != "" {
+		// 兼容历史上在保存本机学校前自动创建的机房（school 为空），归入当前本机学校
+		_, _ = s.db.Exec(`UPDATE rooms SET school=?, updated_at=? WHERE school=''`, sch, nowStr())
+	}
 	sqlStr := `SELECT r.id, r.school, r.name, r.note, r.sort_order, r.created_at, r.updated_at,
 		(SELECT COUNT(*) FROM students st WHERE st.room_id = r.id)
 		FROM rooms r`
 	var args []any
-	if sch := s.orgSchoolFilter(school); sch != "" {
+	if sch != "" {
 		sqlStr += ` WHERE r.school = ?`
 		args = append(args, sch)
 	}
@@ -154,12 +159,17 @@ func (s *Service) ListRooms(school ...string) ([]OrgItem, error) {
 }
 
 func (s *Service) CreateRoom(name, note string) (OrgItem, error) {
+	return s.createRoom(s.localSchool(), name, note)
+}
+
+func (s *Service) createRoom(school, name, note string) (OrgItem, error) {
+	school = strings.TrimSpace(school)
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return OrgItem{}, errors.New("机房名称不能为空")
 	}
 	now := nowStr()
-	it := OrgItem{ID: "r_" + auth.RandomToken(6), School: s.localSchool(), Name: name, Note: strings.TrimSpace(note), CreatedAt: now, UpdatedAt: now}
+	it := OrgItem{ID: "r_" + auth.RandomToken(6), School: school, Name: name, Note: strings.TrimSpace(note), CreatedAt: now, UpdatedAt: now}
 	_, err := s.db.Exec(`INSERT INTO rooms(id, school, name, note, sort_order, created_at, updated_at) VALUES(?,?,?,?,?,?,?)`,
 		it.ID, it.School, it.Name, it.Note, 0, now, now)
 	if err != nil {
@@ -255,7 +265,16 @@ func (s *Service) resolveRoomByNameOrID(v, sch string) (id string, err error) {
 	if err == nil {
 		return id, nil
 	}
-	it, err := s.CreateRoom(v, "")
+	// 兼容历史上在保存本机学校前自动创建、school 为空的机房：按名称接管并归入当前学校
+	if sch != "" {
+		var orphanID string
+		if e := s.db.QueryRow(`SELECT id FROM rooms WHERE name=? AND school='' LIMIT 1`, v).Scan(&orphanID); e == nil {
+			if _, e2 := s.db.Exec(`UPDATE rooms SET school=?, updated_at=? WHERE id=?`, sch, nowStr(), orphanID); e2 == nil {
+				return orphanID, nil
+			}
+		}
+	}
+	it, err := s.createRoom(sch, v, "")
 	if err != nil {
 		if e2 := s.db.QueryRow(`SELECT id FROM rooms WHERE id=? OR (name=? AND school=?)`, v, v, sch).Scan(&id); e2 == nil {
 			return id, nil

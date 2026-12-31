@@ -51,20 +51,19 @@
       <div class="panel" style="margin-top: 16px">
         <div class="panel-title-row">
           <h3>考试场次</h3>
-          <div class="muted" style="font-size: 13px">同一机房、同一考生的场次时间不能重叠</div>
+          <div class="muted" style="font-size: 13px">同一考生的场次时间不能重叠</div>
         </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>场次</th><th>试卷</th><th>机房</th><th>考生</th><th>考试时间</th><th>状态</th><th>提交</th><th style="width: 280px">操作</th>
+                <th>场次</th><th>试卷</th><th>考生</th><th>考试时间</th><th>状态</th><th>提交</th><th style="width: 280px">操作</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="ss in sessions" :key="ss.id">
                 <td><strong>{{ ss.name }}</strong><div class="muted mono" style="font-size: 12px">{{ ss.id }}</div></td>
                 <td>{{ ss.exam_title }}</td>
-                <td>{{ ss.room_name || '不限机房' }}</td>
                 <td>{{ ss.student_count }} 人</td>
                 <td style="font-size: 12px">
                   <div>{{ fmtShort(ss.start_at) }}</div>
@@ -84,7 +83,7 @@
                   </div>
                 </td>
               </tr>
-              <tr v-if="sessions.length === 0"><td colspan="8" class="empty">还没有考试场次，请在试卷列表中点击“安排场次”</td></tr>
+              <tr v-if="sessions.length === 0"><td colspan="7" class="empty">还没有考试场次，请在试卷列表中点击“安排场次”</td></tr>
             </tbody>
           </table>
         </div>
@@ -305,10 +304,6 @@
         <n-input v-model:value="sessionModal.name" placeholder="如：上午第一场（留空自动命名）" :maxlength="60" />
       </div>
       <div class="start-row">
-        <label>机房</label>
-        <n-select v-model:value="sessionModal.room_id" :options="sessionRoomOptions" />
-      </div>
-      <div class="start-row">
         <label>开始时间</label>
         <div class="row" style="align-items: center; gap: 8px; flex: 1">
           <n-date-picker
@@ -425,10 +420,6 @@ const sessionEndText = computed(() => (sessionEndAt.value ? fmtShort(new Date(se
 
 const roomOptions = computed(() => [
   { label: '不限机房（所有学生可参加）', value: '' },
-  ...rooms.value.map((r) => ({ label: r.name, value: r.id })),
-])
-const sessionRoomOptions = computed(() => [
-  { label: '不限机房', value: '' },
   ...rooms.value.map((r) => ({ label: r.name, value: r.id })),
 ])
 const classFilterOptions = computed(() => [

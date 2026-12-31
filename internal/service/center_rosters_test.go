@@ -135,3 +135,99 @@ func TestPullAndDownloadCenterRosters(t *testing.T) {
 		t.Fatal("expected error for empty id")
 	}
 }
+
+func TestPullCenterCandidatesAndConfirm(t *testing.T) {
+	studentCSV := []byte("学校,班级,姓名,准考证号\n椒江二职,计算机1班,张三,S001\n椒江二职,计算机1班,李四,S002\n椒江二职,计算机10班,王五,S003\n临海职校,计算机1班,外校生,S004\n")
+	teacherCSV := []byte("学校,姓名\n椒江二职,王老师\n椒江二职,李老师\n临海职校,外校老师\n")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/rosters":
+			kind := r.URL.Query().Get("kind")
+			var list []map[string]any
+			if kind == "teacher" {
+				list = []map[string]any{{"id": "t1", "school": "椒江二职", "kind": "teacher", "title": "教师名单", "filename": "教师名单.csv", "size": len(teacherCSV)}}
+			} else {
+				list = []map[string]any{{"id": "s1", "school": "椒江二职", "kind": "student", "title": "学生名单", "filename": "学生名单.csv", "size": len(studentCSV)}}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "message": "ok", "data": map[string]any{"rosters": list}})
+		case "/api/rosters/s1/download":
+			w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "学生名单.csv"}))
+			_, _ = w.Write(studentCSV)
+		case "/api/rosters/t1/download":
+			w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "教师名单.csv"}))
+			_, _ = w.Write(teacherCSV)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.Migrate(db, tzpython.MigrationsFS); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(db, dir, "test", nil)
+	if err := svc.SaveReportConfig(ReportConfig{URL: srv.URL + "/api/report", School: "椒江二职", RoomName: "1号机房"}, "teacher"); err != nil {
+		t.Fatal(err)
+	}
+	room, err := svc.CreateRoom("301", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.UpdateGeneralSettings(room.ID, "椒江二职", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	cands, err := svc.PullCenterCandidates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cands.Students) != 3 {
+		t.Fatalf("students = %+v", cands.Students)
+	}
+	if len(cands.Classes) != 2 || cands.Classes[0].Name != "计算机1班" || cands.Classes[0].StudentCount != 2 || cands.Classes[1].Name != "计算机10班" || cands.Classes[1].StudentCount != 1 {
+		t.Fatalf("classes = %+v", cands.Classes)
+	}
+	if len(cands.Teachers) != 2 || cands.Teachers[0].Name == "" {
+		t.Fatalf("teachers = %+v", cands.Teachers)
+	}
+
+	if _, _, err := svc.ConfirmCenterSelection(CenterSelection{}); err == nil {
+		t.Fatal("empty selection should fail")
+	}
+
+	// 只选计算机1班的张三和任课老师王老师，作为本机房本场考试考生
+	imported, errs, err := svc.ConfirmCenterSelection(CenterSelection{
+		Students: []CenterStudentOption{{ExamNo: "S001", School: "椒江二职", Name: "张三", ClassName: "计算机1班"}},
+		Teachers: []CenterTeacherOption{{School: "椒江二职", Name: "王老师"}},
+		Replace:  true,
+	})
+	if err != nil || imported != 2 || len(errs) != 0 {
+		t.Fatalf("confirm = %d %v %v", imported, errs, err)
+	}
+	var count int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM students`).Scan(&count)
+	if count != 2 {
+		t.Fatalf("student count = %d, want 2", count)
+	}
+	var roomID, className string
+	if err := db.QueryRow(`SELECT st.room_id, c.name FROM students st JOIN classes c ON c.id=st.class_id WHERE st.exam_no='S001'`).Scan(&roomID, &className); err != nil {
+		t.Fatal(err)
+	}
+	if roomID != room.ID || className != "计算机1班" {
+		t.Fatalf("student room/class = %q/%q, want %q/计算机1班", roomID, className, room.ID)
+	}
+	teacherNo := CenterTeacherExamNo("椒江二职", "王老师")
+	if err := db.QueryRow(`SELECT st.room_id, c.name FROM students st JOIN classes c ON c.id=st.class_id WHERE st.exam_no=?`, teacherNo).Scan(&roomID, &className); err != nil {
+		t.Fatal(err)
+	}
+	if roomID != room.ID || className != TeacherClassName {
+		t.Fatalf("teacher room/class = %q/%q, want %q/%s", roomID, className, room.ID, TeacherClassName)
+	}
+}

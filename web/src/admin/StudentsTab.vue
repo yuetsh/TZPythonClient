@@ -7,8 +7,7 @@
         <h3>学生名单 <span class="muted" style="font-weight: 400; font-size: 13px">共 {{ students.length }} 人</span></h3>
         <div class="actions">
           <n-button size="small" type="primary" @click="openAdd">新增学生</n-button>
-          <n-button size="small" @click="openCenterModal('student')">从数据中心拉取</n-button>
-          <n-button size="small" @click="openCenterModal('teacher')">拉取教师名单</n-button>
+          <n-button size="small" @click="openCenterModal">从数据中心拉取</n-button>
           <n-button size="small" @click="showImport = !showImport">导入名单（CSV / JSON）</n-button>
           <n-button size="small" type="error" secondary @click="openClearStudents">清空学生数据</n-button>
         </div>
@@ -99,18 +98,25 @@
       </div>
     </div>
 
-    <!-- 从数据中心拉取学生/教师名单（无外网时切换为本地名单上传） -->
-    <n-modal v-model:show="centerModal.show" preset="card" :title="centerModal.netState === 'offline' ? `上传本地${centerKindLabel}` : `从数据中心拉取${centerKindLabel}`" :mask-closable="!centerModal.pullingId && !centerModal.uploading" style="max-width: 780px; width: calc(100% - 32px)">
+    <!-- 从数据中心拉取：先选班级（可多选）→ 获取并勾选学生（可排除请假）→ 选择本机房任课老师 → 确认为本场考试考生；无外网时切换为本地名单上传 -->
+    <n-modal v-model:show="centerModal.show" preset="card" :title="centerModal.netState === 'offline' ? '上传本地名单' : '从数据中心拉取名单'" :mask-closable="!centerModal.confirming && !centerModal.uploading" style="max-width: 860px; width: calc(100% - 32px)">
       <div class="row" style="margin-bottom: 10px; align-items: center; flex-wrap: wrap">
         <span class="badge" :class="centerNetBadgeClass">{{ centerNetBadgeText }}</span>
         <span style="flex: 1"></span>
-        <n-button size="small" :loading="centerModal.loading" :disabled="!!centerModal.pullingId || centerModal.uploading" @click="loadCenterRosters">刷新</n-button>
+        <n-button size="small" :loading="centerModal.loading" :disabled="centerModal.confirming || centerModal.uploading" @click="loadCenterCandidates">刷新</n-button>
       </div>
       <n-alert v-if="centerModal.error" type="error" :bordered="false" style="margin-bottom: 12px">{{ centerModal.error }}</n-alert>
 
       <template v-if="centerModal.netState === 'offline'">
         <div class="muted" style="font-size: 13px; line-height: 1.8; padding: 4px 0 10px">
-          当前未连接外网，已切换为本地名单上传模式。请选择本机 {{ centerKindLabel }}文件（<b>.csv</b> 或 <b>.json</b>，≤ 10 MB）导入。
+          当前未连接外网，已切换为本地名单上传模式。请选择本机名单文件（<b>.csv</b> 或 <b>.json</b>，≤ 10 MB）导入。
+        </div>
+        <div class="row" style="gap: 12px; margin-bottom: 10px; align-items: center">
+          <span class="muted" style="font-size: 13px">名单类型</span>
+          <n-radio-group v-model:value="centerModal.offlineKind" :disabled="centerModal.uploading">
+            <n-radio value="student">学生名单</n-radio>
+            <n-radio value="teacher">教师名单</n-radio>
+          </n-radio-group>
         </div>
         <n-upload
           :default-upload="false"
@@ -147,38 +153,68 @@
         </div>
       </template>
       <template v-else>
-        <div class="muted" style="font-size: 13px; margin-bottom: 10px">
-          <template v-if="centerModal.kind === 'teacher'">
-            教师名单由数据中心「教师名单库」按学校维护，各学校任课老师也参加考试，导入后班级为「教师」且不预先指定机房；导入时只保留本机学校的教师，没有外网时也可上传本地名单文件。
-          </template>
-          <template v-else>
-            名单由数据中心「学生名单库」按学校维护，导入后学生不预先指定机房；导入时只保留本机学校的学生，没有外网时也可上传本地名单文件。
+        <div class="muted" style="font-size: 13px; line-height: 1.8; margin-bottom: 10px">
+          先勾选本机房参加考试的班级（可多选，一个机房有多个班级时可同时勾选），获取学生名单后取消勾选请假不在的学生，再选择本机房参加考试的任课老师；确认后即为本场考试的全部考生。
+        </div>
+        <div class="form-row">
+          <label>选择班级</label>
+          <div class="ctl">
+            <n-select
+              :value="centerModal.selectedClasses"
+              multiple
+              filterable
+              clearable
+              :options="centerClassOptions"
+              placeholder="请勾选本机房参加考试的班级（可多选）"
+              :loading="centerModal.loading"
+              :disabled="centerModal.loading || centerModal.confirming"
+              @update:value="onCenterClassesChange"
+            />
+          </div>
+        </div>
+
+        <div class="pick-head">
+          学生名单
+          <template v-if="centerModal.selectedClasses.length">
+            （已选 <strong>{{ centerModal.selectedStudents.length }}</strong> / {{ centerSelectedStudents.length }} 人，可取消勾选请假不在的学生）
           </template>
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>名称</th><th>文件名</th><th>大小</th><th>更新时间</th><th style="width: 100px">操作</th></tr></thead>
-            <tbody>
-              <tr v-for="r in centerModal.rosters" :key="r.id">
-                <td><strong>{{ r.title }}</strong></td>
-                <td class="muted break">{{ r.filename }}</td>
-                <td class="muted" style="white-space: nowrap">{{ fmtFileSize(r.size) }}</td>
-                <td class="muted" style="font-size: 12px; white-space: nowrap">{{ fmtDateTime(r.updated_at) }}</td>
-                <td>
-                  <n-button size="small" type="primary" :loading="centerModal.pullingId === r.id" :disabled="!!centerModal.pullingId || centerModal.uploading" @click="pullCenterRoster(r)">拉取</n-button>
-                </td>
-              </tr>
-              <tr v-if="centerModal.loading"><td colspan="5" class="empty">正在检测外网并拉取名单列表…</td></tr>
-              <tr v-else-if="centerModal.netState === 'failed'"><td colspan="5" class="empty">连接数据中心失败，可点击“刷新”重试，或直接上传本地名单文件</td></tr>
-              <tr v-else-if="centerModal.rosters.length === 0"><td colspan="5" class="empty">数据中心{{ centerModal.kind === 'teacher' ? '教师名单库' : '学生名单库' }}暂无名单，可上传本地名单文件导入</td></tr>
-            </tbody>
-          </table>
+        <div class="pick-box">
+          <div v-if="centerModal.loading" class="muted" style="padding: 10px">正在从数据中心获取学生名单…</div>
+          <div v-else-if="centerModal.selectedClasses.length === 0" class="muted" style="padding: 10px">请先勾选班级，勾选后获取学生名单</div>
+          <div v-else-if="centerSelectedStudents.length === 0" class="muted" style="padding: 10px">所选班级暂无学生</div>
+          <n-checkbox-group v-else v-model:value="centerModal.selectedStudents">
+            <div v-for="st in centerSelectedStudents" :key="st.exam_no" class="pick-row">
+              <n-checkbox :value="st.exam_no" :label="`${st.name}（${st.exam_no}）`" />
+              <span class="muted pick-tag">{{ st.class_name }}</span>
+            </div>
+          </n-checkbox-group>
+        </div>
+
+        <div class="pick-head">
+          任课老师
+          <template v-if="centerModal.teachers.length">
+            （已选 <strong>{{ centerModal.selectedTeachers.length }}</strong> 人，选择本机房参加考试的任课老师）
+          </template>
+        </div>
+        <div class="pick-box">
+          <div v-if="centerModal.loading" class="muted" style="padding: 10px">正在从数据中心获取教师名单…</div>
+          <div v-else-if="centerModal.teachers.length === 0" class="muted" style="padding: 10px">数据中心暂无本校教师名单</div>
+          <n-checkbox-group v-else v-model:value="centerModal.selectedTeachers">
+            <div v-for="(t, i) in centerModal.teachers" :key="centerTeacherKey(t, i)" class="pick-row">
+              <n-checkbox :value="centerTeacherKey(t, i)" :label="t.name" />
+              <span v-if="t.exam_no" class="muted pick-tag">准考证号 {{ t.exam_no }}</span>
+            </div>
+          </n-checkbox-group>
+        </div>
+        <div class="muted" style="font-size: 12px; margin-top: 8px">
+          确认后学生按所选班级、任课老师归入「教师」班级，并统一归入本机房；未填写准考证号的任课老师会自动生成考号，可在学生名单中查看。
         </div>
       </template>
 
       <div class="row" style="margin-top: 12px; align-items: center">
-        <n-checkbox v-model:checked="centerModal.replace" :disabled="!!centerModal.pullingId || centerModal.uploading">清空原有学生后再导入</n-checkbox>
-        <span class="muted" style="font-size: 12px">{{ centerModal.kind === 'teacher' ? '教师名单未填班级时统一归入「教师」班级，不预先指定机房' : '名单通常不含机房信息，导入后学生不预先指定机房' }}</span>
+        <n-checkbox v-model:checked="centerModal.replace" :disabled="centerModal.confirming || centerModal.uploading">清空原有学生后再导入</n-checkbox>
+        <span class="muted" style="font-size: 12px">{{ centerModal.netState === 'offline' ? '教师名单未填班级时统一归入「教师」班级，不预先指定机房' : '确认后覆盖/追加到本机学生名单，作为本场考试考生' }}</span>
       </div>
       <div class="row" style="justify-content: flex-end; margin-top: 14px; align-items: center">
         <template v-if="centerModal.netState === 'offline'">
@@ -188,11 +224,17 @@
           </n-button>
         </template>
         <template v-else>
-          <input ref="centerUploadInput" type="file" accept=".csv,.json,text/csv,application/json" style="display: none" @change="onCenterUploadFile" />
-          <n-button :loading="centerModal.uploading" :disabled="centerModal.loading || !!centerModal.pullingId || centerModal.uploading" @click="triggerCenterUpload">{{ centerModal.uploading ? '上传中…' : '上传本地名单' }}</n-button>
+          <n-button
+            type="primary"
+            :loading="centerModal.confirming"
+            :disabled="centerModal.loading || centerModal.confirming || !centerHasSelection"
+            @click="confirmCenterSelection"
+          >
+            {{ centerModal.confirming ? '确认中…' : `确认本场考试考生（${centerSelectedTotal} 人）` }}
+          </n-button>
         </template>
         <span style="flex: 1"></span>
-        <n-button :disabled="!!centerModal.pullingId || centerModal.uploading" @click="centerModal.show = false">关闭</n-button>
+        <n-button :disabled="centerModal.confirming || centerModal.uploading" @click="centerModal.show = false">关闭</n-button>
       </div>
     </n-modal>
 
@@ -287,20 +329,24 @@ const clearStudentsBusy = ref(false)
 
 const centerModal = reactive({
   show: false,
-  kind: 'student' as 'student' | 'teacher',
   loading: false,
   error: '',
   netState: 'checking' as 'checking' | 'online' | 'offline' | 'failed',
-  rosters: [] as any[],
-  pullingId: '',
+  classes: [] as any[],
+  students: [] as any[],
+  teachers: [] as any[],
+  selectedClasses: [] as string[],
+  selectedStudents: [] as string[],
+  selectedTeachers: [] as string[],
+  confirming: false,
   uploading: false,
   replace: false,
+  offlineKind: 'student' as 'student' | 'teacher',
 })
-const centerUploadInput = ref<HTMLInputElement | null>(null)
 const centerPickedFile = ref<File | null>(null)
 const centerUploadFiles = ref<UploadFileInfo[]>([])
 const centerImportResult = ref<any>(null)
-const centerKindLabel = computed(() => (centerModal.kind === 'teacher' ? '教师名单' : '学生名单'))
+const centerKindLabel = computed(() => (centerModal.offlineKind === 'teacher' ? '教师名单' : '学生名单'))
 const centerNetBadgeClass = computed(() => {
   if (centerModal.netState === 'online') return 'ok'
   if (centerModal.netState === 'offline' || centerModal.netState === 'failed') return 'err'
@@ -311,14 +357,27 @@ const centerNetBadgeText = computed(() => {
     case 'checking':
       return '正在检测外网连接…'
     case 'online':
-      return `已连接外网，数据中心共有 ${centerModal.rosters.length} 份${centerKindLabel.value}可拉取`
+      return `已连接外网，数据中心共有 ${centerModal.classes.length} 个班级、${centerModal.students.length} 名学生、${centerModal.teachers.length} 名任课老师`
     case 'offline':
       return '未连接外网，已切换为本地名单上传模式'
     case 'failed':
-      return `外网已连接，但拉取数据中心${centerKindLabel.value}失败`
+      return '外网已连接，但拉取数据中心名单失败'
   }
   return ''
 })
+const centerClassOptions = computed(() =>
+  centerModal.classes.map((c) => ({ label: `${c.name}（${c.student_count} 人）`, value: c.name })),
+)
+const centerSelectedStudents = computed(() => {
+  const selected = new Set(centerModal.selectedClasses)
+  return centerModal.students.filter((st) => selected.has(st.class_name))
+})
+const centerSelectedTotal = computed(() => centerModal.selectedStudents.length + centerModal.selectedTeachers.length)
+const centerHasSelection = computed(() => centerSelectedTotal.value > 0)
+
+function centerTeacherKey(t: any, i: number) {
+  return t.exam_no ? 'no:' + t.exam_no : 'idx:' + i + ':' + t.name
+}
 
 const showEdit = ref(false)
 const saving = ref(false)
@@ -458,16 +517,20 @@ function openClearStudents() {
   showClearStudents.value = true
 }
 
-async function openCenterModal(kind: 'student' | 'teacher' = 'student') {
-  centerModal.kind = kind
+function openCenterModal() {
   centerModal.show = true
-  centerModal.rosters = []
+  centerModal.classes = []
+  centerModal.students = []
+  centerModal.teachers = []
+  centerModal.selectedClasses = []
+  centerModal.selectedStudents = []
+  centerModal.selectedTeachers = []
   centerModal.error = ''
   clearCenterPickedFile()
-  await loadCenterRosters()
+  loadCenterCandidates()
 }
 
-async function loadCenterRosters() {
+async function loadCenterCandidates() {
   if (centerModal.loading) return
   centerModal.loading = true
   centerModal.error = ''
@@ -481,21 +544,84 @@ async function loadCenterRosters() {
       online = false
     }
     if (!online) {
-      centerModal.rosters = []
+      centerModal.classes = []
+      centerModal.students = []
+      centerModal.teachers = []
+      centerModal.selectedClasses = []
+      centerModal.selectedStudents = []
+      centerModal.selectedTeachers = []
       centerModal.netState = 'offline'
       return
     }
     try {
-      const list = await adminApi<any[]>('GET', '/api/admin/students/center?kind=' + encodeURIComponent(centerModal.kind))
-      centerModal.rosters = Array.isArray(list) ? list : []
+      const data = await adminApi<any>('GET', '/api/admin/students/center/candidates')
+      centerModal.classes = Array.isArray(data?.classes) ? data.classes : []
+      centerModal.students = Array.isArray(data?.students) ? data.students : []
+      centerModal.teachers = Array.isArray(data?.teachers) ? data.teachers : []
+      // 默认选中全部班级、全部学生，可再取消勾选请假学生
+      centerModal.selectedClasses = centerModal.classes.map((c: any) => c.name)
+      centerModal.selectedStudents = centerModal.students.map((st: any) => st.exam_no)
+      centerModal.selectedTeachers = []
       centerModal.netState = 'online'
     } catch (e: any) {
-      centerModal.rosters = []
+      centerModal.classes = []
+      centerModal.students = []
+      centerModal.teachers = []
+      centerModal.selectedClasses = []
+      centerModal.selectedStudents = []
+      centerModal.selectedTeachers = []
       centerModal.netState = 'failed'
-      centerModal.error = e.message || `拉取数据中心${centerKindLabel.value}失败`
+      centerModal.error = e.message || '拉取数据中心名单失败'
     }
   } finally {
     centerModal.loading = false
+  }
+}
+
+function onCenterClassesChange(value: string[]) {
+  const prev = new Set(centerModal.selectedClasses)
+  const next = new Set(value || [])
+  const selected = new Set(centerModal.selectedStudents)
+  for (const st of centerModal.students) {
+    const was = prev.has(st.class_name)
+    const now = next.has(st.class_name)
+    if (now && !was) selected.add(st.exam_no)
+    if (!now && was) selected.delete(st.exam_no)
+  }
+  centerModal.selectedClasses = Array.from(next)
+  const valid = new Set(centerSelectedStudents.value.map((st: any) => st.exam_no))
+  centerModal.selectedStudents = Array.from(selected).filter((no) => valid.has(no))
+}
+
+async function confirmCenterSelection() {
+  if (centerModal.confirming) return
+  const studentSet = new Set(centerModal.selectedStudents)
+  const teacherSet = new Set(centerModal.selectedTeachers)
+  const students = centerModal.students
+    .filter((st) => studentSet.has(st.exam_no))
+    .map((st) => ({ exam_no: st.exam_no, school: st.school, name: st.name, class_name: st.class_name }))
+  const teachers = centerModal.teachers
+    .filter((t, i) => teacherSet.has(centerTeacherKey(t, i)))
+    .map((t) => ({ exam_no: t.exam_no || '', school: t.school, name: t.name }))
+  if (students.length + teachers.length === 0) {
+    fb.warn('请至少选择一名学生或任课老师')
+    return
+  }
+  centerModal.confirming = true
+  centerModal.error = ''
+  try {
+    const res = await adminApi<any>('POST', '/api/admin/students/center/confirm', {
+      students,
+      teachers,
+      replace: centerModal.replace,
+    })
+    centerModal.show = false
+    await loadAll()
+    fb.ok(`已确认本场考试考生：学生 ${students.length} 人、任课老师 ${teachers.length} 人，成功导入 ${res.imported} 人`)
+  } catch (e: any) {
+    centerModal.error = '确认考生失败：' + (e.message || '未知错误')
+  } finally {
+    centerModal.confirming = false
   }
 }
 
@@ -503,41 +629,6 @@ function rosterResultText(res: any) {
   const n = Number(res && res.imported) || 0
   const errCount = Array.isArray(res && res.errors) ? res.errors.length : 0
   return `${n} 条` + (errCount ? `（${errCount} 条被跳过）` : '')
-}
-
-async function pullCenterRoster(r: any) {
-  if (centerModal.pullingId || centerModal.uploading) return
-  centerModal.pullingId = r.id
-  centerModal.error = ''
-  try {
-    const res = await adminApi<any>('POST', '/api/admin/students/import-center', { id: r.id, kind: centerModal.kind, replace: centerModal.replace })
-    centerModal.show = false
-    await loadAll()
-    fb.ok(`已从数据中心导入「${r.title}」：成功导入 ${rosterResultText(res)}`)
-  } catch (e: any) {
-    centerModal.error = `拉取${centerKindLabel.value}失败：` + (e.message || '未知错误')
-  } finally {
-    centerModal.pullingId = ''
-  }
-}
-
-function triggerCenterUpload() {
-  if (centerModal.uploading || centerModal.pullingId) return
-  if (centerUploadInput.value) {
-    centerUploadInput.value.value = ''
-    centerUploadInput.value.click()
-  }
-}
-
-async function onCenterUploadFile(ev: Event) {
-  const input = ev.target as HTMLInputElement
-  const f = input.files && input.files[0]
-  if (!f) return
-  try {
-    await uploadCenterFile(f)
-  } finally {
-    input.value = ''
-  }
 }
 
 function onCenterPickFile(options: { fileList: UploadFileInfo[] }) {
@@ -564,7 +655,7 @@ async function uploadCenterFile(f: File, keepOpen = false) {
   try {
     const fd = new FormData()
     fd.append('file', f, f.name)
-    fd.append('kind', centerModal.kind)
+    fd.append('kind', centerModal.offlineKind)
     fd.append('replace', centerModal.replace ? '1' : '0')
     const res = await adminApi<any>('POST', '/api/admin/students/import', fd)
     await loadAll()
@@ -688,4 +779,15 @@ onMounted(loadAll)
   flex-wrap: wrap;
   margin-top: 10px;
 }
+.pick-head { font-size: 13px; font-weight: 600; margin: 12px 0 6px; }
+.pick-box {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+  padding: 8px 12px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.pick-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.pick-tag { font-size: 12px; }
 </style>

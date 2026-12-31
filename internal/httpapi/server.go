@@ -100,6 +100,8 @@ func (s *Server) routes() {
 			r.Post("/students/import", s.adminImportStudents)
 			r.Get("/students/center", s.adminCenterRosters)
 			r.Post("/students/import-center", s.adminImportCenterRoster)
+			r.Get("/students/center/candidates", s.adminCenterCandidates)
+			r.Post("/students/center/confirm", s.adminCenterConfirmSelection)
 
 			r.Post("/uploads", s.adminUpload)
 

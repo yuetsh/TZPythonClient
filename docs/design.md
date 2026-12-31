@@ -577,6 +577,8 @@ draft ──(试卷校验通过)──▶ ready ──(教师点“开考”)─
 | POST | `/api/admin/students/import` | CSV/JSON 导入名单（multipart：`file`，`kind=student|teacher`，`replace=1` 先清空；教师名单未填班级归入「教师」；本机已设置学校时只导入本校行） |
 | GET | `/api/admin/students/center?kind=student|teacher` | 从数据中心拉取名单库列表（`GET {中心}/api/rosters?school=<本机学校>[&kind=...]`；本机学校未设置时报错） |
 | POST | `/api/admin/students/import-center` | 从数据中心下载指定学生/教师名单并导入（`{id, kind?, replace?}`；非本机学校的行跳过） |
+| GET | `/api/admin/students/center/candidates` | 从数据中心拉取本校学生/教师名单并解析为班级、学生、任课老师候选 |
+| POST | `/api/admin/students/center/confirm` | 把勾选的学生（可排除请假学生）与任课老师确认为本机房本场考试考生（`{students, teachers, replace?}`） |
 | POST | `/api/admin/uploads` | 上传题干图片（multipart，≤5 MB，png/jpg/gif/webp），返回 `/files/<32hex>.<ext>` |
 | GET | `/api/admin/exams` | 试卷/考试列表 |
 | POST | `/api/admin/exams` | 新建或保存试卷（仅 draft/ready 可编辑） |

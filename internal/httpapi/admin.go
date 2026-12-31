@@ -399,6 +399,30 @@ func (s *Server) adminImportCenterRoster(w http.ResponseWriter, r *http.Request)
 	ok(w, map[string]any{"imported": imported, "errors": rowErrs, "filename": filename})
 }
 
+func (s *Server) adminCenterCandidates(w http.ResponseWriter, r *http.Request) {
+	cands, err := s.svc.PullCenterCandidates()
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	ok(w, cands)
+}
+
+func (s *Server) adminCenterConfirmSelection(w http.ResponseWriter, r *http.Request) {
+	var in service.CenterSelection
+	if err := readJSON(r, &in); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	imported, rowErrs, err := s.svc.ConfirmCenterSelection(in)
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	s.svc.Audit(subjectOf(r), "students_import_center", "count="+strconv.Itoa(imported)+" kind=selection")
+	ok(w, map[string]any{"imported": imported, "errors": rowErrs})
+}
+
 func (s *Server) adminUpload(w http.ResponseWriter, r *http.Request) {
 	const maxImg = 5 << 20
 	r.Body = http.MaxBytesReader(w, r.Body, maxImg+1<<20)

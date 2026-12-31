@@ -2,7 +2,6 @@ package service
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -518,13 +517,4 @@ func (s *Service) resolveRoomTx(tx *sql.Tx, sch, v string) (string, error) {
 		return "", err
 	}
 	return id, nil
-}
-
-// ParseStudentJSON 解析 JSON 名单。
-func ParseStudentJSON(raw []byte) ([]ImportRow, error) {
-	var rows []ImportRow
-	if err := json.Unmarshal(raw, &rows); err != nil {
-		return nil, fmt.Errorf("JSON 格式错误: %w", err)
-	}
-	return rows, nil
 }

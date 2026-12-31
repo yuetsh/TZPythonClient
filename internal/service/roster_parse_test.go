@@ -75,4 +75,37 @@ func TestParseRosterFileXLSX(t *testing.T) {
 	if _, err := ParseRosterFile("损坏.xlsx", []byte("not a zip")); err == nil {
 		t.Fatal("invalid xlsx should fail")
 	}
+	// 数值单元格的准考证号按文本读取，不变成科学计数法
+	numXLSX := buildTestXLSXNumbers(t, []string{"准考证号,姓名", "2026001,张三"})
+	rows, err = ParseRosterFile("学生名单.xlsx", numXLSX)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].ExamNo != "2026001" || rows[0].Name != "张三" {
+		t.Fatalf("numeric exam_no should be text: %+v", rows)
+	}
+}
+
+func buildTestXLSXNumbers(t *testing.T, lines []string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	add := func(name, content string) {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte(content))
+	}
+	// 第一行作为内联字符串，第二行准考证号为数值单元格
+	add("xl/workbook.xml", `<?xml version="1.0"?><workbook><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>`)
+	add("xl/_rels/workbook.xml.rels", `<?xml version="1.0"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`)
+	add("xl/worksheets/sheet1.xml", `<?xml version="1.0"?><worksheet><sheetData>`+
+		`<row r="1"><c r="A1" t="inlineStr"><is><t>准考证号</t></is></c><c r="B1" t="inlineStr"><is><t>姓名</t></is></c></row>`+
+		`<row r="2"><c r="A2"><v>2026001.0</v></c><c r="B2" t="inlineStr"><is><t>张三</t></is></c></row>`+
+		`</sheetData></worksheet>`)
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }

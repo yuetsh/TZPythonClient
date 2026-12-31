@@ -170,7 +170,7 @@ func parseXLSXSheet(data []byte, shared []string) ([][]string, error) {
 					val = "FALSE"
 				}
 			default:
-				val = c.V
+				val = xlsxNumericText(c.V)
 			}
 			rec[idx] = val
 			nextIdx = idx + 1
@@ -211,4 +211,43 @@ func xlsxColIndex(ref string) (int, bool) {
 		return 0, false
 	}
 	return col - 1, true
+}
+
+// xlsxNumericText 把数值单元格按纯文本输出（准考证号等字段应为文本）：
+// 去掉多余的小数与科学计数法，保持原样返回普通整数文本。
+func xlsxNumericText(v string) string {
+	s := strings.TrimSpace(v)
+	if s == "" {
+		return ""
+	}
+	if strings.HasSuffix(s, ".0") && isXLSXInteger(s[:len(s)-2]) {
+		return s[:len(s)-2]
+	}
+	if isXLSXInteger(s) {
+		return s
+	}
+	if strings.ContainsAny(s, "eE") {
+		if f, err := strconv.ParseFloat(s, 64); err == nil {
+			return strconv.FormatFloat(f, 'f', -1, 64)
+		}
+	}
+	return s
+}
+
+func isXLSXInteger(s string) bool {
+	if s == "" {
+		return false
+	}
+	if s[0] == '-' || s[0] == '+' {
+		s = s[1:]
+	}
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }

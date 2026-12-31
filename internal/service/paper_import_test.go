@@ -161,13 +161,13 @@ func TestImportExamZipMissingImageCleansUploads(t *testing.T) {
 
 func TestImportExamplePaperZips(t *testing.T) {
 	cases := []struct {
-		file        string
-		questions   int
-		uploads     int
-		allHaveImgs bool
+		file         string
+		questions    int
+		uploads      int
+		imgQuestions int
 	}{
-		{"test-paper-images.zip", 6, 6, true},
-		{"test-paper-no-images.zip", 7, 0, false},
+		{"test-paper-images.zip", 24, 7, 7},
+		{"test-paper-no-images.zip", 37, 0, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.file, func(t *testing.T) {
@@ -186,14 +186,14 @@ func TestImportExamplePaperZips(t *testing.T) {
 			if uploadCount(t, dir) != tc.uploads {
 				t.Fatalf("expected %d uploaded images, got %d", tc.uploads, uploadCount(t, dir))
 			}
-			hasImg := false
+			imgQuestions := 0
 			for _, q := range e.Paper.Questions {
 				if strings.Contains(q.Stem, `src="/files/`) {
-					hasImg = true
+					imgQuestions++
 				}
 			}
-			if hasImg != tc.allHaveImgs {
-				t.Fatalf("unexpected image presence: hasImg=%v", hasImg)
+			if imgQuestions != tc.imgQuestions {
+				t.Fatalf("expected %d questions with images, got %d", tc.imgQuestions, imgQuestions)
 			}
 		})
 	}

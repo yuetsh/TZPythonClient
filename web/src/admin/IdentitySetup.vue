@@ -129,7 +129,7 @@ const netBadgeText = computed(() => {
     case 'checking':
       return '正在检测外网连接…'
     case 'online':
-      return `已连接外网，已从数据中心拉取 ${centerRooms.value.length} 个机房`
+      return `已连接外网，已从数据中心拉取 ${centerSchools.value.length} 所学校、${centerRooms.value.length} 个机房`
     case 'offline':
       return '未连接外网，仅使用本地数据，可手动输入'
     case 'failed':

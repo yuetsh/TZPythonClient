@@ -295,7 +295,6 @@
       </div>
       <div class="row" style="margin-bottom: 8px; flex-wrap: wrap">
         <n-input v-model:value="sessionFilter.q" placeholder="搜索姓名 / 准考证号" clearable style="width: 190px" />
-        <n-select v-model:value="sessionFilter.school" :options="sessionSchoolFilterOptions" style="width: 180px" @update:value="onSessionSchoolChange" />
         <n-select v-model:value="sessionFilter.class_id" :options="classFilterOptions" style="width: 150px" />
         <n-select v-model:value="sessionFilter.room_id" :options="sessionRoomFilterOptions" style="width: 150px" />
         <span style="flex: 1"></span>
@@ -382,15 +381,6 @@ const sessionRoomFilterOptions = computed(() => [
   { label: '全部机房', value: '' },
   ...sessionRoomOptionsScoped.value,
 ])
-const sessionSchoolFilterOptions = computed(() => {
-  const set = new Set<string>()
-  for (const st of students.value) {
-    const sch = (st.school || '').trim()
-    if (sch) set.add(sch)
-  }
-  if (machineSchool.value) set.add(machineSchool.value)
-  return [{ label: '全部学校', value: '' }, ...Array.from(set).map((sch) => ({ label: sch, value: sch }))]
-})
 const schoolScopedStudents = computed(() =>
   sessionFilter.school ? students.value.filter((st) => (st.school || '').trim() === sessionFilter.school) : students.value,
 )
@@ -793,13 +783,6 @@ function openSessionModal(exam: any, sess?: any) {
   sessionModal.student_exam_nos = []
   sessionFilter.room_id = exam.room_id || ''
   sessionModal.show = true
-}
-
-function onSessionSchoolChange() {
-  const validClass = classFilterOptions.value.some((o) => o.value === sessionFilter.class_id)
-  if (!validClass) sessionFilter.class_id = ''
-  const validRoom = sessionRoomFilterOptions.value.some((o) => o.value === sessionFilter.room_id)
-  if (!validRoom) sessionFilter.room_id = ''
 }
 
 function defaultSessionSchool() {

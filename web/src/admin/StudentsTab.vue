@@ -61,7 +61,6 @@
       <!-- 筛选 -->
       <div class="toolbar" style="margin-top: 12px">
         <n-input v-model:value="q" placeholder="搜索学校 / 准考证号 / 姓名" style="width: 240px" @keyup.enter="loadStudents" />
-        <n-select v-model:value="filterSchool" :options="filterSchoolOptions" style="width: 180px" @change="onFilterSchoolChange" />
         <n-select v-model:value="filterClass" :options="filterClassOptions" style="width: 170px" @change="loadStudents" />
         <n-select v-model:value="filterRoom" :options="filterRoomOptions" style="width: 170px" @change="loadStudents" />
         <n-button size="small" @click="loadStudents">查询</n-button>
@@ -192,15 +191,6 @@ const saving = ref(false)
 const editError = ref('')
 const editForm = reactive({ exam_no: '', school: '', name: '', class_id: '', room_id: '', status: 'active', isNew: true })
 
-const filterSchoolOptions = computed(() => {
-  const set = new Set<string>(schoolList.value)
-  if (machineSchool.value) set.add(machineSchool.value)
-  for (const st of students.value) {
-    const sch = (st.school || '').trim()
-    if (sch) set.add(sch)
-  }
-  return [{ label: '全部学校', value: '' }, ...Array.from(set).map((sch) => ({ label: sch, value: sch }))]
-})
 const filterClassOptions = computed(() => [
   { label: '全部班级', value: '' },
   ...classes.value.map((c) => ({ label: c.name, value: c.id })),
@@ -255,13 +245,6 @@ async function loadOrg() {
   } catch (e) {
     /* ignore */
   }
-}
-
-async function onFilterSchoolChange() {
-  filterClass.value = ''
-  filterRoom.value = ''
-  await loadOrg()
-  await loadStudents()
 }
 
 async function loadAll() {

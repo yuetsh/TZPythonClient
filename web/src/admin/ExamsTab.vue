@@ -433,7 +433,6 @@ const filteredSessionStudents = computed(() => {
   const q = (sessionFilter.q || '').trim().toLowerCase()
   return schoolScopedStudents.value.filter((st) => {
     if (sessionFilter.class_id && st.class_id !== sessionFilter.class_id) return false
-    // 名单通常不含机房信息：未填写机房的学生不因机房筛选被排除
     if (q) {
       const hay = `${st.name || ''} ${st.exam_no || ''}`.toLowerCase()
       if (!hay.includes(q)) return false
@@ -896,7 +895,8 @@ function openSessionModal(exam: any, sess?: any) {
   sessionModal.startDate = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime()
   sessionModal.startTime = `${String(nowDate.getHours()).padStart(2, '0')}:${String(nowDate.getMinutes()).padStart(2, '0')}`
   sessionModal.duration = duration
-  sessionModal.student_exam_nos = []
+  // 默认选中当前学校范围内的全部考生，可按需取消请假/不参加的学生
+  sessionModal.student_exam_nos = filteredSessionStudents.value.map((st) => st.exam_no)
   sessionModal.show = true
 }
 

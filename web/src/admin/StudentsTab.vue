@@ -99,8 +99,8 @@
       </div>
     </div>
 
-    <!-- 从数据中心拉取学生/教师名单 -->
-    <n-modal v-model:show="centerModal.show" preset="card" :title="centerModal.kind === 'teacher' ? '从数据中心拉取教师名单' : '从数据中心拉取学生名单'" :mask-closable="!centerModal.pullingId && !centerModal.uploading" style="max-width: 780px; width: calc(100% - 32px)">
+    <!-- 从数据中心拉取学生/教师名单（无外网时切换为本地名单上传） -->
+    <n-modal v-model:show="centerModal.show" preset="card" :title="centerModal.netState === 'offline' ? `上传本地${centerKindLabel}` : `从数据中心拉取${centerKindLabel}`" :mask-closable="!centerModal.pullingId && !centerModal.uploading" style="max-width: 780px; width: calc(100% - 32px)">
       <div class="row" style="margin-bottom: 10px; align-items: center; flex-wrap: wrap">
         <span class="badge" :class="centerNetBadgeClass">{{ centerNetBadgeText }}</span>
         <span style="flex: 1"></span>
@@ -109,9 +109,34 @@
       <n-alert v-if="centerModal.error" type="error" :bordered="false" style="margin-bottom: 12px">{{ centerModal.error }}</n-alert>
 
       <template v-if="centerModal.netState === 'offline'">
-        <div class="muted" style="font-size: 13px; line-height: 1.8; padding: 8px 0 12px">
-          当前未连接外网，无法从数据中心拉取{{ centerKindLabel }}。可直接上传本地名单文件（<b>.csv</b> 或 <b>.json</b>，≤ 10 MB）导入本机。
+        <div class="muted" style="font-size: 13px; line-height: 1.8; padding: 4px 0 10px">
+          当前未连接外网，已切换为本地名单上传模式。请选择本机 {{ centerKindLabel }}文件（<b>.csv</b> 或 <b>.json</b>，≤ 10 MB）导入。
         </div>
+        <n-upload
+          :default-upload="false"
+          :show-file-list="false"
+          :file-list="centerUploadFiles"
+          :disabled="centerModal.uploading"
+          accept=".csv,.json,text/csv,application/json"
+          @change="onCenterPickFile"
+        >
+          <n-upload-dragger>
+            <template v-if="centerPickedFile">
+              <div class="drop-icon file-ok">✓</div>
+              <div class="drop-main">
+                <div class="drop-title">{{ centerPickedFile.name }}</div>
+                <div class="drop-sub">{{ fmtFileSize(centerPickedFile.size) }}｜点击可重新选择，或拖入其他文件</div>
+              </div>
+            </template>
+            <template v-else>
+              <div class="drop-icon">⇪</div>
+              <div class="drop-main">
+                <div class="drop-title">点击选择本地{{ centerKindLabel }}文件，或将文件拖拽到这里</div>
+                <div class="drop-sub">支持 CSV / JSON，单个文件 ≤ 10 MB</div>
+              </div>
+            </template>
+          </n-upload-dragger>
+        </n-upload>
       </template>
       <template v-else>
         <div class="muted" style="font-size: 13px; margin-bottom: 10px">
@@ -148,8 +173,16 @@
         <span class="muted" style="font-size: 12px">{{ centerModal.kind === 'teacher' ? '教师名单未填班级时统一归入「教师」班级，不预先指定机房' : '名单通常不含机房信息，导入后学生不预先指定机房' }}</span>
       </div>
       <div class="row" style="justify-content: flex-end; margin-top: 14px; align-items: center">
-        <input ref="centerUploadInput" type="file" accept=".csv,.json,text/csv,application/json" style="display: none" @change="onCenterUploadFile" />
-        <n-button :loading="centerModal.uploading" :disabled="centerModal.loading || !!centerModal.pullingId || centerModal.uploading" @click="triggerCenterUpload">{{ centerModal.uploading ? '上传中…' : '上传本地名单' }}</n-button>
+        <template v-if="centerModal.netState === 'offline'">
+          <n-button v-if="centerPickedFile" :disabled="centerModal.uploading" @click="clearCenterPickedFile">移除文件</n-button>
+          <n-button type="primary" :loading="centerModal.uploading" :disabled="!centerPickedFile || centerModal.uploading" @click="uploadCenterLocal">
+            {{ centerModal.uploading ? '导入中…' : '开始导入' }}
+          </n-button>
+        </template>
+        <template v-else>
+          <input ref="centerUploadInput" type="file" accept=".csv,.json,text/csv,application/json" style="display: none" @change="onCenterUploadFile" />
+          <n-button :loading="centerModal.uploading" :disabled="centerModal.loading || !!centerModal.pullingId || centerModal.uploading" @click="triggerCenterUpload">{{ centerModal.uploading ? '上传中…' : '上传本地名单' }}</n-button>
+        </template>
         <span style="flex: 1"></span>
         <n-button :disabled="!!centerModal.pullingId || centerModal.uploading" @click="centerModal.show = false">关闭</n-button>
       </div>
@@ -256,6 +289,8 @@ const centerModal = reactive({
   replace: false,
 })
 const centerUploadInput = ref<HTMLInputElement | null>(null)
+const centerPickedFile = ref<File | null>(null)
+const centerUploadFiles = ref<UploadFileInfo[]>([])
 const centerKindLabel = computed(() => (centerModal.kind === 'teacher' ? '教师名单' : '学生名单'))
 const centerNetBadgeClass = computed(() => {
   if (centerModal.netState === 'online') return 'ok'
@@ -269,7 +304,7 @@ const centerNetBadgeText = computed(() => {
     case 'online':
       return `已连接外网，数据中心共有 ${centerModal.rosters.length} 份${centerKindLabel.value}可拉取`
     case 'offline':
-      return '未连接外网，可上传本地名单文件导入'
+      return '未连接外网，已切换为本地名单上传模式'
     case 'failed':
       return `外网已连接，但拉取数据中心${centerKindLabel.value}失败`
   }
@@ -419,6 +454,8 @@ async function openCenterModal(kind: 'student' | 'teacher' = 'student') {
   centerModal.show = true
   centerModal.rosters = []
   centerModal.error = ''
+  centerPickedFile.value = null
+  centerUploadFiles.value = []
   await loadCenterRosters()
 }
 
@@ -488,11 +525,42 @@ async function onCenterUploadFile(ev: Event) {
   const input = ev.target as HTMLInputElement
   const f = input.files && input.files[0]
   if (!f) return
-  if (!/\.(csv|json)$/i.test(f.name)) {
-    fb.warn('请选择 .csv 或 .json 文件')
+  try {
+    await uploadCenterFile(f)
+  } finally {
     input.value = ''
+  }
+}
+
+function onCenterPickFile(options: { fileList: UploadFileInfo[] }) {
+  const last = options.fileList.length ? options.fileList[options.fileList.length - 1] : null
+  const raw = last?.file || null
+  if (!raw) {
+    centerUploadFiles.value = []
+    centerPickedFile.value = null
     return
   }
+  if (!/\.(csv|json)$/i.test(raw.name)) {
+    fb.warn('请选择 .csv 或 .json 文件')
+    centerUploadFiles.value = []
+    centerPickedFile.value = null
+    return
+  }
+  centerUploadFiles.value = last ? [last] : []
+  centerPickedFile.value = raw
+}
+
+function clearCenterPickedFile() {
+  centerUploadFiles.value = []
+  centerPickedFile.value = null
+}
+
+async function uploadCenterLocal() {
+  if (!centerPickedFile.value || centerModal.uploading) return
+  await uploadCenterFile(centerPickedFile.value)
+}
+
+async function uploadCenterFile(f: File) {
   centerModal.uploading = true
   centerModal.error = ''
   try {
@@ -502,13 +570,13 @@ async function onCenterUploadFile(ev: Event) {
     fd.append('replace', centerModal.replace ? '1' : '0')
     const res = await adminApi<any>('POST', '/api/admin/students/import', fd)
     centerModal.show = false
+    clearCenterPickedFile()
     await loadAll()
-    fb.ok(`已上传本地名单「${f.name}」：成功导入 ${rosterResultText(res)}`)
+    fb.ok(`已上传本地${centerKindLabel.value}「${f.name}」：成功导入 ${rosterResultText(res)}`)
   } catch (e: any) {
-    centerModal.error = '上传本地名单失败：' + (e.message || '未知错误')
+    centerModal.error = `上传本地${centerKindLabel.value}失败：` + (e.message || '未知错误')
   } finally {
     centerModal.uploading = false
-    input.value = ''
   }
 }
 

@@ -29,6 +29,8 @@ type StudentExam struct {
 	ExamID           string                     `json:"exam_id,omitempty"`
 	Title            string                     `json:"title,omitempty"`
 	DurationMin      int                        `json:"duration_min,omitempty"`
+	StartAt          string                     `json:"start_at,omitempty"`
+	EndAt            string                     `json:"end_at,omitempty"`
 	RemainingSeconds int64                      `json:"remaining_seconds"`
 	ServerTime       string                     `json:"server_time"`
 	Submitted        bool                       `json:"submitted"`
@@ -158,6 +160,8 @@ func (s *Service) StudentGetExam(examNo string) (*StudentExam, error) {
 	res.ExamID = ex.ID
 	res.Title = ex.Title
 	res.DurationMin = ex.DurationMin
+	res.StartAt = ex.StartAt
+	res.EndAt = ex.EndAt
 
 	var subID int64
 	var subStatus, answersJSON, submittedAt string
@@ -176,6 +180,10 @@ func (s *Service) StudentGetExam(examNo string) (*StudentExam, error) {
 
 	switch ex.Status {
 	case "running":
+		if !examHasStarted(ex, time.Now().UTC()) {
+			res.Status = "ready"
+			return res, nil
+		}
 		res.Status = "running"
 		res.RemainingSeconds = ex.RemainingSeconds
 		res.Questions = studentQuestions(ex.Paper)
@@ -201,6 +209,9 @@ func (s *Service) StudentSaveDraft(examNo string, answers map[string]json.RawMes
 	}
 	if ex.RoomID != "" && st.RoomID != ex.RoomID {
 		return errors.New("非本考场考生")
+	}
+	if !examHasStarted(ex, time.Now().UTC()) {
+		return errors.New("考试尚未开始")
 	}
 	if t, ok := parseTime(ex.EndAt); ok && time.Now().UTC().After(t.Add(graceSeconds*time.Second)) {
 		return errors.New("考试已结束")
@@ -243,6 +254,9 @@ func (s *Service) StudentSubmit(examNo string, answers map[string]json.RawMessag
 	}
 	if ex.RoomID != "" && st.RoomID != ex.RoomID {
 		return 0, "", errors.New("非本考场考生")
+	}
+	if !examHasStarted(ex, time.Now().UTC()) {
+		return 0, "", errors.New("考试尚未开始，无法提交")
 	}
 	if t, ok := parseTime(ex.EndAt); ok && time.Now().UTC().After(t.Add(graceSeconds*time.Second)) {
 		return 0, "", errors.New("考试已结束，无法提交")
@@ -354,8 +368,12 @@ func (s *Service) StudentStatus(examNo string) (*StudentStatus, error) {
 		ex.fillComputed()
 		switch ex.Status {
 		case "running":
-			out.ExamStatus = "running"
-			out.RemainingSeconds = ex.RemainingSeconds
+			if !examHasStarted(ex, time.Now().UTC()) {
+				out.ExamStatus = "ready"
+			} else {
+				out.ExamStatus = "running"
+				out.RemainingSeconds = ex.RemainingSeconds
+			}
 		case "ended":
 			out.ExamStatus = "ended"
 		default:

@@ -17,7 +17,7 @@
           <table>
             <thead>
               <tr>
-                <th>标题</th><th>状态</th><th>时长</th><th>题数</th><th>总分</th><th>机房</th><th>提交</th><th>更新时间</th><th style="width: 300px">操作</th>
+                <th>标题</th><th>状态</th><th>时长</th><th>考试时间</th><th>题数</th><th>总分</th><th>机房</th><th>提交</th><th>更新时间</th><th style="width: 300px">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -25,6 +25,13 @@
                 <td><strong>{{ e.title }}</strong><div class="muted mono" style="font-size: 12px">{{ e.id }}</div></td>
                 <td><n-tag size="small" :type="statusType(e.status)" :bordered="false" round>{{ statusLabel(e.status) }}</n-tag></td>
                 <td>{{ e.duration_min }} 分钟</td>
+                <td style="font-size: 12px">
+                  <template v-if="e.start_at || e.end_at">
+                    <div>{{ fmtShort(e.start_at) }}</div>
+                    <div class="muted">至 {{ fmtShort(e.end_at) }}</div>
+                  </template>
+                  <span v-else class="muted">—</span>
+                </td>
                 <td>{{ e.question_count }}</td>
                 <td>{{ e.total_score }}</td>
                 <td>{{ e.room_name || '不限' }}</td>
@@ -41,7 +48,7 @@
                   </div>
                 </td>
               </tr>
-              <tr v-if="exams.length === 0"><td colspan="9" class="empty">还没有试卷，点击右上角“新建试卷”开始出题</td></tr>
+              <tr v-if="exams.length === 0"><td colspan="10" class="empty">还没有试卷，点击右上角“新建试卷”开始出题</td></tr>
             </tbody>
           </table>
         </div>
@@ -207,6 +214,31 @@
         </div>
       </div>
     </template>
+
+    <!-- 开考时间设置 -->
+    <n-modal v-model:show="startModal.show" preset="card" title="开考设置" :mask-closable="false" style="max-width: 440px; width: calc(100% - 32px)">
+      <div class="muted" style="margin-bottom: 12px">{{ startModal.title }}（试卷时长 {{ startModal.duration }} 分钟）</div>
+      <div class="start-row">
+        <label>开始时间</label>
+        <n-date-picker
+          v-model:value="startModal.start"
+          type="datetime"
+          format="yyyy-MM-dd HH:mm"
+          :clearable="false"
+          style="width: 100%"
+          @update:value="onStartTimeChange"
+        />
+      </div>
+      <div class="start-row">
+        <label>结束时间</label>
+        <n-date-picker v-model:value="startModal.end" type="datetime" format="yyyy-MM-dd HH:mm" :clearable="false" style="width: 100%" />
+      </div>
+      <div class="muted" style="margin-top: 8px">开始时间晚于当前时间时，学生端将在开始时间到达后自动进入答题。</div>
+      <div class="row" style="justify-content: flex-end; margin-top: 18px">
+        <n-button @click="startModal.show = false">取消</n-button>
+        <n-button type="primary" :loading="startModal.saving" @click="confirmStart">开始考试</n-button>
+      </div>
+    </n-modal>
   </div>
 </template>
 
@@ -234,6 +266,8 @@ let keySeq = 0
 
 const form = reactive<any>({ id: '', title: '', duration_min: 60, room_id: '', multiple_partial: false, questions: [] as any[] })
 
+const startModal = reactive<any>({ show: false, saving: false, exam: null as any, title: '', duration: 60, start: 0, end: 0 })
+
 const roomOptions = computed(() => [
   { label: '不限机房（所有学生可参加）', value: '' },
   ...rooms.value.map((r) => ({ label: r.name, value: r.id })),
@@ -255,6 +289,10 @@ const totalScore = computed(() => {
 function typeLabel(t: string) {
   const m: Record<string, string> = { single: '单选题', multiple: '多选题', judge: '判断题', blank: '代码填空题', program: '程序题' }
   return m[t] || t
+}
+function fmtShort(s?: string | null) {
+  const full = fmtDateTime(s)
+  return full ? full.slice(0, 16) : ''
 }
 function statusLabel(s: string) {
   const m: Record<string, string> = { draft: '草稿', ready: '待开考', running: '进行中', ended: '已结束' }
@@ -543,12 +581,47 @@ async function onImportFile(ev: Event) {
 }
 
 async function startExam(e: any) {
-  if (!(await fb.confirm(`确定开始考试“${e.title}”吗？时长 ${e.duration_min} 分钟，开考后学生即可登录答题。`))) return
+  const now = Date.now()
+  startModal.exam = e
+  startModal.title = e.title
+  startModal.duration = e.duration_min
+  startModal.start = now
+  startModal.end = now + Number(e.duration_min || 60) * 60000
+  startModal.show = true
+}
+
+function onStartTimeChange(v: number | null) {
+  if (!v) return
+  startModal.start = v
+  if (!startModal.end || startModal.end <= v) {
+    startModal.end = v + Number(startModal.duration || 60) * 60000
+  }
+}
+
+async function confirmStart() {
+  if (startModal.saving) return
+  const e = startModal.exam
+  if (!e) return
+  if (!startModal.start || !startModal.end) {
+    fb.error('请选择开始和结束时间')
+    return
+  }
+  if (startModal.end <= startModal.start) {
+    fb.error('结束时间必须晚于开始时间')
+    return
+  }
+  startModal.saving = true
   try {
-    await adminApi('POST', `/api/admin/exams/${e.id}/start`)
+    await adminApi('POST', `/api/admin/exams/${e.id}/start`, {
+      start_at: new Date(startModal.start).toISOString(),
+      end_at: new Date(startModal.end).toISOString(),
+    })
+    startModal.show = false
     await load()
   } catch (err: any) {
     fb.error(err.message || '开考失败')
+  } finally {
+    startModal.saving = false
   }
 }
 
@@ -609,6 +682,8 @@ onMounted(load)
 
 <style scoped>
 .q-edit { border-left: 4px solid var(--primary); }
+.start-row { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.start-row > label { flex: 0 0 72px; color: var(--muted); }
 .opt-row { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
 .opt-row > .opt-key { flex: 0 0 70px; width: 70px; }
 .opt-row > .opt-text { flex: 1 1 160px; min-width: 0; width: auto; }

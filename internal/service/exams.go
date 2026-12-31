@@ -210,13 +210,25 @@ func (e *Exam) fillComputed() {
 	now := time.Now().UTC()
 	if e.Status == "running" {
 		if t, ok := parseTime(e.EndAt); ok {
-			sec := int64(t.Sub(now).Seconds() + 0.999)
+			base := now
+			if st, ok := parseTime(e.StartAt); ok && st.After(now) {
+				base = st
+			}
+			sec := int64(t.Sub(base).Seconds() + 0.999)
 			if sec < 0 {
 				sec = 0
 			}
 			e.RemainingSeconds = sec
 		}
 	}
+}
+
+// examHasStarted 判断考试是否已到开考时间（未设置开始时间视为已开始）。
+func examHasStarted(e *Exam, now time.Time) bool {
+	if st, ok := parseTime(e.StartAt); ok && now.Before(st) {
+		return false
+	}
+	return true
 }
 
 func (s *Service) fillExamCounts(e *Exam) {
@@ -336,8 +348,8 @@ func (s *Service) DeleteExam(id string, actor string) error {
 	return nil
 }
 
-// StartExam 开考。
-func (s *Service) StartExam(id, actor string) (*Exam, error) {
+// StartExam 开考，可指定开始与结束时间；未指定时默认立即开始、时长为试卷设定时长。
+func (s *Service) StartExam(id, actor string, startAt, endAt time.Time) (*Exam, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cur, err := s.loadExam(id)
@@ -359,12 +371,23 @@ func (s *Service) StartExam(id, actor string) (*Exam, error) {
 		return nil, errors.New("试卷没有题目，无法开考")
 	}
 	now := time.Now().UTC()
-	startAt := fmtTime(now)
-	endAt := fmtTime(now.Add(time.Duration(cur.DurationMin) * time.Minute))
-	if _, err := s.db.Exec(`UPDATE exams SET status='running', start_at=?, end_at=?, updated_at=? WHERE id=?`, startAt, endAt, startAt, id); err != nil {
+	if startAt.IsZero() {
+		startAt = now
+	}
+	startAt = startAt.UTC().Truncate(time.Second)
+	if endAt.IsZero() {
+		endAt = startAt.Add(time.Duration(cur.DurationMin) * time.Minute)
+	}
+	endAt = endAt.UTC().Truncate(time.Second)
+	if !endAt.After(startAt) {
+		return nil, errors.New("结束时间必须晚于开始时间")
+	}
+	startStr := fmtTime(startAt)
+	endStr := fmtTime(endAt)
+	if _, err := s.db.Exec(`UPDATE exams SET status='running', start_at=?, end_at=?, updated_at=? WHERE id=?`, startStr, endStr, nowStr(), id); err != nil {
 		return nil, err
 	}
-	s.Audit(actor, "exam_start", id)
+	s.Audit(actor, "exam_start", fmt.Sprintf("%s %s ~ %s", id, startStr, endStr))
 	return s.loadExam(id)
 }
 

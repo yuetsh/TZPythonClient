@@ -419,7 +419,34 @@ func (s *Server) adminDeleteExam(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) adminStartExam(w http.ResponseWriter, r *http.Request) {
-	e, err := s.svc.StartExam(chi.URLParam(r, "id"), subjectOf(r))
+	var in struct {
+		StartAt string `json:"start_at"`
+		EndAt   string `json:"end_at"`
+	}
+	if err := readJSONOptional(r, &in); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	parse := func(v string) (time.Time, bool) {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			return time.Time{}, true
+		}
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			return t, true
+		}
+		if t, err := time.Parse("2006-01-02T15:04:05", v); err == nil {
+			return t, true
+		}
+		return time.Time{}, false
+	}
+	startAt, ok1 := parse(in.StartAt)
+	endAt, ok2 := parse(in.EndAt)
+	if !ok1 || !ok2 {
+		fail(w, http.StatusBadRequest, 40001, "开始或结束时间格式不正确")
+		return
+	}
+	e, err := s.svc.StartExam(chi.URLParam(r, "id"), subjectOf(r), startAt, endAt)
 	if err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return

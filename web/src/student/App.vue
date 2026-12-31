@@ -75,6 +75,7 @@
 
         <div v-else-if="exam.status === 'ready'" class="center-box card msg-card">
           <h2>考试尚未开始</h2>
+          <p class="muted" v-if="exam.start_at">考试开始时间：{{ fmtDateTime(exam.start_at) }}</p>
           <p class="muted">请稍候，监考老师开考后页面会自动进入答题。</p>
         </div>
 

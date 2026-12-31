@@ -82,6 +82,7 @@ func (s *Server) routes() {
 			r.Post("/settings/backup", s.adminBackup)
 			r.Get("/machine/options", s.adminMachineOptions)
 			r.Post("/clear-data", s.adminClearData)
+			r.Post("/clear-students", s.adminClearStudents)
 
 			r.Get("/classes", s.adminListClasses)
 			r.Post("/classes", s.adminCreateClass)

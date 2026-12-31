@@ -146,7 +146,7 @@ import IdentitySetup from './IdentitySetup.vue'
 const fb = useFeedback()
 
 defineProps<{ me: any }>()
-const emit = defineEmits<{ (e: 'password-changed'): void }>()
+const emit = defineEmits<{ (e: 'password-changed'): void; (e: 'machine-changed'): void }>()
 
 const rooms = ref<any[]>([])
 const roomOptions = computed(() => [{ label: '未设置', value: '' }, ...rooms.value.map((r) => ({ label: r.name, value: r.id }))])
@@ -200,6 +200,7 @@ async function load() {
 async function onIdentitySaved() {
   msg.value = '本机学校与机房已保存'
   await load()
+  emit('machine-changed')
 }
 
 async function save() {
@@ -208,6 +209,7 @@ async function save() {
   try {
     await adminApi('POST', '/api/admin/settings', { ...form })
     info.value = await adminApi<any>('GET', '/api/admin/info')
+    emit('machine-changed')
     msg.value = '设置已保存'
   } catch (e: any) {
     fb.error(e.message || '保存失败')

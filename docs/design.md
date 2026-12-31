@@ -594,6 +594,7 @@ draft ──(试卷校验通过)──▶ ready ──(教师点“开考”)─
 | GET/POST | `/api/admin/ai/config` | 读取（Key 掩码）/ 保存 DeepSeek AI 配置（`clear_key` 可清除 Key） |
 | POST | `/api/admin/ai/test` | 测试 DeepSeek Key 连通性（`GET /models`） |
 | POST | `/api/admin/clear-data` | 危险操作：删除所有班级/机房/学生/试卷/提交/成绩/上传图片/上报日志（需 `confirm=DELETE_ALL`），保留管理员账号与配置 |
+| POST | `/api/admin/clear-students` | 危险操作：清空学生名单、班级、机房、学生会话（需 `confirm=CLEAR_STUDENTS`），保留试卷、提交成绩、上传图片、上报日志、管理员与配置 |
 | GET/POST | `/api/admin/report/config` | 读取 / 保存上报配置（`enabled`、`url`、`token`、`mode`、`room_id`、`school`、`room_name`、`teacher_name`；无 `token` 时后三项必填，未填时自动从本机学校/学生名单/本机房设置/当前登录账号带出） |
 | GET | `/api/admin/report/directory` | 联网时拉取数据中心公开学校机房目录（`GET {中心}/api/directory`），供首次登录选择本机学校机房；失败返回 400，前端降级为本地数据 + 手动输入 |
 | POST | `/api/admin/report/push` | 手动触发上报 |

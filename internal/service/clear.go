@@ -98,3 +98,50 @@ func (s *Service) ClearAllData() (ClearResult, error) {
 	s.sheetMu.Unlock()
 	return res, nil
 }
+
+// ClearStudentDataResult 清空学生数据后返回各表删除的记录数。
+type ClearStudentDataResult struct {
+	Students     int64 `json:"students"`
+	Classes      int64 `json:"classes"`
+	Rooms        int64 `json:"rooms"`
+	StudentSess  int64 `json:"student_sessions"`
+	LoginRecords int64 `json:"login_attempts"`
+}
+
+// ClearStudentData 清空学生名单及其基础数据：学生、班级、机房、学生会话与学生会话登录失败记录。
+// 保留试卷、提交与成绩、上传图片、上报日志、管理员账号与本机/上报/AI 设置。
+func (s *Service) ClearStudentData() (ClearStudentDataResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return ClearStudentDataResult{}, err
+	}
+	defer tx.Rollback()
+
+	var res ClearStudentDataResult
+	for _, item := range []struct {
+		dst   *int64
+		query string
+	}{
+		{&res.Students, `DELETE FROM students`},
+		{&res.Classes, `DELETE FROM classes`},
+		{&res.Rooms, `DELETE FROM rooms`},
+		{&res.StudentSess, `DELETE FROM sessions WHERE kind='student'`},
+		{&res.LoginRecords, `DELETE FROM login_attempts WHERE key LIKE 'su:%' OR key LIKE 'si:%'`},
+	} {
+		n, err := deleteCount(tx, item.query)
+		if err != nil {
+			return ClearStudentDataResult{}, err
+		}
+		*item.dst = n
+	}
+	if err := tx.Commit(); err != nil {
+		return ClearStudentDataResult{}, err
+	}
+	s.sheetMu.Lock()
+	s.sheet = nil
+	s.sheetMu.Unlock()
+	return res, nil
+}

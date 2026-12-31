@@ -151,11 +151,16 @@
             {{ currentTabLabel }}
             <span v-if="tab === 'ai' && netOnline !== null" class="badge" :class="netOnline ? 'ok' : 'err'">{{ netOnline ? '已连接外网' : '未连接外网' }}</span>
           </h2>
-          <span class="muted">管理员：{{ me.username }}</span>
+          <div class="row" style="gap: 12px; align-items: center; flex-wrap: wrap">
+            <span v-if="machine.school || machine.roomName" class="muted">
+              {{ machine.school || '未设置学校' }} / {{ machine.roomName || '未设置机房' }}
+            </span>
+            <span class="muted">管理员：{{ me.username }}</span>
+          </div>
         </header>
         <div class="a-content">
           <router-view v-slot="{ Component }">
-            <component :is="Component" :initial-exam-id="gradingExamId" @navigate="switchTab" @goto-grading="gotoGrading" :me="me" @password-changed="fetchMe" @network-status="setNetStatus" />
+            <component :is="Component" :initial-exam-id="gradingExamId" @navigate="switchTab" @goto-grading="gotoGrading" :me="me" @password-changed="fetchMe" @network-status="setNetStatus" @machine-changed="loadMachine" />
           </router-view>
         </div>
       </div>
@@ -193,6 +198,7 @@ const recoverForm = reactive({ password: '', confirm: '' })
 const recoverError = ref('')
 const showIdentity = ref(false)
 let identityChecked = false
+const machine = reactive({ school: '', roomName: '' })
 
 const currentTabLabel = computed(() => tabs.find((t) => t.key === tab.value)?.label || '')
 
@@ -232,11 +238,16 @@ async function fetchMe() {
     const data = await adminApi<any>('GET', '/api/admin/me')
     setCsrfToken(data.csrf_token || '')
     me.value = data
-    if (!data.must_change) await checkIdentityNeeded()
+    if (!data.must_change) {
+      await checkIdentityNeeded()
+      await loadMachine()
+    }
   } catch (e: any) {
     setCsrfToken('')
     me.value = null
     identityChecked = false
+    machine.school = ''
+    machine.roomName = ''
   }
 }
 
@@ -253,7 +264,17 @@ async function checkIdentityNeeded() {
 }
 
 function onIdentitySaved() {
-  /* 选择结果已写入本机设置，各页面重新加载时即可读取 */
+  loadMachine()
+}
+
+async function loadMachine() {
+  try {
+    const info = await adminApi<any>('GET', '/api/admin/info')
+    machine.school = info.school || ''
+    machine.roomName = info.room_name || ''
+  } catch (e) {
+    /* ignore */
+  }
 }
 
 async function loadSetup() {

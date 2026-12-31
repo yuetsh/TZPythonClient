@@ -84,6 +84,7 @@
 | POST | `/api/admin/settings/backup` | `{"path"}` |
 | GET | `/api/admin/machine/options` | 本机学校机房选项（来自学生名单与机房字典）及当前设置：`{schools, rooms:[{school, room_name}], school, room_id, room_name}`；机房所属学校优先取本机设置，否则按机房学生最多的学校推断 |
 | POST | `/api/admin/clear-data` | `{"confirm":"DELETE_ALL"}` 删除所有业务数据（班级/机房/学生/试卷/提交/成绩/上传图片/上报日志/学生会话，重置本机学校/本机房设置），保留管理员账号、AI/上报配置与 Python 路径；确认文本不符则返回 400 |
+| POST | `/api/admin/clear-students` | `{"confirm":"CLEAR_STUDENTS"}` 清空学生名单（学生/班级/机房/学生会话及学生会话登录失败记录），保留试卷、提交成绩、上传图片、上报日志、管理员账号与本机/上报/AI 设置；确认文本不符则返回 400 |
 | GET/POST | `/api/admin/classes` | 列表 / `{"name"}` 新增 |
 | PUT/DELETE | `/api/admin/classes/{id}` | `{"name"}` 重命名 / 删除（有学生引用时拒绝） |
 | GET/POST | `/api/admin/rooms` | 列表 / `{"name","note"}` 新增 |

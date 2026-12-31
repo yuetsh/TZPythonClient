@@ -9,6 +9,7 @@
           <n-button size="small" type="primary" @click="openAdd">新增学生</n-button>
           <n-button size="small" @click="showImport = !showImport">导入名单（CSV / JSON）</n-button>
           <n-button size="small" @click="downloadSheet">下载密码单 CSV</n-button>
+          <n-button size="small" type="error" secondary @click="openClearStudents">清空学生数据</n-button>
         </div>
       </div>
 
@@ -116,6 +117,22 @@
       </div>
     </div>
 
+    <n-modal v-model:show="showClearStudents" preset="card" title="清空学生数据" style="max-width: 520px; width: calc(100% - 32px)">
+      <n-alert type="error" :bordered="false" style="margin-bottom: 12px">
+        此操作不可恢复！将清空全部学生名单、班级、机房及学生会话；试卷、提交成绩、上传图片、上报日志与配置会保留。
+      </n-alert>
+      <div class="form-hint" style="margin-bottom: 8px">请输入「清空学生数据」以确认：</div>
+      <n-input v-model:value="clearStudentsConfirm" placeholder="清空学生数据" autocomplete="off" />
+      <template #footer>
+        <div class="modal-foot">
+          <n-button :disabled="clearStudentsBusy" @click="showClearStudents = false">取消</n-button>
+          <n-button type="error" :loading="clearStudentsBusy" :disabled="clearStudentsBusy || clearStudentsConfirm.trim() !== '清空学生数据'" @click="doClearStudents">
+            {{ clearStudentsBusy ? '清空中…' : '确认清空学生数据' }}
+          </n-button>
+        </div>
+      </template>
+    </n-modal>
+
     <!-- 新增/编辑弹窗 -->
     <n-modal
       v-model:show="showEdit"
@@ -186,6 +203,10 @@ const pickedFile = ref<File | null>(null)
 const importReplace = ref(false)
 const importing = ref(false)
 const importResult = ref<any>(null)
+
+const showClearStudents = ref(false)
+const clearStudentsConfirm = ref('')
+const clearStudentsBusy = ref(false)
 
 const showEdit = ref(false)
 const saving = ref(false)
@@ -307,6 +328,35 @@ function downloadSheet() {
     )
   } else {
     window.location.href = '/api/admin/students/password-sheet'
+  }
+}
+
+function openClearStudents() {
+  clearStudentsConfirm.value = ''
+  showClearStudents.value = true
+}
+
+async function doClearStudents() {
+  if (clearStudentsConfirm.value.trim() !== '清空学生数据') return
+  clearStudentsBusy.value = true
+  try {
+    const res = await adminApi<any>('POST', '/api/admin/clear-students', { confirm: 'CLEAR_STUDENTS' })
+    showClearStudents.value = false
+    clearStudentsConfirm.value = ''
+    sheet.value = []
+    q.value = ''
+    filterClass.value = ''
+    filterRoom.value = ''
+    await loadAll()
+    fb.dialog.success({
+      title: '已清空学生数据',
+      content: `学生 ${res.students}、班级 ${res.classes}、机房 ${res.rooms}、学生会话 ${res.student_sessions} 已清空。`,
+      positiveText: '知道了',
+    })
+  } catch (e: any) {
+    fb.error(e.message || '清空失败')
+  } finally {
+    clearStudentsBusy.value = false
   }
 }
 

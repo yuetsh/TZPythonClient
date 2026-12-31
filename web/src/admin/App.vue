@@ -137,13 +137,7 @@
         </div>
         <nav class="a-nav">
           <button v-for="t in tabs" :key="t.key" :class="{ active: tab === t.key }" @click="switchTab(t.key)">
-            <span>{{ t.label }}</span>
-            <span
-              v-if="t.key === 'ai' && netOnline !== null"
-              class="nav-net-dot"
-              :class="netOnline ? 'online' : 'offline'"
-              :title="netOnline ? '已连接外网' : '未连接外网'"
-            ></span>
+            {{ t.label }}
           </button>
         </nav>
         <div class="a-side-foot">

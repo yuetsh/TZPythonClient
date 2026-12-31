@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"tzpython"
+	"tzpython/internal/model"
 	"tzpython/internal/store"
 )
 
@@ -78,6 +79,12 @@ func TestPullAndImportCenterPapers(t *testing.T) {
 	if e.Title != "数据中心模拟卷" || e.DurationMin != 45 || e.QuestionCount != 1 {
 		t.Fatalf("imported json exam = %+v", e)
 	}
+	if e.Source != ExamSourceCenter || e.AnswersReady {
+		t.Fatalf("imported exam source/answers_ready = %+v", e)
+	}
+	if e.Paper == nil || e.Paper.Questions[0].Answer != nil {
+		t.Fatalf("imported center paper should not keep answers: %+v", e.Paper)
+	}
 
 	// 拉取 ZIP 试卷（标题取压缩包内 JSON 的 title）
 	e, err = svc.ImportCenterPaper("p2", "teacher")
@@ -93,5 +100,130 @@ func TestPullAndImportCenterPapers(t *testing.T) {
 	}
 	if _, err := svc.ImportCenterPaper(" ", "teacher"); err == nil {
 		t.Fatal("expected error for empty id")
+	}
+}
+
+func TestPullCenterPaperReadOnlyAndFetchAnswersAfterExam(t *testing.T) {
+	paperJSON := []byte(`{
+	  "title": "无答案拉取卷",
+	  "duration_min": 30,
+	  "paper": {"questions": [
+	    {"id": "q1", "type": "single", "stem": "<p>1+1=?</p>", "score": 5,
+	     "options": [{"key":"A","text":"2"},{"key":"B","text":"3"}], "answer": ["A"]},
+	    {"id": "q2", "type": "blank", "stem": "<p>填空</p>", "score": 5,
+	     "code_template": "print({{1}})", "blanks": [{"accept": ["42"]}]}
+	  ]}
+	}`)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/papers":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0, "message": "ok",
+				"data": map[string]any{"papers": []map[string]any{
+					{"id": "p1", "title": "无答案拉取卷", "filename": "卷.json", "size": len(paperJSON)},
+				}},
+			})
+		case "/api/papers/p1/download":
+			_, _ = w.Write(paperJSON) // 即使旧数据中心仍带答案，教师机导入也会丢弃
+		case "/api/papers/p1/answers":
+			if r.Header.Get("Authorization") != "Bearer tok" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 40100, "message": "请提供机房上报令牌"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0, "message": "ok",
+				"data": map[string]any{
+					"paper_id": "p1",
+					"questions": []map[string]any{
+						{"id": "q1", "type": "single", "answer": []string{"A"}},
+						{"id": "q2", "type": "blank", "blanks": []map[string]any{{"accept": []string{"42"}}}},
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	svc, _ := newImportTestService(t)
+	if err := svc.SaveReportConfig(ReportConfig{URL: srv.URL + "/api/report", Token: "tok", School: "测试学校", RoomName: "1号机房"}, "teacher"); err != nil {
+		t.Fatal(err)
+	}
+	e, err := svc.ImportCenterPaper("p1", "teacher")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Paper.Questions[0].Answer != nil || len(e.Paper.Questions[1].Blanks[0].Accept) != 0 {
+		t.Fatalf("answers leaked into imported paper: %+v", e.Paper)
+	}
+	got, err := svc.GetExam(e.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Paper.Questions[0].Answer != nil {
+		t.Fatal("GetExam should hide answers for pulled paper")
+	}
+
+	// 拉取的试卷不能修改
+	_, err = svc.SaveExam(ExamInput{
+		ID: e.ID, Title: "改标题", DurationMin: 30,
+		Paper: model.Paper{Questions: []model.Question{{ID: "q1", Type: "single", Stem: "<p>x</p>", Score: 5}}},
+	}, "teacher")
+	if err == nil || !strings.Contains(err.Error(), "不能修改") {
+		t.Fatalf("SaveExam on pulled paper error = %v", err)
+	}
+
+	// 没有已结束场次时不能获取答案
+	if _, err := svc.FetchCenterAnswers(e.ID, "teacher"); err == nil {
+		t.Fatal("expected error before sessions end")
+	}
+
+	// 安排并结束场次，模拟一名学生已提交（无答案时客观题先记 0）
+	now := nowStr()
+	if _, err := svc.db.Exec(`INSERT INTO exam_sessions(id, exam_id, room_id, name, start_at, end_at, status, created_at, updated_at) VALUES('s1',?,?,'场次1',? ,?,'ended',?,?)`,
+		e.ID, "", now, now, now, now); err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.db.Exec(`INSERT INTO submissions(session_id, exam_id, exam_no, answers_json, status, grading_status, revision, client_uuid, submitted_at, synced, created_at, updated_at)
+		VALUES('s1',?,'S001','{"q1":{"choice":"A"},"q2":{"blanks":["42"]}}','submitted','graded',1,'u1',?,0,?,?)`, e.ID, now, now, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subID, _ := res.LastInsertId()
+	if _, err := svc.db.Exec(`INSERT INTO submission_scores(submission_id, question_id, qtype, max_score, score, status, source, updated_at) VALUES(?,?,?,?,0,'auto','objective',?)`, subID, "q1", "single", 5.0, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.db.Exec(`INSERT INTO submission_scores(submission_id, question_id, qtype, max_score, score, status, source, updated_at) VALUES(?,?,?,?,0,'auto','objective',?)`, subID, "q2", "blank", 5.0, now); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := svc.FetchCenterAnswers(e.ID, "teacher")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("regraded = %d, want 1", n)
+	}
+	var total float64
+	var gradingStatus string
+	if err := svc.db.QueryRow(`SELECT total_score, grading_status FROM submissions WHERE id=?`, subID).Scan(&total, &gradingStatus); err != nil {
+		t.Fatal(err)
+	}
+	if total != 10 || gradingStatus != "graded" {
+		t.Fatalf("after regrade total=%v status=%s, want 10 graded", total, gradingStatus)
+	}
+	// 答案只保存在本地数据库用于判分，管理端接口仍不返回
+	raw, err := svc.loadExam(e.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw.AnswersReady != true || len(raw.Paper.Questions[0].Choices()) == 0 {
+		t.Fatal("fetched answers should be stored for grading")
+	}
+	got, _ = svc.GetExam(e.ID)
+	if got.AnswersReady != true || got.Paper.Questions[0].Answer != nil || len(got.Paper.Questions[1].Blanks[0].Accept) != 0 {
+		t.Fatal("admin API must still hide answers after fetch")
 	}
 }

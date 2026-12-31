@@ -435,21 +435,42 @@ func (s *Service) endSessionLocked(cur *Session, actor string, auto bool) error 
 // EndSession 手动结束场次。
 func (s *Service) EndExamSession(id, actor string, auto bool) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	cur, err := s.loadSession(id, false)
 	if err != nil {
+		s.mu.Unlock()
 		return err
 	}
 	// 已到结束时间但尚未被定时任务落库的场次，视同已结束。
 	var stored string
 	_ = s.db.QueryRow(`SELECT status FROM exam_sessions WHERE id=?`, id).Scan(&stored)
 	if stored == "ended" || cur.Status == "ended" {
+		s.mu.Unlock()
 		if auto || stored == "ended" {
 			return nil
 		}
 		return errors.New("该场次已结束")
 	}
-	return s.endSessionLocked(cur, actor, auto)
+	examID := cur.ExamID
+	err = s.endSessionLocked(cur, actor, auto)
+	s.mu.Unlock()
+	if err == nil {
+		s.maybeAutoFetchCenterAnswers(examID)
+	}
+	return err
+}
+
+// maybeAutoFetchCenterAnswers 在试卷全部场次结束后，自动向数据中心获取答案并判分。
+func (s *Service) maybeAutoFetchCenterAnswers(examID string) {
+	exam, err := s.loadExam(examID)
+	if err != nil || exam.Source != ExamSourceCenter || exam.AnswersReady {
+		return
+	}
+	if ok, _ := s.centerAnswersAllowedLocked(examID); !ok {
+		return
+	}
+	if _, err := s.FetchCenterAnswers(examID, "system"); err != nil {
+		s.logf("自动获取数据中心答案失败（%s）：%v", examID, err)
+	}
 }
 
 func (s *Service) ExtendExamSession(id string, minutes int, actor string) (*Session, error) {
@@ -521,10 +542,10 @@ func (s *Service) DeleteExamSession(id, actor string) error {
 // checkSessionTimeouts 自动结束所有已到结束时间的场次。
 func (s *Service) checkSessionTimeouts() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	now := nowStr()
 	rows, err := s.db.Query(`SELECT id FROM exam_sessions WHERE status<>'ended' AND end_at <= ?`, now)
 	if err != nil {
+		s.mu.Unlock()
 		return
 	}
 	var ids []string
@@ -535,10 +556,17 @@ func (s *Service) checkSessionTimeouts() {
 		}
 	}
 	rows.Close()
+	examIDs := map[string]bool{}
 	for _, id := range ids {
 		if cur, err := s.loadSession(id, false); err == nil {
-			_ = s.endSessionLocked(cur, "system", true)
+			if s.endSessionLocked(cur, "system", true) == nil {
+				examIDs[cur.ExamID] = true
+			}
 		}
+	}
+	s.mu.Unlock()
+	for examID := range examIDs {
+		s.maybeAutoFetchCenterAnswers(examID)
 	}
 }
 

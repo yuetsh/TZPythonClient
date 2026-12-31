@@ -179,8 +179,8 @@ func (s *Service) PushNow() (int, error) {
 	total := 0
 	for {
 		examID, sessionID, sessionName := "", "", ""
-		q := `SELECT exam_id, COALESCE(session_id,'') FROM submissions WHERE status='submitted' AND synced=0 AND grading_status='graded'`
-		q += ` GROUP BY exam_id, COALESCE(session_id,'') ORDER BY MAX(id) DESC LIMIT 1`
+		q := `SELECT s.exam_id, COALESCE(s.session_id,'') FROM submissions s JOIN exams e ON e.id=s.exam_id WHERE s.status='submitted' AND s.synced=0 AND s.grading_status='graded' AND (e.source<>'center' OR e.answers_ready=1)`
+		q += ` GROUP BY s.exam_id, COALESCE(s.session_id,'') ORDER BY MAX(s.id) DESC LIMIT 1`
 		if err := s.db.QueryRow(q).Scan(&examID, &sessionID); err != nil {
 			break // 没有需要上报的数据
 		}

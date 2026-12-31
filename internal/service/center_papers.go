@@ -148,5 +148,5 @@ func (s *Service) ImportCenterPaper(id, actor string) (*Exam, error) {
 		}
 		filename = "center-paper-" + id + ext
 	}
-	return s.ImportExamFile(filename, data, actor)
+	return s.importExamFileWithSource(filename, data, actor, ExamSourceCenter, id)
 }

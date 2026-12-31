@@ -63,8 +63,12 @@ func newPaperImportCtx(svc *Service) *paperImportCtx {
 	}
 }
 
-// ImportExamFile 导入试卷：支持 .json 或 .zip 压缩包（压缩包内含 1 个 JSON 试卷与若干图片）。
+// ImportExamFile 导入本地试卷：支持 .json 或 .zip 压缩包（压缩包内含 1 个 JSON 试卷与若干图片）。
 func (s *Service) ImportExamFile(filename string, data []byte, actor string) (*Exam, error) {
+	return s.importExamFileWithSource(filename, data, actor, "", "")
+}
+
+func (s *Service) importExamFileWithSource(filename string, data []byte, actor, source, centerPaperID string) (*Exam, error) {
 	if len(data) == 0 {
 		return nil, errors.New("文件为空")
 	}
@@ -73,10 +77,10 @@ func (s *Service) ImportExamFile(filename string, data []byte, actor string) (*E
 	}
 	lower := strings.ToLower(strings.TrimSpace(filename))
 	if strings.HasSuffix(lower, ".zip") || isZipMagic(data) {
-		return s.importExamZip(filename, data, actor)
+		return s.importExamZip(filename, data, actor, source, centerPaperID)
 	}
 	ctx := newPaperImportCtx(s)
-	return s.importExamJSON(baseWithoutExt(filename), data, ctx, actor)
+	return s.importExamJSON(baseWithoutExt(filename), data, ctx, actor, source, centerPaperID)
 }
 
 func isZipMagic(data []byte) bool {
@@ -142,7 +146,7 @@ func readZipEntry(f *zip.File, limit int64) ([]byte, error) {
 	return b, nil
 }
 
-func (s *Service) importExamZip(filename string, data []byte, actor string) (*Exam, error) {
+func (s *Service) importExamZip(filename string, data []byte, actor, source, centerPaperID string) (*Exam, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, errors.New("压缩包无法解析，请使用标准 ZIP 格式")
@@ -213,10 +217,10 @@ func (s *Service) importExamZip(filename string, data []byte, actor string) (*Ex
 	if dir := path.Dir(jsonName); dir != "." {
 		ctx.jsonDir = dir
 	}
-	return s.importExamJSON(baseWithoutExt(filename), jsonData, ctx, actor)
+	return s.importExamJSON(baseWithoutExt(filename), jsonData, ctx, actor, source, centerPaperID)
 }
 
-func (s *Service) importExamJSON(fallbackTitle string, data []byte, ctx *paperImportCtx, actor string) (exam *Exam, err error) {
+func (s *Service) importExamJSON(fallbackTitle string, data []byte, ctx *paperImportCtx, actor, source, centerPaperID string) (exam *Exam, err error) {
 	defer func() {
 		if err != nil {
 			ctx.cleanup()
@@ -286,12 +290,16 @@ func (s *Service) importExamJSON(fallbackTitle string, data []byte, ctx *paperIm
 	if dur <= 0 {
 		dur = 60
 	}
-	return s.SaveExam(ExamInput{
+	if source == ExamSourceCenter {
+		// 数据中心下发的试卷不保留正确答案，答案仅在考后向数据中心获取用于判分。
+		paper = *HidePaperAnswers(&paper)
+	}
+	return s.saveExamWithSource(ExamInput{
 		Title:       title,
 		DurationMin: dur,
 		RoomID:      strings.TrimSpace(raw.RoomID),
 		Paper:       paper,
-	}, actor)
+	}, actor, source, centerPaperID)
 }
 
 func (c *paperImportCtx) cleanup() {

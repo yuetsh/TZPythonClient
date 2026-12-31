@@ -21,7 +21,10 @@
             </thead>
             <tbody>
               <tr v-for="e in exams" :key="e.id">
-                <td><strong>{{ e.title }}</strong><div class="muted mono" style="font-size: 12px">{{ e.id }}</div></td>
+                <td><strong>{{ e.title }}</strong>
+                  <span v-if="e.source === 'center'" class="tag" style="margin-left: 6px">数据中心</span>
+                  <div class="muted mono" style="font-size: 12px">{{ e.id }}</div>
+                </td>
                 <td><n-tag size="small" :type="statusType(e.status)" :bordered="false" round>{{ statusLabel(e.status) }}</n-tag></td>
                 <td>{{ e.session_count || 0 }}</td>
                 <td>{{ e.duration_min }} 分钟</td>
@@ -31,7 +34,9 @@
                 <td class="muted" style="font-size: 12px">{{ fmtDateTime(e.updated_at) }}</td>
                 <td>
                   <div class="actions">
-                    <n-button v-if="!e.session_count && e.status !== 'running' && e.status !== 'ended'" size="small" @click="openEdit(e.id)">编辑</n-button>
+                    <n-button v-if="e.source === 'center'" size="small" @click="openPreview(e.id)">预览</n-button>
+                    <n-button v-else-if="!e.session_count && e.status !== 'running' && e.status !== 'ended'" size="small" @click="openEdit(e.id)">编辑</n-button>
+                    <n-button v-if="e.source === 'center' && !e.answers_ready && e.status === 'ended'" size="small" :loading="fetchingAnswersId === e.id" :disabled="!!fetchingAnswersId" @click="fetchAnswers(e)">获取答案并判分</n-button>
                     <n-button size="small" type="primary" @click="openSessionModal(e)">安排场次</n-button>
                     <n-button v-if="e.status === 'ended' || e.submitted_count > 0" size="small" @click="emit('goto-grading', e.id)">阅卷 / 成绩</n-button>
                     <n-button v-if="e.status !== 'running' && e.submission_count === 0 && !e.session_count" size="small" type="error" secondary @click="deleteExam(e)">删除</n-button>
@@ -241,6 +246,21 @@
       </div>
     </template>
 
+    <!-- 试卷预览（数据中心拉取的试卷不能修改，且不显示正确答案） -->
+    <n-modal v-model:show="previewModal.show" preset="card" :title="'试卷预览' + (previewModal.exam ? ' · ' + previewModal.exam.title : '')" style="max-width: 940px; width: calc(100% - 32px)">
+      <div v-if="previewModal.loading" class="empty">加载中…</div>
+      <div v-else-if="previewModal.error" class="empty">{{ previewModal.error }}</div>
+      <div v-else-if="previewPaper" class="preview-scroll">
+        <n-alert type="info" :bordered="false" style="margin-bottom: 12px">该试卷来自数据中心，只能预览，不能修改；正确答案保存在数据中心，不会下发到本机。</n-alert>
+        <PaperPreview :paper="previewPaper" />
+      </div>
+      <template #footer>
+        <div style="display: flex; justify-content: flex-end">
+          <n-button @click="previewModal.show = false">关闭</n-button>
+        </div>
+      </template>
+    </n-modal>
+
     <!-- 从数据中心拉取试卷 -->
     <n-modal v-model:show="centerModal.show" preset="card" title="从数据中心拉取试卷" :mask-closable="!centerModal.pullingId" style="max-width: 780px; width: calc(100% - 32px)">
       <div class="row" style="margin-bottom: 10px; align-items: center; flex-wrap: wrap">
@@ -348,6 +368,7 @@ import { adminApi, fmtDateTime } from '../shared/api'
 import { useFeedback } from '../shared/feedback'
 const RichEditor = defineAsyncComponent(() => import('./RichEditor.vue'))
 const CodeEditor = defineAsyncComponent(() => import('../shared/CodeEditor.vue'))
+const PaperPreview = defineAsyncComponent(() => import('./PaperPreview.vue'))
 
 const fb = useFeedback()
 
@@ -361,6 +382,13 @@ const error = ref('')
 const editing = ref(false)
 const saving = ref(false)
 const editError = ref('')
+const previewModal = reactive({
+  show: false,
+  loading: false,
+  error: '',
+  exam: null as any,
+})
+const fetchingAnswersId = ref('')
 const centerModal = reactive({
   show: false,
   loading: false,
@@ -464,6 +492,17 @@ const centerNetBadgeText = computed(() => {
       return `外网已连接，但拉取数据中心试卷列表失败`
   }
   return ''
+})
+
+const previewPaper = computed(() => {
+  const e = previewModal.exam
+  if (!e) return null
+  return {
+    title: e.title,
+    duration_min: e.duration_min,
+    multiple_partial: !!e.paper?.multiple_partial,
+    questions: e.paper?.questions || [],
+  }
 })
 
 function fmtSize(n: number) {
@@ -715,6 +754,34 @@ async function saveExam() {
   }
 }
 
+async function openPreview(id: string) {
+  previewModal.show = true
+  previewModal.loading = true
+  previewModal.error = ''
+  previewModal.exam = null
+  try {
+    previewModal.exam = await adminApi<any>('GET', `/api/admin/exams/${id}`)
+  } catch (e: any) {
+    previewModal.error = e.message || '加载试卷失败'
+  } finally {
+    previewModal.loading = false
+  }
+}
+
+async function fetchAnswers(e: any) {
+  if (fetchingAnswersId.value) return
+  fetchingAnswersId.value = e.id
+  try {
+    const res = await adminApi<any>('POST', `/api/admin/exams/${e.id}/fetch-answers`, {})
+    await load()
+    fb.ok(`已从数据中心获取答案并完成判分${res && typeof res.regraded === 'number' ? `（重新判分 ${res.regraded} 份提交）` : ''}`)
+  } catch (err: any) {
+    fb.error('获取答案失败：' + (err.message || '未知错误'))
+  } finally {
+    fetchingAnswersId.value = ''
+  }
+}
+
 async function openCenterModal() {
   centerModal.show = true
   centerModal.papers = []
@@ -747,7 +814,7 @@ async function pullCenterPaper(p: any) {
     const created = await adminApi<any>('POST', '/api/admin/exams/import-center', { id: p.id })
     centerModal.show = false
     await load()
-    fb.ok(`已从数据中心拉取试卷「${created.title}」：共 ${created.question_count} 题，总分 ${created.total_score} 分。当前为草稿状态，可在列表中点击“编辑”查看，或点击“安排场次”设置考试。`)
+    fb.ok(`已从数据中心拉取试卷「${created.title}」：共 ${created.question_count} 题，总分 ${created.total_score} 分。可在列表中点击“预览”查看，或点击“安排场次”设置考试。`)
   } catch (e: any) {
     fb.error('拉取试卷失败：' + (e.message || '未知错误'))
   } finally {
@@ -925,6 +992,7 @@ onBeforeUnmount(() => clearInterval(refreshTimer))
 
 <style scoped>
 .q-edit { border-left: 4px solid var(--primary); }
+.preview-scroll { max-height: 68vh; overflow-y: auto; padding-right: 4px; }
 .start-row { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 .start-row > label { flex: 0 0 72px; color: var(--muted); }
 .student-pick { border: 1px solid var(--line); border-radius: 8px; padding: 8px; max-height: 240px; overflow-y: auto; background: #fff; }

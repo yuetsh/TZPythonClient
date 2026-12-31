@@ -37,8 +37,16 @@ func StripHTML(s string) string {
 	return strings.TrimSpace(bluemonday.StrictPolicy().Sanitize(s))
 }
 
+const ExamSourceCenter = "center"
+
 // SanitizeAndValidatePaper 清洗题干 HTML 并校验题目结构。
 func SanitizeAndValidatePaper(p *model.Paper) error {
+	return sanitizeAndValidatePaper(p, true)
+}
+
+// sanitizeAndValidatePaper 清洗题干并校验题目结构；requireAnswers=false 用于数据中心拉取的
+// 无答案试卷（仅校验结构，答案在考后从数据中心获取）。
+func sanitizeAndValidatePaper(p *model.Paper, requireAnswers bool) error {
 	if p == nil {
 		return errors.New("缺少试卷内容")
 	}
@@ -81,20 +89,28 @@ func SanitizeAndValidatePaper(p *model.Paper) error {
 				keys[o.Key] = true
 			}
 			ans := q.Choices()
-			if len(ans) == 0 {
+			if requireAnswers && len(ans) == 0 {
 				return fmt.Errorf("题目 %s 未设置正确答案", q.ID)
 			}
-			if q.Type == "single" && len(ans) != 1 {
-				return fmt.Errorf("单选题 %s 只能有 1 个正确答案", q.ID)
-			}
-			for _, a := range ans {
-				if !keys[a] {
-					return fmt.Errorf("题目 %s 的答案 %s 不在选项中", q.ID, a)
+			if len(ans) > 0 {
+				if q.Type == "single" && len(ans) != 1 {
+					return fmt.Errorf("单选题 %s 只能有 1 个正确答案", q.ID)
 				}
+				for _, a := range ans {
+					if !keys[a] {
+						return fmt.Errorf("题目 %s 的答案 %s 不在选项中", q.ID, a)
+					}
+				}
+			} else {
+				q.Answer = nil
 			}
 		case "judge":
-			if _, err := q.BoolAnswer(); err != nil {
-				return fmt.Errorf("题目 %s：%v", q.ID, err)
+			if requireAnswers || (len(q.Answer) > 0 && strings.TrimSpace(string(q.Answer)) != "null") {
+				if _, err := q.BoolAnswer(); err != nil {
+					return fmt.Errorf("题目 %s：%v", q.ID, err)
+				}
+			} else {
+				q.Answer = nil
 			}
 		case "blank":
 			q.CodeTemplate = strings.TrimRight(q.CodeTemplate, "\r\n")
@@ -119,15 +135,21 @@ func SanitizeAndValidatePaper(p *model.Paper) error {
 				}
 				usedMark[n] = true
 			}
-			for j, b := range q.Blanks {
-				valid := 0
-				for _, a := range b.Accept {
-					if strings.TrimSpace(a) != "" {
-						valid++
+			if requireAnswers {
+				for j, b := range q.Blanks {
+					valid := 0
+					for _, a := range b.Accept {
+						if strings.TrimSpace(a) != "" {
+							valid++
+						}
+					}
+					if valid == 0 {
+						return fmt.Errorf("代码填空题 %s 第 %d 个空未设置可接受答案", q.ID, j+1)
 					}
 				}
-				if valid == 0 {
-					return fmt.Errorf("代码填空题 %s 第 %d 个空未设置可接受答案", q.ID, j+1)
+			} else {
+				for j := range q.Blanks {
+					q.Blanks[j].Accept = []string{}
 				}
 			}
 		case "program":
@@ -175,18 +197,23 @@ type Exam struct {
 	SubmissionCount  int          `json:"submission_count"`
 	SubmittedCount   int          `json:"submitted_count"`
 	SessionCount     int          `json:"session_count"`
+	Source           string       `json:"source"`
+	CenterPaperID    string       `json:"center_paper_id,omitempty"`
+	AnswersReady     bool         `json:"answers_ready"`
 }
 
 func (s *Service) loadExam(id string) (*Exam, error) {
 	var e Exam
 	var paperJSON string
 	var roomName sqlNullString
-	err := s.db.QueryRow(`SELECT e.id, e.title, e.duration_min, e.paper_json, e.status, COALESCE(e.start_at,''), COALESCE(e.end_at,''), e.room_id, COALESCE(r.name,''), e.updated_at
+	var answersReady int
+	err := s.db.QueryRow(`SELECT e.id, e.title, e.duration_min, e.paper_json, e.status, COALESCE(e.start_at,''), COALESCE(e.end_at,''), e.room_id, COALESCE(r.name,''), e.updated_at, e.source, e.center_paper_id, e.answers_ready
 		FROM exams e LEFT JOIN rooms r ON r.id=e.room_id WHERE e.id=?`, id).
-		Scan(&e.ID, &e.Title, &e.DurationMin, &paperJSON, &e.Status, &e.StartAt, &e.EndAt, &e.RoomID, &roomName.String, &e.UpdatedAt)
+		Scan(&e.ID, &e.Title, &e.DurationMin, &paperJSON, &e.Status, &e.StartAt, &e.EndAt, &e.RoomID, &roomName.String, &e.UpdatedAt, &e.Source, &e.CenterPaperID, &answersReady)
 	if err != nil {
 		return nil, errNotFound
 	}
+	e.AnswersReady = answersReady == 1
 	paper, err := model.ParsePaper(paperJSON)
 	if err != nil {
 		return nil, err
@@ -310,6 +337,9 @@ func (s *Service) ListExams() ([]Exam, error) {
 		}
 		e.fillComputed()
 		s.fillExamCounts(e)
+		if e.Source == ExamSourceCenter {
+			e.Paper = HidePaperAnswers(e.Paper)
+		}
 		out = append(out, *e)
 	}
 	return out, nil
@@ -321,12 +351,31 @@ func (s *Service) GetExam(id string) (*Exam, error) {
 		return nil, err
 	}
 	s.fillExamCounts(e)
+	if e.Source == ExamSourceCenter {
+		e.Paper = HidePaperAnswers(e.Paper)
+	}
 	return e, nil
 }
 
 func (s *Service) SaveExam(in ExamInput, actor string) (*Exam, error) {
+	return s.saveExamWithSource(in, actor, "", "")
+}
+
+func (s *Service) saveExamWithSource(in ExamInput, actor, source, centerPaperID string) (*Exam, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	id := strings.TrimSpace(in.ID)
+	var cur *Exam
+	if id != "" {
+		var err error
+		cur, err = s.loadExam(id)
+		if err != nil {
+			return nil, err
+		}
+		if cur.Source == ExamSourceCenter {
+			return nil, errors.New("数据中心拉取的试卷不能修改")
+		}
+	}
 	in.Title = strings.TrimSpace(in.Title)
 	if in.Title == "" {
 		return nil, errors.New("考试标题不能为空")
@@ -334,7 +383,7 @@ func (s *Service) SaveExam(in ExamInput, actor string) (*Exam, error) {
 	if in.DurationMin <= 0 || in.DurationMin > 600 {
 		return nil, errors.New("考试时长应在 1–600 分钟之间")
 	}
-	if err := SanitizeAndValidatePaper(&in.Paper); err != nil {
+	if err := sanitizeAndValidatePaper(&in.Paper, source != ExamSourceCenter); err != nil {
 		return nil, err
 	}
 	if in.RoomID != "" {
@@ -349,19 +398,18 @@ func (s *Service) SaveExam(in ExamInput, actor string) (*Exam, error) {
 		return nil, err
 	}
 	now := nowStr()
-	id := strings.TrimSpace(in.ID)
 	if id == "" {
 		id = "e_" + auth.RandomToken(6)
-		if _, err := s.db.Exec(`INSERT INTO exams(id, title, duration_min, paper_json, status, room_id, updated_at) VALUES(?,?,?,?,'draft',?,?)`,
-			id, in.Title, in.DurationMin, string(paperJSON), in.RoomID, now); err != nil {
+		answersReady := 0
+		if source != ExamSourceCenter {
+			answersReady = 1
+		}
+		if _, err := s.db.Exec(`INSERT INTO exams(id, title, duration_min, paper_json, status, room_id, updated_at, source, center_paper_id, answers_ready) VALUES(?,?,?,?,'draft',?,?,?,?,?)`,
+			id, in.Title, in.DurationMin, string(paperJSON), in.RoomID, now, source, centerPaperID, answersReady); err != nil {
 			return nil, err
 		}
 		s.Audit(actor, "exam_create", id+" "+in.Title)
 		return s.loadExam(id)
-	}
-	cur, err := s.loadExam(id)
-	if err != nil {
-		return nil, err
 	}
 	if cur.Status == "running" {
 		return nil, errors.New("考试进行中，不能修改试卷")
@@ -481,5 +529,8 @@ func (s *Service) CurrentExam() *Exam {
 		return nil
 	}
 	s.fillExamCounts(e)
+	if e.Source == ExamSourceCenter {
+		e.Paper = HidePaperAnswers(e.Paper)
+	}
 	return e
 }

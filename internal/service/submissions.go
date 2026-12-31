@@ -59,13 +59,14 @@ type SubmissionListItem struct {
 
 type SubmissionDetail struct {
 	SubmissionListItem
-	IP         string                     `json:"ip"`
-	UA         string                     `json:"ua"`
-	ClientUUID string                     `json:"client_uuid"`
-	Answers    map[string]json.RawMessage `json:"answers"`
-	Paper      *model.Paper               `json:"paper"`
-	Scores     []ScoreRow                 `json:"scores"`
-	Runs       []RunRow                   `json:"runs"`
+	IP            string                     `json:"ip"`
+	UA            string                     `json:"ua"`
+	ClientUUID    string                     `json:"client_uuid"`
+	Answers       map[string]json.RawMessage `json:"answers"`
+	Paper         *model.Paper               `json:"paper"`
+	Scores        []ScoreRow                 `json:"scores"`
+	Runs          []RunRow                   `json:"runs"`
+	AnswersHidden bool                       `json:"answers_hidden"`
 }
 
 func nullFloat(n sql.NullFloat64) *float64 {
@@ -271,9 +272,13 @@ func (s *Service) GetSubmissionDetail(id int64) (*SubmissionDetail, error) {
 	d.Synced = synced == 1
 	d.Answers = map[string]json.RawMessage{}
 	_ = json.Unmarshal([]byte(answersJSON), &d.Answers)
-	var paperJSON string
-	if err := s.db.QueryRow(`SELECT paper_json FROM exams WHERE id=?`, d.ExamID).Scan(&paperJSON); err == nil {
+	var paperJSON, source string
+	if err := s.db.QueryRow(`SELECT paper_json, source FROM exams WHERE id=?`, d.ExamID).Scan(&paperJSON, &source); err == nil {
 		d.Paper, _ = model.ParsePaper(paperJSON)
+		if source == ExamSourceCenter {
+			d.Paper = HidePaperAnswers(d.Paper)
+			d.AnswersHidden = true
+		}
 	}
 	d.Scores = s.loadScores(id)
 	d.Runs = s.loadRuns(id)

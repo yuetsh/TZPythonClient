@@ -552,6 +552,15 @@ func (s *Server) adminImportCenterPaper(w http.ResponseWriter, r *http.Request) 
 	ok(w, e)
 }
 
+func (s *Server) adminFetchExamAnswers(w http.ResponseWriter, r *http.Request) {
+	n, err := s.svc.FetchCenterAnswers(chi.URLParam(r, "id"), subjectOf(r))
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	ok(w, map[string]any{"regraded": n})
+}
+
 func (s *Server) adminDeleteExam(w http.ResponseWriter, r *http.Request) {
 	if err := s.svc.DeleteExam(chi.URLParam(r, "id"), subjectOf(r)); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())

@@ -77,6 +77,9 @@
         <div class="muted" style="font-size: 12px; margin-bottom: 12px">
           IP：{{ selected.ip || '-' }}｜幂等键：<span class="mono">{{ selected.client_uuid }}</span>
         </div>
+        <n-alert v-if="selected.answers_hidden" type="info" :bordered="false" style="margin-bottom: 12px">
+          该试卷来自数据中心，正确答案不在本机显示；客观题由考后从数据中心获取的答案自动判分。
+        </n-alert>
 
         <div v-for="(q, qi) in selected.paper?.questions || []" :key="q.id" class="q-review card" style="padding: 14px 16px; margin-bottom: 12px">
           <div class="row" style="margin-bottom: 8px">
@@ -93,23 +96,23 @@
 
           <!-- 客观题作答 -->
           <template v-if="q.type !== 'program'">
-            <div class="answer-box" :class="objClass(q)">
+            <div class="answer-box" :class="selected.answers_hidden ? '' : objClass(q)">
               <div class="answer-line">
                 <span class="muted">学生作答：</span>
                 <template v-if="q.type === 'blank'">
-                  <span v-for="(b, bi) in q.blanks || []" :key="bi" class="blank-verdict" :class="blankOk(b, rawBlank(q.id, bi)) ? 'ok' : 'err'">
-                    第{{ bi + 1 }}空：{{ rawBlank(q.id, bi) || '（空）' }} {{ blankOk(b, rawBlank(q.id, bi)) ? '✓' : '✗' }}
+                  <span v-for="(b, bi) in q.blanks || []" :key="bi" class="blank-verdict" :class="selected.answers_hidden ? '' : (blankOk(b, rawBlank(q.id, bi)) ? 'ok' : 'err')">
+                    第{{ bi + 1 }}空：{{ rawBlank(q.id, bi) || '（空）' }} <template v-if="!selected.answers_hidden">{{ blankOk(b, rawBlank(q.id, bi)) ? '✓' : '✗' }}</template>
                   </span>
                 </template>
-                <strong v-else :class="objVerdictClass(q)">{{ answerDisplay(q, selected.answers?.[q.id]) }}</strong>
-                <span v-if="objVerdictText(q)" class="verdict" :class="objVerdictClass(q)">{{ objVerdictText(q) }}</span>
+                <strong v-else :class="selected.answers_hidden ? '' : objVerdictClass(q)">{{ answerDisplay(q, selected.answers?.[q.id]) }}</strong>
+                <span v-if="!selected.answers_hidden && objVerdictText(q)" class="verdict" :class="objVerdictClass(q)">{{ objVerdictText(q) }}</span>
               </div>
-              <div v-if="q.type === 'single' || q.type === 'multiple'" class="muted" style="font-size: 13px; margin-top: 4px">
+              <div v-if="!selected.answers_hidden && (q.type === 'single' || q.type === 'multiple')" class="muted" style="font-size: 13px; margin-top: 4px">
                 正确答案：<strong style="color: #15803d">{{ Array.isArray(q.answer) ? q.answer.join('、') : '' }}</strong>
                 <span v-if="q.type === 'multiple' && selected.paper.multiple_partial">（少选得一半分）</span>
               </div>
-              <div v-else-if="q.type === 'judge'" class="muted" style="font-size: 13px; margin-top: 4px">正确答案：<strong style="color: #15803d">{{ q.answer ? '正确' : '错误' }}</strong></div>
-              <div v-else-if="q.type === 'blank'" class="muted" style="font-size: 13px; margin-top: 4px; word-break: break-word">
+              <div v-else-if="!selected.answers_hidden && q.type === 'judge'" class="muted" style="font-size: 13px; margin-top: 4px">正确答案：<strong style="color: #15803d">{{ q.answer ? '正确' : '错误' }}</strong></div>
+              <div v-else-if="!selected.answers_hidden && q.type === 'blank'" class="muted" style="font-size: 13px; margin-top: 4px; word-break: break-word">
                 <div v-if="q.code_template" class="mono code-template-review">
                   <span class="muted">题目代码与作答：</span><template v-for="(seg, si) in codeSegments(q)" :key="si"><span v-if="'text' in seg" v-html="highlightPython(seg.text)"></span><span v-else class="blank-fill" :class="blankOk(q.blanks[seg.blank], rawBlank(q.id, seg.blank)) ? 'ok' : 'err'">{{ rawBlank(q.id, seg.blank) || '（空）' }}</span></template>
                 </div>
@@ -125,7 +128,7 @@
             <div v-else class="alert warn">未作答（代码为空）</div>
 
             <div v-if="q.run_input" class="muted" style="font-size: 12px; margin-top: 6px">程序输入 stdin：<span class="mono">{{ q.run_input }}</span></div>
-            <div v-if="q.reference" class="muted" style="font-size: 13px; margin-top: 6px; white-space: pre-wrap">参考答案 / 评分要点：{{ q.reference }}</div>
+            <div v-if="!selected.answers_hidden && q.reference" class="muted" style="font-size: 13px; margin-top: 6px; white-space: pre-wrap">参考答案 / 评分要点：{{ q.reference }}</div>
 
             <!-- 运行结果 -->
             <template v-if="runOf(q.id)">

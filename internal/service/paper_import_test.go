@@ -159,26 +159,43 @@ func TestImportExamZipMissingImageCleansUploads(t *testing.T) {
 	}
 }
 
-func TestImportExamplePaperZip(t *testing.T) {
-	svc, dir := newImportTestService(t)
-	data, err := os.ReadFile(filepath.Join("..", "..", "examples", "test-paper.zip"))
-	if err != nil {
-		t.Fatal(err)
+func TestImportExamplePaperZips(t *testing.T) {
+	cases := []struct {
+		file        string
+		questions   int
+		uploads     int
+		allHaveImgs bool
+	}{
+		{"test-paper-images.zip", 6, 6, true},
+		{"test-paper-no-images.zip", 7, 0, false},
 	}
-	e, err := svc.ImportExamFile("test-paper.zip", data, "admin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if e.QuestionCount != 6 || e.TotalScore != 100 {
-		t.Fatalf("unexpected exam stats: questions=%d total=%.0f", e.QuestionCount, e.TotalScore)
-	}
-	if uploadCount(t, dir) != 6 {
-		t.Fatalf("expected 6 uploaded images, got %d", uploadCount(t, dir))
-	}
-	for _, q := range e.Paper.Questions {
-		if !strings.Contains(q.Stem, `src="/files/`) {
-			t.Fatalf("question %s missing image url: %s", q.ID, q.Stem)
-		}
+	for _, tc := range cases {
+		t.Run(tc.file, func(t *testing.T) {
+			svc, dir := newImportTestService(t)
+			data, err := os.ReadFile(filepath.Join("..", "..", "examples", tc.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			e, err := svc.ImportExamFile(tc.file, data, "admin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if e.QuestionCount != tc.questions || e.TotalScore != 100 {
+				t.Fatalf("unexpected exam stats: questions=%d total=%.0f", e.QuestionCount, e.TotalScore)
+			}
+			if uploadCount(t, dir) != tc.uploads {
+				t.Fatalf("expected %d uploaded images, got %d", tc.uploads, uploadCount(t, dir))
+			}
+			hasImg := false
+			for _, q := range e.Paper.Questions {
+				if strings.Contains(q.Stem, `src="/files/`) {
+					hasImg = true
+				}
+			}
+			if hasImg != tc.allHaveImgs {
+				t.Fatalf("unexpected image presence: hasImg=%v", hasImg)
+			}
+		})
 	}
 }
 

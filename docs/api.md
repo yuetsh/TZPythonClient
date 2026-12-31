@@ -93,9 +93,9 @@
 | GET | `/api/admin/students?q=&class_id=&room_id=` | 名单列表 |
 | POST | `/api/admin/students` | `{exam_no, school, name, class_id, room_id, status}` |
 | DELETE | `/api/admin/students/{examNo}` | 删除学生 |
-| POST | `/api/admin/students/import` | multipart：`file`（CSV/JSON，≤10 MB）、`kind`（`student` 默认 / `teacher`）、`replace=1`；`kind=teacher` 时未填班级的考生归入「教师」班级，返回 `{imported, errors}` |
-| GET | `/api/admin/students/center?kind=student\|teacher` | 从数据中心拉取名单库列表（`GET {中心}/api/rosters[?kind=teacher]`），返回 `[{id, kind, title, filename, size, updated_at, created_at}]` |
-| POST | `/api/admin/students/import-center` | `{"id", "kind"?, "replace"?}`：从数据中心下载该名单（`GET {中心}/api/rosters/{id}/download`，`.csv` 或 `.json`）并走本机名单导入流程（`kind=teacher` 时未填班级归入「教师」），返回 `{imported, errors, filename}` |
+| POST | `/api/admin/students/import` | multipart：`file`（CSV/JSON，≤10 MB）、`kind`（`student` 默认 / `teacher`）、`replace=1`；`kind=teacher` 时未填班级的考生归入「教师」班级；本机已设置学校时只导入本机学校的行，其他学校的行跳过（计入 `errors`），返回 `{imported, errors}` |
+| GET | `/api/admin/students/center?kind=student\|teacher` | 从数据中心拉取本校名单库列表（`GET {中心}/api/rosters?school=<本机学校>[&kind=teacher]`，本机学校未设置时返回错误），返回 `[{id, school, kind, title, filename, size, updated_at, created_at}]` |
+| POST | `/api/admin/students/import-center` | `{"id", "kind"?, "replace"?}`：从数据中心下载该名单（`GET {中心}/api/rosters/{id}/download`，`.csv` 或 `.json`）并走本机名单导入流程（`kind=teacher` 时未填班级归入「教师」；非本机学校的行跳过），返回 `{imported, errors, filename}` |
 | POST | `/api/admin/uploads` | multipart：`file`（png/jpg/gif/webp，≤5 MB）→ `{"url":"/files/<32hex>.<ext>"}` |
 | GET | `/api/admin/exams` | 考试/试卷列表 |
 | POST | `/api/admin/exams` | 新建/保存试卷 `{id?, title, duration_min, room_id, paper}` |
@@ -171,7 +171,7 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 [{"exam_no":"S001","school":"台州市第一职业技术学校","class_name":"计算机1班","name":"张三"}]
 ```
 
-`school` 直接保存学生所属学校；`class_name` 按名称匹配班级，不存在自动创建；`room_id` 可填机房名称或机房 ID，不存在自动创建；不填时导入后班级、机房为空，可在学生名单中再编辑补填。学生登录使用姓名 + 准考证号校验，不需要密码。
+`school` 直接保存学生所属学校（未填时取本机学校）；本机已设置学校时，`school` 与本校不符的行会被跳过（如全市一张覆盖多所学校的教师名单，导入时只保留本校教师）；`class_name` 按名称匹配班级，不存在自动创建；`room_id` 可填机房名称或机房 ID，不存在自动创建；不填时导入后班级、机房为空，可在学生名单中再编辑补填。学生登录使用姓名 + 准考证号校验，不需要密码。
 
 **关于机房信息**：本地导入或从数据中心拉取的名单通常**不含机房信息**，学生导入后 `room_id` 为空，不预先指定机房；学生登录与场次考生筛选均不以机房归属拦截学生（场次按机房筛选时不会排除未填写机房的学生）。学生参加哪一场考试由场次考生名单决定。
 

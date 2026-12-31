@@ -37,6 +37,7 @@ func NormalizeRosterKind(kind string) (string, error) {
 // CenterRoster 是数据中心名单库中的一份可拉取名单。
 type CenterRoster struct {
 	ID        string `json:"id"`
+	School    string `json:"school,omitempty"`
 	Kind      string `json:"kind"`
 	Title     string `json:"title"`
 	Filename  string `json:"filename"`
@@ -45,17 +46,24 @@ type CenterRoster struct {
 	CreatedAt string `json:"created_at"`
 }
 
-// PullCenterRosters 从数据中心拉取可用的名单列表（公开只读接口）。
+// PullCenterRosters 从数据中心拉取本校可用的名单列表（公开只读接口）。
 // kind 为 student 或 teacher；数据中心旧版本返回的名单无 kind 字段，按学生名单处理。
+// 教师机必须在「系统设置」中设置本机学校，只能拉取本校名单。
 func (s *Service) PullCenterRosters(kind string) ([]CenterRoster, error) {
 	kind, err := NormalizeRosterKind(kind)
 	if err != nil {
 		return nil, err
 	}
-	path := "/api/rosters"
-	if kind != RosterKindStudent {
-		path += "?kind=" + url.QueryEscape(kind)
+	school := s.localSchool()
+	if school == "" {
+		return nil, errors.New("请先在「系统设置」中设置本机学校后再拉取数据中心名单")
 	}
+	q := url.Values{}
+	if kind != RosterKindStudent {
+		q.Set("kind", kind)
+	}
+	q.Set("school", school)
+	path := "/api/rosters?" + q.Encode()
 	resp, err := s.centerRequest(http.MethodGet, path, 10*time.Second)
 	if err != nil {
 		return nil, err
@@ -88,10 +96,15 @@ func (s *Service) PullCenterRosters(kind string) ([]CenterRoster, error) {
 	out := make([]CenterRoster, 0, len(wrap.Data.Rosters))
 	for _, r := range wrap.Data.Rosters {
 		r.ID = strings.TrimSpace(r.ID)
+		r.School = strings.TrimSpace(r.School)
 		r.Kind = strings.ToLower(strings.TrimSpace(r.Kind))
 		r.Title = strings.TrimSpace(r.Title)
 		r.Filename = strings.TrimSpace(r.Filename)
 		if r.ID == "" {
+			continue
+		}
+		// 兼容旧版数据中心（不返回 school）：带了其他学校字段则跳过，只保留本校或未标注的
+		if r.School != "" && r.School != school {
 			continue
 		}
 		// 兼容旧版数据中心（不返回 kind，全部按学生名单处理）

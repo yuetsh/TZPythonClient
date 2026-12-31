@@ -20,10 +20,16 @@ func TestPullAndDownloadCenterRosters(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/rosters":
+			// 新版数据中心要求必须带 school 参数
+			if r.URL.Query().Get("school") != "椒江二职" {
+				http.Error(w, "missing school", http.StatusBadRequest)
+				return
+			}
 			kind := r.URL.Query().Get("kind")
 			all := []map[string]any{
-				{"id": "r1", "kind": "student", "title": "全校学生名单", "filename": "全校学生名单.csv", "size": len(csvData), "updated_at": "2026-12-31T00:00:00Z"},
-				{"id": "r2", "kind": "teacher", "title": "任课教师名单", "filename": "任课教师名单.csv", "size": len(teacherCSV), "updated_at": "2026-12-31T00:00:00Z"},
+				{"id": "r1", "school": "椒江二职", "kind": "student", "title": "全校学生名单", "filename": "全校学生名单.csv", "size": len(csvData), "updated_at": "2026-12-31T00:00:00Z"},
+				{"id": "r2", "school": "椒江二职", "kind": "teacher", "title": "任课教师名单", "filename": "任课教师名单.csv", "size": len(teacherCSV), "updated_at": "2026-12-31T00:00:00Z"},
+				{"id": "r3", "school": "临海职校", "kind": "student", "title": "外校学生名单", "filename": "外校学生名单.csv", "size": len(csvData), "updated_at": "2026-12-31T00:00:00Z"},
 			}
 			var list []map[string]any
 			for _, it := range all {
@@ -57,7 +63,15 @@ func TestPullAndDownloadCenterRosters(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := New(db, dir, "test", nil)
-	if err := svc.SaveReportConfig(ReportConfig{URL: srv.URL + "/api/report", School: "测试学校", RoomName: "1号机房"}, "teacher"); err != nil {
+	if err := svc.SaveReportConfig(ReportConfig{URL: srv.URL + "/api/report", School: "椒江二职", RoomName: "1号机房"}, "teacher"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 未设置本机学校时不能拉取
+	if _, err := svc.PullCenterRosters(""); err == nil || !strings.Contains(err.Error(), "本机学校") {
+		t.Fatalf("pull without local school error = %v", err)
+	}
+	if err := svc.UpdateGeneralSettings("", "椒江二职", ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -65,7 +79,8 @@ func TestPullAndDownloadCenterRosters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 1 || list[0].ID != "r1" || list[0].Title != "全校学生名单" {
+	// 只保留本校名单（模拟数据中心返回了其他学校的名单，客户端也会过滤）
+	if len(list) != 1 || list[0].ID != "r1" || list[0].Title != "全校学生名单" || list[0].School != "椒江二职" {
 		t.Fatalf("student rosters = %+v", list)
 	}
 	teachers, err := svc.PullCenterRosters("teacher")
@@ -84,9 +99,13 @@ func TestPullAndDownloadCenterRosters(t *testing.T) {
 		t.Fatalf("download = %q %q", filename, data)
 	}
 
-	// 教师名单导入后班级为「教师」
-	imported, errs, err := svc.ImportTeacherStudents([]ImportRow{{ExamNo: "T001", School: "椒江二职", Name: "王老师"}}, false)
-	if err != nil || imported != 1 || len(errs) != 0 {
+	// 教师名单导入后班级为「教师」，其他学校的行被跳过，未填学校的行归入本机学校
+	imported, errs, err := svc.ImportTeacherStudents([]ImportRow{
+		{ExamNo: "T001", School: "椒江二职", Name: "王老师"},
+		{ExamNo: "T002", School: "临海职校", Name: "李老师"},
+		{ExamNo: "T003", Name: "赵老师"},
+	}, false)
+	if err != nil || imported != 2 || len(errs) != 1 || !strings.Contains(errs[0], "临海职校") {
 		t.Fatalf("import teacher = %d %v %v", imported, errs, err)
 	}
 	var classID string
@@ -99,6 +118,14 @@ func TestPullAndDownloadCenterRosters(t *testing.T) {
 	}
 	if className != TeacherClassName {
 		t.Fatalf("teacher class = %q, want %q", className, TeacherClassName)
+	}
+	var otherCount int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM students WHERE exam_no='T002'`).Scan(&otherCount); err != nil || otherCount != 0 {
+		t.Fatalf("other school row should be skipped: count=%d err=%v", otherCount, err)
+	}
+	var t3School string
+	if err := db.QueryRow(`SELECT school FROM students WHERE exam_no='T003'`).Scan(&t3School); err != nil || t3School != "椒江二职" {
+		t.Fatalf("empty school should default to local school: %q err=%v", t3School, err)
 	}
 
 	if _, _, err := svc.DownloadCenterRoster("missing"); err == nil || !strings.Contains(err.Error(), "找不到") {

@@ -415,6 +415,7 @@ func (s *Service) ImportTeacherStudents(rows []ImportRow, replace bool) (importe
 }
 
 // ImportStudentsWithDefaultClass 导入名单；某行未填班级时使用 defaultClass。
+// 本机已设置学校时，只导入学校为本校（或未填学校）的行，其他学校的行会跳过。
 func (s *Service) ImportStudentsWithDefaultClass(rows []ImportRow, replace bool, defaultClass string) (imported int, errs []string, err error) {
 	if len(rows) == 0 {
 		return 0, nil, errors.New("没有可导入的数据")
@@ -448,6 +449,11 @@ func (s *Service) ImportStudentsWithDefaultClass(rows []ImportRow, replace bool,
 		}
 		if r.ExamNo == "" || r.Name == "" {
 			errs = append(errs, fmt.Sprintf("第 %d 行：准考证号或姓名为空，已跳过", i+1))
+			continue
+		}
+		// 设置了本机学校时只导入本校考生；其他学校的行跳过（如全市一张覆盖多所学校的教师名单）。
+		if localSchool != "" && r.School != localSchool {
+			errs = append(errs, fmt.Sprintf("第 %d 行：学校「%s」与本机学校「%s」不符，已跳过", i+1, r.School, localSchool))
 			continue
 		}
 		className := strings.TrimSpace(r.ClassName)

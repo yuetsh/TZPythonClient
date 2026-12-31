@@ -18,7 +18,7 @@
           <table>
             <thead>
               <tr>
-                <th>标题</th><th>状态</th><th>场次</th><th>时长</th><th>题数</th><th>总分</th><th>默认机房</th><th>提交</th><th>更新时间</th><th style="width: 300px">操作</th>
+                <th>标题</th><th>状态</th><th>场次</th><th>时长</th><th>题数</th><th>总分</th><th>提交</th><th>更新时间</th><th style="width: 300px">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -29,7 +29,6 @@
                 <td>{{ e.duration_min }} 分钟</td>
                 <td>{{ e.question_count }}</td>
                 <td>{{ e.total_score }}</td>
-                <td>{{ e.room_name || '不限' }}</td>
                 <td>{{ e.submitted_count }} / {{ e.submission_count }}</td>
                 <td class="muted" style="font-size: 12px">{{ fmtDateTime(e.updated_at) }}</td>
                 <td>
@@ -41,7 +40,7 @@
                   </div>
                 </td>
               </tr>
-              <tr v-if="exams.length === 0"><td colspan="10" class="empty">还没有试卷，点击右上角“新建试卷”开始出题</td></tr>
+              <tr v-if="exams.length === 0"><td colspan="9" class="empty">还没有试卷，点击右上角“新建试卷”开始出题</td></tr>
             </tbody>
           </table>
         </div>
@@ -110,12 +109,6 @@
           <div class="ctl" style="display: flex; gap: 16px; align-items: center; flex-wrap: wrap">
             <n-input-number v-model:value="form.duration_min" :min="1" :max="600" style="width: 130px" />
             <n-checkbox v-model:checked="form.multiple_partial">多选题少选得一半分（错选 0 分）</n-checkbox>
-          </div>
-        </div>
-        <div class="form-row">
-          <label>限定机房</label>
-          <div class="ctl" style="max-width: 320px">
-            <n-select v-model:value="form.room_id" :options="roomOptions" />
           </div>
         </div>
       </div>
@@ -346,7 +339,7 @@
       <div class="student-pick">
         <n-checkbox-group v-model:value="sessionModal.student_exam_nos">
           <div v-for="st in filteredSessionStudents" :key="st.exam_no" class="pick-row">
-            <n-checkbox :value="st.exam_no" :label="`${st.name}（${st.exam_no}）${st.class_name || '无班级'}${st.room_name ? '｜' + st.room_name : ''}`" />
+            <n-checkbox :value="st.exam_no" :label="`${st.name}（${st.exam_no}）${st.class_name || '无班级'}`" />
           </div>
           <div v-if="filteredSessionStudents.length === 0" class="muted" style="padding: 12px">没有符合条件的学生</div>
         </n-checkbox-group>
@@ -372,7 +365,6 @@ const fb = useFeedback()
 const emit = defineEmits<{ (e: 'goto-grading', examID: string): void }>()
 
 const exams = ref<any[]>([])
-const rooms = ref<any[]>([])
 const classes = ref<any[]>([])
 const students = ref<any[]>([])
 const sessions = ref<any[]>([])
@@ -394,13 +386,13 @@ const centerModal = reactive({
 const centerUploadInput = ref<HTMLInputElement | null>(null)
 let keySeq = 0
 
-const form = reactive<any>({ id: '', title: '', duration_min: 60, room_id: '', multiple_partial: false, questions: [] as any[] })
+const form = reactive<any>({ id: '', title: '', duration_min: 60, multiple_partial: false, questions: [] as any[] })
 
 const sessionModal = reactive<any>({
   show: false, saving: false, id: '', exam_id: '', examTitle: '', duration: 60,
   name: '', room_id: '', startDate: null as number | null, startTime: '', student_exam_nos: [] as string[],
 })
-const sessionFilter = reactive({ q: '', school: '', class_id: '', room_id: '' })
+const sessionFilter = reactive({ q: '', school: '', class_id: '' })
 const machineSchool = ref('')
 const sessionStartAt = computed(() => {
   if (!sessionModal.startDate || !sessionModal.startTime) return 0
@@ -417,10 +409,6 @@ const sessionEndAt = computed(() => {
 })
 const sessionEndText = computed(() => (sessionEndAt.value ? fmtShort(new Date(sessionEndAt.value).toISOString()) : '请先选择开始时间'))
 
-const roomOptions = computed(() => [
-  { label: '不限机房（所有学生可参加）', value: '' },
-  ...rooms.value.map((r) => ({ label: r.name, value: r.id })),
-])
 const classFilterOptions = computed(() => [
   { label: '全部班级', value: '' },
   ...sessionClassFilterOptions.value,
@@ -512,16 +500,14 @@ function fmtRemain(sec: number) {
 
 async function load() {
   try {
-    const [es, rs, cs, sts, sss, info] = await Promise.all([
+    const [es, cs, sts, sss, info] = await Promise.all([
       adminApi<any[]>('GET', '/api/admin/exams'),
-      adminApi<any[]>('GET', '/api/admin/rooms'),
       adminApi<any[]>('GET', '/api/admin/classes'),
       adminApi<any[]>('GET', '/api/admin/students'),
       adminApi<any[]>('GET', '/api/admin/sessions'),
       adminApi<any>('GET', '/api/admin/info'),
     ])
     exams.value = es
-    rooms.value = rs
     classes.value = cs
     students.value = sts
     sessions.value = sss
@@ -654,7 +640,7 @@ function onAcceptInput(b: any, v: string) {
 }
 
 function newExam() {
-  Object.assign(form, { id: '', title: '', duration_min: 60, room_id: '', multiple_partial: false, questions: [] })
+  Object.assign(form, { id: '', title: '', duration_min: 60, multiple_partial: false, questions: [] })
   editError.value = ''
   editing.value = true
   window.scrollTo(0, 0)
@@ -667,7 +653,6 @@ async function openEdit(id: string) {
     form.id = e.id
     form.title = e.title
     form.duration_min = e.duration_min
-    form.room_id = e.room_id || ''
     form.multiple_partial = !!e.paper?.multiple_partial
     form.questions = (e.paper?.questions || []).map((q: any) => {
       const nq = makeQuestion(q.type, q.id)
@@ -731,7 +716,7 @@ async function saveExam() {
     id: form.id,
     title: form.title,
     duration_min: Number(form.duration_min) || 60,
-    room_id: form.room_id,
+    room_id: '',
     paper: { multiple_partial: !!form.multiple_partial, questions },
   }
   saving.value = true

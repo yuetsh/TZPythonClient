@@ -21,7 +21,7 @@
 
     <div class="grid-stats" v-if="info">
       <div class="stat-card"><div class="num">{{ info.student_count }}</div><div class="lbl">学生总数</div></div>
-      <div class="stat-card"><div class="num">{{ info.class_count }} / {{ info.room_count }}</div><div class="lbl">班级 / 机房</div></div>
+      <div class="stat-card"><div class="num">{{ info.class_count }}</div><div class="lbl">班级数</div></div>
       <div class="stat-card"><div class="num">{{ info.exam_count }}</div><div class="lbl">试卷数</div></div>
       <div class="stat-card"><div class="num">{{ info.submission_count }}</div><div class="lbl">已提交答卷</div></div>
       <div class="stat-card"><div class="num" :style="{ color: info.pending_grade > 0 ? 'var(--warn)' : '' }">{{ info.pending_grade }}</div><div class="lbl">待阅/待运行题目</div></div>
@@ -37,7 +37,7 @@
           <strong style="font-size: 16px">{{ info.current_session.exam_title }}</strong>
           <span class="tag">{{ info.current_session.name }}</span>
           <span class="badge" :class="statusClass(info.current_session.status)">{{ sessionLabel(info.current_session.status) }}</span>
-          <span class="muted">机房 {{ info.current_session.room_name || '不限' }}｜考生 {{ info.current_session.student_count }} 人</span>
+          <span class="muted">考生 {{ info.current_session.student_count }} 人</span>
         </div>
         <div class="muted" style="font-size: 13px; margin-bottom: 10px">
           考试时间：{{ fmtDateTime(info.current_session.start_at) }} ~ {{ fmtDateTime(info.current_session.end_at) }}

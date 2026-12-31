@@ -195,7 +195,6 @@ const fb = useFeedback()
 defineProps<{ me: any }>()
 const emit = defineEmits<{ (e: 'password-changed'): void; (e: 'machine-changed'): void }>()
 
-const rooms = ref<any[]>([])
 const localSchools = ref<string[]>([])
 const centerSchools = ref<string[]>([])
 const centerRooms = ref<{ school: string; room_name: string }[]>([])
@@ -212,17 +211,10 @@ const schoolOptions = computed(() => {
 const roomOptions = computed(() => {
   const sch = (form.school || '').trim()
   const set = new Set<string>()
-  if (centerRooms.value.length) {
-    for (const r of centerRooms.value) {
-      const name = (r.room_name || '').trim()
-      const rsch = (r.school || '').trim()
-      if (name && rsch === sch) set.add(name)
-    }
-  } else {
-    for (const r of rooms.value) {
-      const name = (r.name || '').trim()
-      if (name) set.add(name)
-    }
+  for (const r of centerRooms.value) {
+    const name = (r.room_name || '').trim()
+    const rsch = (r.school || '').trim()
+    if (name && rsch === sch) set.add(name)
   }
   const cur = (form.room_name || '').trim()
   if (cur) set.add(cur)
@@ -253,9 +245,8 @@ const clearBusy = ref(false)
 
 async function load() {
   try {
-    const [s, rs, inf, as, opts, net] = await Promise.all([
+    const [s, inf, as, opts, net] = await Promise.all([
       adminApi<any>('GET', '/api/admin/settings'),
-      adminApi<any[]>('GET', '/api/admin/rooms'),
       adminApi<any>('GET', '/api/admin/info'),
       adminApi<any[]>('GET', '/api/admin/admins'),
       adminApi<any>('GET', '/api/admin/machine/options'),
@@ -273,7 +264,6 @@ async function load() {
         /* 拉取失败时回退本机数据 */
       }
     }
-    rooms.value = rs
     info.value = inf
     admins.value = as
     localSchools.value = Array.isArray(opts.schools) ? opts.schools : []

@@ -63,7 +63,6 @@
       <div class="toolbar" style="margin-top: 12px">
         <n-input v-model:value="q" placeholder="搜索学校 / 准考证号 / 姓名" style="width: 240px" @keyup.enter="loadStudents" />
         <n-select v-model:value="filterClass" :options="filterClassOptions" style="width: 170px" @change="loadStudents" />
-        <n-select v-model:value="filterRoom" :options="filterRoomOptions" style="width: 170px" @change="loadStudents" />
         <n-button size="small" @click="loadStudents">查询</n-button>
         <span class="grow"></span>
         <n-button size="small" @click="loadAll">刷新</n-button>
@@ -73,7 +72,7 @@
         <table>
           <thead>
             <tr>
-              <th>学校</th><th>班级</th><th>姓名</th><th>准考证号</th><th>机房</th><th>状态</th><th>更新时间</th><th style="width: 210px">操作</th>
+              <th>学校</th><th>班级</th><th>姓名</th><th>准考证号</th><th>状态</th><th>更新时间</th><th style="width: 210px">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -82,7 +81,6 @@
               <td>{{ s.class_name || '-' }}</td>
               <td>{{ s.name }}</td>
               <td class="mono">{{ s.exam_no }}</td>
-              <td>{{ s.room_name || '-' }}</td>
               <td><n-tag size="small" :type="s.status === 'active' ? 'success' : 'error'" round :bordered="false">{{ s.status === 'active' ? '正常' : '禁用' }}</n-tag></td>
               <td class="muted" style="font-size: 12px">{{ fmtDateTime(s.updated_at) }}</td>
               <td>
@@ -92,7 +90,7 @@
                 </div>
               </td>
             </tr>
-            <tr v-if="students.length === 0"><td colspan="8" class="empty">暂无学生，请点击“导入名单”或“新增学生”</td></tr>
+            <tr v-if="students.length === 0"><td colspan="7" class="empty">暂无学生，请点击“导入名单”或“新增学生”</td></tr>
           </tbody>
         </table>
       </div>
@@ -277,10 +275,6 @@
         <label>班级</label>
         <div class="ctl"><n-select v-model:value="editForm.class_id" :options="editClassOptions" /></div>
       </div>
-      <div class="form-row">
-        <label>机房</label>
-        <div class="ctl"><n-select v-model:value="editForm.room_id" :options="editRoomOptions" /></div>
-      </div>
       <div class="form-row" v-if="!editForm.isNew">
         <label>状态</label>
         <div class="ctl"><n-select v-model:value="editForm.status" :options="statusOptions" /></div>
@@ -307,11 +301,9 @@ const fb = useFeedback()
 const error = ref('')
 const students = ref<any[]>([])
 const classes = ref<any[]>([])
-const rooms = ref<any[]>([])
 const q = ref('')
 const filterSchool = ref('')
 const filterClass = ref('')
-const filterRoom = ref('')
 const schoolList = ref<string[]>([])
 const machineSchool = ref('')
 let schoolDefaultDone = false
@@ -388,17 +380,9 @@ const filterClassOptions = computed(() => [
   { label: '全部班级', value: '' },
   ...classes.value.map((c) => ({ label: c.name, value: c.id })),
 ])
-const filterRoomOptions = computed(() => [
-  { label: '全部机房', value: '' },
-  ...rooms.value.map((r) => ({ label: r.name, value: r.id })),
-])
 const editClassOptions = computed(() => [
   { label: '不指定', value: '' },
   ...classes.value.map((c) => ({ label: c.name, value: c.id })),
-])
-const editRoomOptions = computed(() => [
-  { label: '不指定', value: '' },
-  ...rooms.value.map((r) => ({ label: r.name, value: r.id })),
 ])
 const statusOptions = [
   { label: '正常', value: 'active' },
@@ -411,7 +395,6 @@ async function loadStudents() {
     if (q.value) params.set('q', q.value)
     if (filterSchool.value) params.set('school', filterSchool.value)
     if (filterClass.value) params.set('class_id', filterClass.value)
-    if (filterRoom.value) params.set('room_id', filterRoom.value)
     students.value = await adminApi<any[]>('GET', '/api/admin/students?' + params.toString())
     error.value = ''
   } catch (e: any) {
@@ -424,13 +407,11 @@ async function loadOrg() {
     const params = new URLSearchParams()
     if (filterSchool.value) params.set('school', filterSchool.value)
     const suffix = params.toString() ? '?' + params.toString() : ''
-    const [cs, rs, opts] = await Promise.all([
+    const [cs, opts] = await Promise.all([
       adminApi<any[]>('GET', '/api/admin/classes' + suffix),
-      adminApi<any[]>('GET', '/api/admin/rooms' + suffix),
       adminApi<any>('GET', '/api/admin/machine/options'),
     ])
     classes.value = cs
-    rooms.value = rs
     if (opts) {
       schoolList.value = Array.isArray(opts.schools) ? opts.schools : []
       machineSchool.value = (opts.school || '').trim()
@@ -683,7 +664,6 @@ async function doClearStudents() {
     clearStudentsConfirm.value = ''
     q.value = ''
     filterClass.value = ''
-    filterRoom.value = ''
     await loadAll()
     fb.dialog.success({
       title: '已清空学生数据',

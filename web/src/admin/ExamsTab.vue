@@ -688,6 +688,112 @@ function triggerImport() {
   }
 }
 
+const imgExtByMime: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+}
+
+function dataUrlToImage(dataUrl: string): { blob: Blob; ext: string } {
+  const m = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]*)$/i.exec(dataUrl.trim())
+  if (!m) throw new Error('图片必须为 base64 编码的 data:image/... 格式')
+  const mime = m[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : m[1].toLowerCase()
+  const ext = imgExtByMime[mime]
+  if (!ext) throw new Error('仅支持 PNG / JPG / GIF / WEBP 图片')
+  let bin: string
+  try {
+    bin = atob(m[2].replace(/\s+/g, ''))
+  } catch {
+    throw new Error('图片 base64 数据无效')
+  }
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  if (bytes.length === 0) throw new Error('图片内容为空')
+  if (bytes.length > 5 * 1024 * 1024) throw new Error('图片不能超过 5 MB')
+  return { blob: new Blob([bytes], { type: mime }), ext }
+}
+
+async function uploadDataUrlImage(dataUrl: string, cache: Map<string, Promise<string>>): Promise<string> {
+  let p = cache.get(dataUrl)
+  if (!p) {
+    p = (async () => {
+      const { blob, ext } = dataUrlToImage(dataUrl)
+      const fd = new FormData()
+      fd.append('file', blob, `image.${ext}`)
+      const res = await adminApi<{ url: string }>('POST', '/api/admin/uploads', fd)
+      return res.url
+    })()
+    cache.set(dataUrl, p)
+  }
+  return p
+}
+
+// 收集试卷/题目里的命名图片映射；题干可用 <img src="名称"> 或 <img src="{{image:名称}}"> 引用
+function collectNamedImages(data: any, paper: any): Record<string, string> {
+  const named: Record<string, string> = {}
+  const add = (m: any) => {
+    if (!m || typeof m !== 'object' || Array.isArray(m)) return
+    for (const [k, v] of Object.entries(m)) {
+      if (typeof v === 'string' && v.trim()) named[k] = v.trim()
+    }
+  }
+  add(data.images)
+  add(data.paper && data.paper.images)
+  if (paper && Array.isArray(paper.questions)) {
+    for (const q of paper.questions) if (q && typeof q === 'object') add(q.images)
+  }
+  return named
+}
+
+// 将题干中的 data URI / 命名图片逐个上传到服务端，替换为 /files/<32hex>.<ext>
+async function resolveStemImages(
+  html: string,
+  named: Record<string, string>,
+  cache: Map<string, Promise<string>>,
+  qid: string,
+): Promise<string> {
+  if (!html || !/<img\b/i.test(html)) return html
+  const tpl = document.createElement('template')
+  tpl.innerHTML = html
+  const imgs = Array.from(tpl.content.querySelectorAll('img'))
+  for (const img of imgs) {
+    const src = (img.getAttribute('src') || '').trim()
+    if (!src || src.startsWith('/files/')) continue
+    let dataUrl = ''
+    if (/^data:/i.test(src)) {
+      dataUrl = src
+    } else {
+      const ref = /^\{\{\s*(?:img|image)\s*:\s*([^}]+?)\s*\}\}$/i.exec(src)
+      const key = ref ? ref[1] : src
+      if (Object.prototype.hasOwnProperty.call(named, key)) dataUrl = named[key]
+    }
+    if (!dataUrl) {
+      throw new Error(`题目 ${qid} 的图片「${src}」无法识别：请使用 data:image/... 内嵌图片，或在 images 映射中定义该名称`)
+    }
+    try {
+      img.setAttribute('src', await uploadDataUrlImage(dataUrl, cache))
+    } catch (e: any) {
+      throw new Error(`题目 ${qid} 图片上传失败：${e.message || '未知错误'}`)
+    }
+  }
+  return tpl.innerHTML
+}
+
+async function resolveImportImages(data: any, payload: any) {
+  const paper = payload.paper
+  if (!paper || !Array.isArray(paper.questions)) return
+  const named = collectNamedImages(data, paper)
+  const cache = new Map<string, Promise<string>>()
+  for (const q of paper.questions) {
+    if (!q || typeof q !== 'object') continue
+    const qid = String(q.id || '?')
+    q.stem = await resolveStemImages(String(q.stem ?? ''), named, cache, qid)
+    delete q.images
+  }
+  delete paper.images
+}
+
 async function onImportFile(ev: Event) {
   const input = ev.target as HTMLInputElement
   const f = input.files && input.files[0]
@@ -721,6 +827,7 @@ async function onImportFile(ev: Event) {
     } else {
       throw new Error('未找到题目数据（需要 paper.questions 或 questions 数组）')
     }
+    await resolveImportImages(data, payload)
     const created = await adminApi<any>('POST', '/api/admin/exams', payload)
     await load()
     fb.ok(`已导入试卷「${created.title}」：共 ${created.question_count} 题，总分 ${created.total_score} 分。当前为草稿状态，可在列表中点击“编辑”查看，或点击“安排场次”设置考试。`)

@@ -137,6 +137,10 @@
 ```
 
 - `stem` 入库前做白名单清洗：仅保留排版标签；图片只允许 `src` 为 `/files/<32位hex>.(png|jpg|jpeg|gif|webp)`。
+- 导入试卷 JSON 支持带图片（仅题干 `stem`，选项 `text` 为纯文本）：图片需为 PNG / JPG / GIF / WEBP（单张 ≤ 5 MB），在管理台“导入试卷”时自动上传并替换为 `/files/...` 地址。两种写法任选：
+  - 直接在 `stem` 的 `<img>` 里写 base64 data URI：`<img src="data:image/png;base64,iVBORw0KGgo...">`；
+  - 在试卷（`paper.images` 或顶层 `images`）或题目（`q.images`）中定义名称到 data URI 的映射，题干用 `<img src="fig1">` 或 `<img src="{{image:fig1}}">` 引用，适合一张图多处复用。
+  - 也可以直接写已经上传到本机的 `/files/<32位hex>.png` 地址；外链图片会被服务端清洗掉。
 - `multiple_partial=true` 时多选少选（无错选）得一半分，错选 0 分。
 - 代码填空题（`blank`）需提供 `code_template`，用 `{{1}}`、`{{2}}` … 标识第 1、2 空；每个空序号必须恰好出现一次，且数量与 `blanks` 数量一致；学生端会在代码模板的空位直接显示输入框，答案仍按 `{"blanks":[...]}` 提交并逐空比对 `accept`。
 - 程序题 `language` 固定 `python`，`time_limit_ms` 默认 2000，最大 10000。

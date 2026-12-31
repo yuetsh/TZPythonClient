@@ -141,7 +141,7 @@
 
 - `stem` 入库前做白名单清洗：仅保留排版标签；图片只允许 `src` 为 `/files/<32位hex>.(png|jpg|jpeg|gif|webp)`。
 - 导入试卷支持 `.json` 或 `.zip`（仅题干 `stem` 可放图片，选项 `text` 为纯文本）。图片需为 PNG / JPG / GIF / WEBP（单张 ≤ 5 MB；zip 内图片总量 ≤ 50 MB、最多 100 张），导入时由服务端保存到本机 `uploads/` 并替换为 `/files/...` 地址，失败会自动清理已保存图片。
-- **从数据中心拉取**：管理中心「试卷与考试 → 从数据中心拉取」列出数据中心「试卷库」中的试卷，选择后后台下载原始 `.json` / `.zip` 并复用上述导入流程（图片同样入库）。数据中心地址取上报配置的 URL（未填写时用默认数据中心），若配置了上报令牌会随请求携带 `Authorization: Bearer <token>`。
+- **从数据中心拉取**：管理中心「试卷与考试 → 从数据中心拉取」列出数据中心「试卷库」中的试卷，选择后后台下载原始 `.json` / `.zip` 并复用上述导入流程（图片同样入库）。数据中心地址取上报配置的 URL（未填写时用默认数据中心），若配置了上报令牌会随请求携带 `Authorization: Bearer <token>`。前端会先检测外网连通性（`GET /api/admin/network/status`）：**未连接外网时**仍可在同一弹窗中直接“上传本地试卷”（`POST /api/admin/exams/import`）导入 `.json` / `.zip`。
 - **JSON 导入**：`stem` 的 `<img>` 可用以下写法：
   - 直接写 base64 data URI：`<img src="data:image/png;base64,iVBORw0KGgo...">`；
   - 在试卷（`paper.images` 或顶层 `images`）或题目（`q.images`）中定义名称到 data URI 的映射，题干用 `<img src="fig1">` 或 `<img src="{{image:fig1}}">` 引用（同一图片多处引用只保存一份）；

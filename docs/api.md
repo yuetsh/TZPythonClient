@@ -97,7 +97,7 @@
 | GET | `/api/admin/students/center?kind=student\|teacher` | 从数据中心拉取本校名单库列表（`GET {中心}/api/rosters?school=<本机学校>[&kind=teacher]`，本机学校未设置时返回错误），返回 `[{id, school, kind, title, filename, size, updated_at, created_at}]` |
 | POST | `/api/admin/students/import-center` | `{"id", "kind"?, "replace"?}`：从数据中心下载该名单（`GET {中心}/api/rosters/{id}/download`，`.csv` / `.json` / `.xlsx`）并走本机名单导入流程（`kind=teacher` 时未填班级归入「教师」；非本机学校的行跳过），返回 `{imported, errors, filename}` |
 | GET | `/api/admin/students/center/candidates` | 从数据中心拉取本校学生/教师名单并解析为结构化候选：`{classes:[{name, student_count}], students:[{exam_no, school, name, class_name}], teachers:[{exam_no, school, name}]}`（需已设置本机学校；未填准考证号的教师 `exam_no` 为空） |
-| POST | `/api/admin/students/center/confirm` | `{"students":[...], "teachers":[...], "replace"?}`：把勾选的学生与任课老师导入为本机房本场考试考生（学生保留班级、任课老师归入「教师」班级，统一归入本机设置的机房；未填准考证号的教师按学校+姓名生成稳定考号 `T`+10 位十六进制），返回 `{imported, errors}` |
+| POST | `/api/admin/students/center/confirm` | `{"students":[...], "teachers":[...], "replace"?}`：把勾选的学生与任课老师导入为本机房本场考试考生（学生保留班级、任课老师归入「教师」班级，统一归入本机设置的机房；未填准考证号的教师按学校+姓名生成稳定考号 `TA`+8 位数字（10 位，与学生准考证号等长）），返回 `{imported, errors}` |
 | POST | `/api/admin/uploads` | multipart：`file`（png/jpg/gif/webp，≤5 MB）→ `{"url":"/files/<32hex>.<ext>"}` |
 | GET | `/api/admin/exams` | 考试/试卷列表 |
 | POST | `/api/admin/exams` | 新建/保存试卷 `{id?, title, duration_min, room_id, paper}` |

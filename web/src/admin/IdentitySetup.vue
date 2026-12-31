@@ -8,7 +8,7 @@
     @update:show="onShowChange"
   >
     <div class="form-hint" style="margin-bottom: 12px; line-height: 1.7">
-      选择本机所在的学校和机房，用于机房归属校验、数据上报和名单归属。联网时会从数据中心拉取已登记的学校机房；离线时使用本机已有数据；也可以直接手动输入名称。
+      选择本机所在的学校和机房，用于机房归属校验、数据上报和名单归属。有网络时从数据中心下拉选择；没有网络时直接填写学校与机房名称。
     </div>
 
     <div class="row" style="align-items: center; flex-wrap: wrap; margin-bottom: 14px">
@@ -20,27 +20,29 @@
       <label>学校名称</label>
       <div class="ctl" style="max-width: 380px">
         <n-select
+          v-if="isOnline"
           v-model:value="school"
           :options="schoolOptions"
           :loading="loadingOptions"
           filterable
-          tag
-          placeholder="选择或输入学校名称"
+          placeholder="从数据中心选择学校"
         />
+        <n-input v-else v-model:value="school" :maxlength="100" placeholder="请输入学校名称" />
       </div>
     </div>
     <div class="form-row">
       <label>机房名称</label>
       <div class="ctl" style="max-width: 380px">
         <n-select
+          v-if="isOnline"
           v-model:value="roomName"
           :options="roomOptions"
           :loading="loadingOptions"
           :disabled="!school"
           filterable
-          tag
-          placeholder="先选择学校，再选择或输入机房名称"
+          placeholder="从数据中心选择机房"
         />
+        <n-input v-else v-model:value="roomName" :maxlength="64" placeholder="请输入机房名称" />
       </div>
     </div>
     <div class="form-hint" v-if="!hasLocalData" style="margin-bottom: 8px">
@@ -87,9 +89,12 @@ const roomName = ref<string | null>(null)
 const netState = ref<'checking' | 'online' | 'offline' | 'failed'>('checking')
 const netError = ref('')
 
+const isOnline = computed(() => netState.value === 'online')
+
+// 有网络时学校/机房来自数据中心目录；选择学校后机房只列该校的机房。
 const schoolOptions = computed(() => {
   const set = new Set<string>()
-  for (const s of [...localSchools.value, ...centerSchools.value]) {
+  for (const s of centerSchools.value) {
     const v = (s || '').trim()
     if (v) set.add(v)
   }
@@ -101,12 +106,11 @@ const schoolOptions = computed(() => {
 const roomOptions = computed(() => {
   const sch = (school.value || '').trim()
   const set = new Set<string>()
-  for (const r of [...localRooms.value, ...centerRooms.value]) {
+  for (const r of centerRooms.value) {
     const name = (r.room_name || '').trim()
     const rsch = (r.school || '').trim()
     if (!name) continue
-    // 本地未归属学校的机房在所有学校下都列出；数据中心只列当前学校的机房
-    if (rsch === sch || rsch === '') set.add(name)
+    if (rsch === sch) set.add(name)
   }
   const cur = (roomName.value || '').trim()
   if (cur) set.add(cur)

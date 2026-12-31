@@ -409,8 +409,21 @@ func (s *Service) ImportStudents(rows []ImportRow, replace bool) (imported int, 
 }
 
 // ImportTeacherStudents 导入教师名单：名单中未填写班级的考生，班级统一归入「教师」。
+// 教师名单通常没有准考证号，未填写的按「学校 + 姓名」自动生成稳定考号。
 func (s *Service) ImportTeacherStudents(rows []ImportRow, replace bool) (imported int, errs []string, err error) {
-	return s.ImportStudentsWithDefaultClass(rows, replace, TeacherClassName)
+	localSchool := s.localSchool()
+	norm := make([]ImportRow, len(rows))
+	for i, r := range rows {
+		if strings.TrimSpace(r.ExamNo) == "" && strings.TrimSpace(r.Name) != "" {
+			school := strings.TrimSpace(r.School)
+			if school == "" {
+				school = localSchool
+			}
+			r.ExamNo = CenterTeacherExamNo(school, strings.TrimSpace(r.Name))
+		}
+		norm[i] = r
+	}
+	return s.ImportStudentsWithDefaultClass(norm, replace, TeacherClassName)
 }
 
 // ImportStudentsWithDefaultClass 导入名单；某行未填班级时使用 defaultClass。

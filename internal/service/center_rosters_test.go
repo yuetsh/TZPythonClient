@@ -104,8 +104,9 @@ func TestPullAndDownloadCenterRosters(t *testing.T) {
 		{ExamNo: "T001", School: "椒江二职", Name: "王老师"},
 		{ExamNo: "T002", School: "临海职校", Name: "李老师"},
 		{ExamNo: "T003", Name: "赵老师"},
+		{School: "椒江二职", Name: "钱老师"},
 	}, false)
-	if err != nil || imported != 2 || len(errs) != 1 || !strings.Contains(errs[0], "临海职校") {
+	if err != nil || imported != 3 || len(errs) != 1 || !strings.Contains(errs[0], "临海职校") {
 		t.Fatalf("import teacher = %d %v %v", imported, errs, err)
 	}
 	var classID string
@@ -126,6 +127,11 @@ func TestPullAndDownloadCenterRosters(t *testing.T) {
 	var t3School string
 	if err := db.QueryRow(`SELECT school FROM students WHERE exam_no='T003'`).Scan(&t3School); err != nil || t3School != "椒江二职" {
 		t.Fatalf("empty school should default to local school: %q err=%v", t3School, err)
+	}
+	// 教师名单没有准考证号时按学校+姓名自动生成
+	autoNo := CenterTeacherExamNo("椒江二职", "钱老师")
+	if err := db.QueryRow(`SELECT school FROM students WHERE exam_no=?`, autoNo).Scan(&t3School); err != nil || t3School != "椒江二职" {
+		t.Fatalf("teacher without exam_no should be imported with generated exam_no %q: school=%q err=%v", autoNo, t3School, err)
 	}
 
 	if _, _, err := svc.DownloadCenterRoster("missing"); err == nil || !strings.Contains(err.Error(), "找不到") {

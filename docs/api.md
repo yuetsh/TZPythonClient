@@ -113,6 +113,8 @@
 | POST | `/api/admin/submissions/{id}/adopt-ai` | `{"question_id"}` 采纳 AI 建议 |
 | GET | `/api/admin/export/submissions.csv?exam_id=` | 导出 CSV（UTF-8 BOM） |
 | GET | `/api/admin/export/submissions.json?exam_id=` | 导出 JSON（`{"exam_id","records":[...]}`，与上报记录同构） |
+| GET | `/api/admin/data/export` | 下载整机数据迁移包（`tzpython-data-<时间>.zip`）：含 `data.json`（班级/机房/学生/试卷/场次及考生/提交/判分/运行记录/上传记录/上报日志/审计日志 + 本机学校机房、AI 与上报配置）与 `uploads/` 题干图片，用于换机继续阅卷 |
+| POST | `/api/admin/data/import` | multipart：`file`（本程序导出的 `.zip`，≤300 MB）、`confirm` 固定为 `导入数据`；覆盖本机全部业务数据与学校机房/AI/上报配置（保留管理员账号、管理员会话与 Python 路径），并重新入队待运行的程序题；返回导入条数摘要 |
 | GET/POST | `/api/admin/ai/config` | `{enabled, api_key, base_url, model, timeout_ms, max_concurrency, auto_apply, clear_key?}`；`GET` 返回 `has_key` 与 `api_key_masked` |
 | POST | `/api/admin/ai/test` | 测试 `GET {base_url}/models` |
 | GET/POST | `/api/admin/report/config` | `{enabled, url, token, mode, room_id, school, room_name, teacher_name}`，`mode` 固定为 `after_grading`（阅卷后上报，旧配置的 `on_submit` 自动按 `after_grading` 处理）；不填 `token` 时须填 `school`、`room_name`、`teacher_name`。未填写时会自动补齐：学校优先取“本机学校”设置（未设置时取学生名单学校），机房名称取“本机房”设置，教师姓名取当前登录账号 |
@@ -232,6 +234,7 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 - 非 2xx 或网络错误：记录 `sync_error` 与失败日志，提交保持未同步，下次定时任务（每 30 秒，`enabled=true` 时）或手动“立即上报”重试。
 - 中心端按 `(room_id, session_id, exam_no)` 做 upsert，`client_uuid` 用于幂等去重；`session_id` 缺省时回退为 `exam_id`。
 - 失败时不会丢失本地数据；也可随时用“导出成绩 JSON/CSV”离线摆渡。
+- **换机阅卷**：考试结束后来不及阅卷时，可在“系统设置 → 数据迁移”下载整机数据包，到另一台电脑安装程序并完成首次设置后导入该数据包，继续阅卷；阅卷完成后按上述上报配置推送到数据中心（数据包内已包含 AI / 上报配置，导入后可直接使用）。数据包内含 AI Key 与上报令牌，请妥善保管。
 
 ## 5. DeepSeek AI 阅卷请求
 

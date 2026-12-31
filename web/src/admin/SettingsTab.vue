@@ -3,19 +3,35 @@
     <div class="panel">
       <div class="panel-title-row">
         <h3>本机房与运行设置</h3>
-        <n-button size="small" @click="showIdentity = true">从数据中心拉取 / 选择学校机房</n-button>
+        <div class="actions" style="display: flex; align-items: center; gap: 10px">
+          <span v-if="netOnline !== null" class="badge" :class="netOnline ? 'ok' : 'err'">
+            {{ netOnline ? '已连接外网' : '未连接外网' }}
+          </span>
+          <n-button size="small" @click="showIdentity = true">从数据中心拉取 / 选择学校机房</n-button>
+        </div>
       </div>
       <div class="form-row">
         <label>本机学校</label>
         <div class="ctl" style="max-width: 380px">
-          <n-select v-model:value="form.school" :options="schoolOptions" filterable tag placeholder="选择或输入学校名称" />
-          <div class="form-hint">用于数据上报默认学校；联网时可通过右上角按钮从数据中心拉取</div>
+          <n-select v-if="netOnline !== false" v-model:value="form.school" :options="schoolOptions" filterable tag placeholder="选择或输入学校名称" />
+          <n-input v-else v-model:value="form.school" :maxlength="100" placeholder="请输入学校名称" />
+          <div class="form-hint">
+            用于数据上报默认学校；{{ netOnline === false ? '当前无网络，可直接手动填写学校与机房' : '联网时可通过右上角按钮从数据中心下拉选择' }}
+          </div>
         </div>
       </div>
       <div class="form-row">
         <label>本机房</label>
         <div class="ctl" style="max-width: 380px">
-          <n-select v-model:value="form.room_id" :options="roomOptions" />
+          <n-select
+            v-if="netOnline !== false"
+            v-model:value="form.room_name"
+            :options="roomOptions"
+            :disabled="!form.school"
+            filterable
+            placeholder="从数据中心选择机房"
+          />
+          <n-input v-else v-model:value="form.room_name" :maxlength="64" placeholder="请输入机房名称" />
         </div>
       </div>
       <div class="form-row">
@@ -149,15 +165,37 @@ defineProps<{ me: any }>()
 const emit = defineEmits<{ (e: 'password-changed'): void; (e: 'machine-changed'): void }>()
 
 const rooms = ref<any[]>([])
-const roomOptions = computed(() => [{ label: '未设置', value: '' }, ...rooms.value.map((r) => ({ label: r.name, value: r.id }))])
 const localSchools = ref<string[]>([])
+const centerSchools = ref<string[]>([])
+const centerRooms = ref<{ school: string; room_name: string }[]>([])
+const netOnline = ref<boolean | null>(null)
 const schoolOptions = computed(() => {
   const set = new Set<string>()
-  for (const s of [...localSchools.value, form.school]) {
+  const base = centerSchools.value.length ? centerSchools.value : localSchools.value
+  for (const s of [...base, form.school]) {
     const v = (s || '').trim()
     if (v) set.add(v)
   }
   return [...set].map((v) => ({ label: v, value: v }))
+})
+const roomOptions = computed(() => {
+  const sch = (form.school || '').trim()
+  const set = new Set<string>()
+  if (centerRooms.value.length) {
+    for (const r of centerRooms.value) {
+      const name = (r.room_name || '').trim()
+      const rsch = (r.school || '').trim()
+      if (name && rsch === sch) set.add(name)
+    }
+  } else {
+    for (const r of rooms.value) {
+      const name = (r.name || '').trim()
+      if (name) set.add(name)
+    }
+  }
+  const cur = (form.room_name || '').trim()
+  if (cur) set.add(cur)
+  return [{ label: '未设置', value: '' }, ...Array.from(set).map((v) => ({ label: v, value: v }))]
 })
 const showIdentity = ref(false)
 const info = ref<any>(null)
@@ -165,7 +203,7 @@ const admins = ref<any[]>([])
 const batchText = ref('')
 const created = ref<any[]>([])
 const adminErr = ref<string[]>([])
-const form = reactive({ school: '', room_id: '', enforce_room: false, python_path: '' })
+const form = reactive({ school: '', room_id: '', room_name: '', enforce_room: false, python_path: '' })
 const pw = reactive({ old: '', n1: '', n2: '' })
 const busy = ref(false)
 const msg = ref('')
@@ -177,19 +215,33 @@ const clearBusy = ref(false)
 
 async function load() {
   try {
-    const [s, rs, inf, as, opts] = await Promise.all([
+    const [s, rs, inf, as, opts, net] = await Promise.all([
       adminApi<any>('GET', '/api/admin/settings'),
       adminApi<any[]>('GET', '/api/admin/rooms'),
       adminApi<any>('GET', '/api/admin/info'),
       adminApi<any[]>('GET', '/api/admin/admins'),
       adminApi<any>('GET', '/api/admin/machine/options'),
+      adminApi<any>('GET', '/api/admin/network/status').catch(() => null),
     ])
+    if (net) netOnline.value = !!net.online
+    centerSchools.value = []
+    centerRooms.value = []
+    if (netOnline.value) {
+      try {
+        const d = await adminApi<any>('GET', '/api/admin/report/directory')
+        centerSchools.value = Array.isArray(d.schools) ? d.schools : []
+        centerRooms.value = Array.isArray(d.rooms) ? d.rooms : []
+      } catch (e) {
+        /* 拉取失败时回退本机数据 */
+      }
+    }
     rooms.value = rs
     info.value = inf
     admins.value = as
     localSchools.value = Array.isArray(opts.schools) ? opts.schools : []
     form.school = s.school || ''
     form.room_id = s.room_id || ''
+    form.room_name = (inf && inf.room_name) || (opts && opts.room_name) || ''
     form.enforce_room = !!s.enforce_room
     form.python_path = s.python_path || ''
   } catch (e: any) {
@@ -207,7 +259,8 @@ async function save() {
   busy.value = true
   msg.value = ''
   try {
-    await adminApi('POST', '/api/admin/settings', { ...form })
+    const payload: any = { ...form, room_id: '' }
+    await adminApi('POST', '/api/admin/settings', payload)
     info.value = await adminApi<any>('GET', '/api/admin/info')
     emit('machine-changed')
     msg.value = '设置已保存'

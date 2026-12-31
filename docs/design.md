@@ -672,7 +672,7 @@ Content-Type: application/json
 - **唯一提交语义**：每人每场只对应中心的一条记录，中心以 `(room_id, exam_id, exam_no)` 为键 **upsert**（按 `revision`/`updated_at` 幂等去重）
 - 免上报码：`report.token` 留空时以批次中的 `school` + `room_name` 识别机房、`teacher_name` 记录上报教师，中心首次见到该学校机房时自动登记；三项均不能为空
 - 可选签名：`X-Signature: hex(HMAC-SHA256(token, rawBody))`（仅令牌方式；`tzpythoncenter` 无令牌时不再强制要求 `report.token`）
-- 上报时机：默认**考试结束后且阅卷完成**再上报；若开启“提交即上报”，提交后即推送该记录
+- 上报时机：固定为**考试结束且阅卷完成**后上报（`mode=after_grading`）
 
 ### 8.3 文件导出（摆渡/兜底）
 

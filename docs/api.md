@@ -115,7 +115,7 @@
 | GET | `/api/admin/export/submissions.json?exam_id=` | 导出 JSON（`{"exam_id","records":[...]}`，与上报记录同构） |
 | GET/POST | `/api/admin/ai/config` | `{enabled, api_key, base_url, model, timeout_ms, max_concurrency, auto_apply, clear_key?}`；`GET` 返回 `has_key` 与 `api_key_masked` |
 | POST | `/api/admin/ai/test` | 测试 `GET {base_url}/models` |
-| GET/POST | `/api/admin/report/config` | `{enabled, url, token, mode, room_id, school, room_name, teacher_name}`，`mode`: `after_grading`（默认）/ `on_submit`；不填 `token` 时须填 `school`、`room_name`、`teacher_name`。未填写时会自动补齐：学校优先取“本机学校”设置（未设置时取学生名单学校），机房名称取“本机房”设置，教师姓名取当前登录账号 |
+| GET/POST | `/api/admin/report/config` | `{enabled, url, token, mode, room_id, school, room_name, teacher_name}`，`mode` 固定为 `after_grading`（阅卷后上报，旧配置的 `on_submit` 自动按 `after_grading` 处理）；不填 `token` 时须填 `school`、`room_name`、`teacher_name`。未填写时会自动补齐：学校优先取“本机学校”设置（未设置时取学生名单学校），机房名称取“本机房”设置，教师姓名取当前登录账号 |
 | GET | `/api/admin/report/directory` | 联网时从数据中心拉取公开的学校机房目录（`GET {中心}/api/directory`），返回 `{schools, rooms:[{school, room_name}]}`，用于首次登录选择本机学校机房；离线或中心不可达返回 400 |
 | GET | `/api/admin/network/status` | 检测外网连通性，并发探测数据中心 `/api/health` 与 AI 服务 `/models`，返回 `{online, checked_at, targets:[{name, url, ok, latency_ms, error?}]}`，任一可达即 `online=true` |
 | POST | `/api/admin/report/push` | 立即上报未同步记录，返回 `{count, message}` |
@@ -175,10 +175,7 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 
 ## 4. 数据上报契约（本程序 → 外部中心）
 
-配置 `report.url` 后，程序按 `mode` 选择未同步提交：
-
-- `after_grading`（默认）：仅推送 `grading_status='graded'` 的提交
-- `on_submit`：已提交即推送
+配置 `report.url` 后，程序仅推送已阅卷完成（`grading_status='graded'`）的未同步提交（上报时机固定为阅卷后上报）。
 
 按场次逐批上报：每次取出尚未同步数据中的一个场次（同一试卷的不同场次分开成批，兼容旧数据无场次时以 `exam_id` 作为场次键），合成一批 POST JSON，直到没有未同步记录：
 

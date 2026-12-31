@@ -81,7 +81,7 @@ func TestPushNowBySessionAndExport(t *testing.T) {
 	defer center.Close()
 
 	if err := svc.SaveReportConfig(ReportConfig{
-		URL: center.URL, Mode: "on_submit", School: "测试学校", RoomName: "1号机房",
+		URL: center.URL, School: "测试学校", RoomName: "1号机房",
 	}, "admin"); err != nil {
 		t.Fatal(err)
 	}

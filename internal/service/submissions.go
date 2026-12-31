@@ -285,7 +285,7 @@ func (s *Service) GetSubmissionDetail(id int64) (*SubmissionDetail, error) {
 type ReportConfig struct {
 	URL      string `json:"url"`
 	Token    string `json:"token"`
-	Mode     string `json:"mode"` // after_grading / on_submit
+	Mode     string `json:"mode"` // 固定为 after_grading（阅卷后上报），保留字段兼容旧配置
 	RoomID   string `json:"room_id"`
 	School   string `json:"school"`
 	RoomName string `json:"room_name"`
@@ -296,9 +296,7 @@ func (s *Service) GetReportConfig() ReportConfig {
 	if !s.getJSON(settingReport, &c) {
 		c = ReportConfig{}
 	}
-	if c.Mode != "on_submit" {
-		c.Mode = "after_grading"
-	}
+	c.Mode = "after_grading"
 	return c
 }
 
@@ -369,9 +367,7 @@ func (s *Service) SaveReportConfig(c ReportConfig, actor string) error {
 	if c.Token == "" && (c.School == "" || c.RoomName == "") {
 		return errors.New("请填写学校名称和机房名称")
 	}
-	if c.Mode != "on_submit" {
-		c.Mode = "after_grading"
-	}
+	c.Mode = "after_grading"
 	if err := s.setJSON(settingReport, c); err != nil {
 		return err
 	}

@@ -45,7 +45,8 @@
       <div class="form-row">
         <label>上报时机</label>
         <div class="ctl" style="max-width: 360px">
-          <n-select v-model:value="reportForm.mode" :options="reportModeOptions" />
+          <n-select v-model:value="reportForm.mode" :options="reportModeOptions" disabled />
+          <div class="form-hint">固定为阅卷后上报：考试结束且阅卷完成后才上报该场次成绩</div>
         </div>
       </div>
       <n-alert v-if="reportMsg" type="success" :bordered="false" :show-icon="false" style="margin-bottom: 12px">{{ reportMsg }}</n-alert>
@@ -117,10 +118,7 @@ const aiForm = reactive({ enabled: false, api_key: '', base_url: 'https://api.de
 
 const defaultReportURL = 'https://tzpython.xuyue.cc/api/report'
 const reportForm = reactive({ url: defaultReportURL, token: '', mode: 'after_grading', room_id: '', school: '', room_name: '' })
-const reportModeOptions = [
-  { label: '阅卷完成后上报（推荐，成绩完整）', value: 'after_grading' },
-  { label: '提交即上报', value: 'on_submit' },
-]
+const reportModeOptions = [{ label: '阅卷后上报（成绩完整）', value: 'after_grading' }]
 const reportBusy = ref(false)
 const reportMsg = ref('')
 const logs = ref<any[]>([])
@@ -211,7 +209,7 @@ async function loadReport() {
     const c = await adminApi<any>('GET', '/api/admin/report/config')
     reportForm.url = defaultReportURL
     reportForm.token = c.token || ''
-    reportForm.mode = c.mode || 'after_grading'
+    reportForm.mode = 'after_grading'
     reportForm.room_id = c.room_id || ''
     reportForm.school = c.school || ''
     reportForm.room_name = c.room_name || ''
@@ -227,7 +225,7 @@ async function saveReport() {
     const c = await adminApi<any>('POST', '/api/admin/report/config', { ...reportForm, token: '' })
     reportForm.url = defaultReportURL
     reportForm.token = c.token || ''
-    reportForm.mode = c.mode || 'after_grading'
+    reportForm.mode = 'after_grading'
     reportForm.room_id = c.room_id || ''
     reportForm.school = c.school || ''
     reportForm.room_name = c.room_name || ''

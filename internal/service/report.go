@@ -95,9 +95,7 @@ func (s *Service) buildReportRecords(examID, sessionID string, cfg ReportConfig,
 	if onlyUnsynced {
 		sqlStr += ` AND s.synced=0 AND COALESCE(s.session_id,'')=?`
 		args = append(args, sessionID)
-		if cfg.Mode != "on_submit" {
-			sqlStr += ` AND s.grading_status='graded'`
-		}
+		sqlStr += ` AND s.grading_status='graded'`
 	} else if sessionID != "" {
 		sqlStr += ` AND s.session_id=?`
 		args = append(args, sessionID)
@@ -181,10 +179,7 @@ func (s *Service) PushNow() (int, error) {
 	total := 0
 	for {
 		examID, sessionID, sessionName := "", "", ""
-		q := `SELECT exam_id, COALESCE(session_id,'') FROM submissions WHERE status='submitted' AND synced=0`
-		if cfg.Mode != "on_submit" {
-			q += ` AND grading_status='graded'`
-		}
+		q := `SELECT exam_id, COALESCE(session_id,'') FROM submissions WHERE status='submitted' AND synced=0 AND grading_status='graded'`
 		q += ` GROUP BY exam_id, COALESCE(session_id,'') ORDER BY MAX(id) DESC LIMIT 1`
 		if err := s.db.QueryRow(q).Scan(&examID, &sessionID); err != nil {
 			break // 没有需要上报的数据

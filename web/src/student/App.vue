@@ -96,7 +96,16 @@
           </div>
 
           <template v-else>
-          <section v-for="(q, idx) in exam.questions" :key="q.id" class="q-card card">
+          <div class="exam-layout">
+            <div class="exam-content">
+              <section
+                v-for="(q, idx) in exam.questions"
+                :key="q.id"
+                :id="`q-${q.id}`"
+                :data-qid="q.id"
+                class="q-card card"
+                :class="{ current: activeQid === q.id }"
+              >
             <div class="q-head">
               <span class="q-no">{{ idx + 1 }}</span>
               <span class="q-type">{{ typeLabel(q.type) }}</span>
@@ -157,10 +166,43 @@
                 height="320px"
               />
             </div>
-          </section>
+              </section>
+            </div>
+
+            <aside class="answer-sheet card" :class="{ open: sheetOpen }">
+              <div class="sheet-head">
+                <strong>答题卡</strong>
+                <button type="button" class="sheet-close" aria-label="关闭答题卡" @click="sheetOpen = false">×</button>
+              </div>
+              <div class="sheet-progress">
+                已答 <b>{{ answeredCount }}</b> / {{ totalQuestions }} 题
+              </div>
+              <div class="sheet-grid">
+                <button
+                  v-for="(q, idx) in exam.questions"
+                  :key="q.id"
+                  type="button"
+                  class="sheet-item"
+                  :class="{ done: isAnswered(q), current: activeQid === q.id }"
+                  :title="`第 ${idx + 1} 题（${typeLabel(q.type)}）${isAnswered(q) ? '已答' : '未答'}`"
+                  @click="jumpTo(q.id)"
+                >
+                  {{ idx + 1 }}
+                </button>
+              </div>
+              <div class="sheet-legend">
+                <span><i class="lg done"></i>已答</span>
+                <span><i class="lg"></i>未答</span>
+              </div>
+            </aside>
+          </div>
+          <div v-if="sheetOpen" class="sheet-mask" @click="sheetOpen = false"></div>
 
           <footer class="bottombar">
             <span class="save-status" :class="saveStatus">{{ saveText }}</span>
+            <button type="button" class="sheet-toggle" @click="sheetOpen = true">
+              答题卡（已答 {{ answeredCount }}/{{ totalQuestions }}）
+            </button>
             <n-button type="primary" :disabled="submitting" :loading="submitting" @click="submitNow(false)">
               {{ submitting ? '提交中…' : '提交试卷' }}
             </n-button>
@@ -218,6 +260,10 @@ const deadline = ref(0)
 const submitting = ref(false)
 const saveStatus = ref('') // saving | saved | error | ''
 const submitted = computed(() => !!exam.value?.submitted)
+const sheetOpen = ref(false)
+const activeQid = ref('')
+const totalQuestions = computed(() => (exam.value?.questions || []).length)
+const answeredCount = computed(() => (exam.value?.questions || []).filter((q: any) => isAnswered(q)).length)
 const saveText = computed(() => {
   if (saveStatus.value === 'saving') return '正在保存…'
   if (saveStatus.value === 'saved') return '答案已自动保存'
@@ -425,17 +471,67 @@ async function logout() {
   loadStudents()
 }
 
+function isAnswered(q: any) {
+  const a = answers[q.id] || {}
+  if (q.type === 'single') return !!a.choice
+  if (q.type === 'multiple') return Array.isArray(a.choices) && a.choices.length > 0
+  if (q.type === 'judge') return typeof a.bool === 'boolean'
+  if (q.type === 'blank') return Array.isArray(a.blanks) && a.blanks.some((x: any) => String(x || '').trim() !== '')
+  if (q.type === 'program') return String(a.code || '').trim() !== ''
+  return false
+}
+
+function jumpTo(qid: string) {
+  activeQid.value = qid
+  sheetOpen.value = false
+  const el = document.getElementById(`q-${qid}`)
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+let qObserver: IntersectionObserver | null = null
+let observerGen = 0
+const visibleQids = new Set<string>()
+
+function setupQuestionObserver() {
+  qObserver?.disconnect()
+  qObserver = null
+  visibleQids.clear()
+  const gen = ++observerGen
+  const qs = exam.value?.questions || []
+  if (!exam.value || exam.value.status !== 'running' || exam.value.submitted || !qs.length) return
+  if (!qs.some((q: any) => q.id === activeQid.value)) activeQid.value = qs[0].id
+  if (typeof IntersectionObserver === 'undefined') return
+  nextTick(() => {
+    if (gen !== observerGen || !exam.value || exam.value.status !== 'running' || exam.value.submitted) return
+    qObserver = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const id = (e.target as HTMLElement).dataset.qid
+          if (!id) continue
+          if (e.isIntersecting) visibleQids.add(id)
+          else visibleQids.delete(id)
+        }
+        const first = (exam.value?.questions || []).find((q: any) => visibleQids.has(q.id))
+        if (first) activeQid.value = first.id
+      },
+      { rootMargin: '-70px 0px -55% 0px', threshold: 0 },
+    )
+    document.querySelectorAll<HTMLElement>('.q-card[data-qid]').forEach((el) => qObserver!.observe(el))
+  })
+}
+
+watch(
+  [() => exam.value?.status, () => exam.value?.submitted, () => exam.value?.exam_id, () => (exam.value?.questions || []).length],
+  () => {
+    sheetOpen.value = false
+    setupQuestionObserver()
+  },
+)
+
 function unansweredList() {
   const out: { no: number; label: string }[] = []
   for (const [i, q] of (exam.value?.questions || []).entries()) {
-    const a = answers[q.id] || {}
-    let done = false
-    if (q.type === 'single') done = !!a.choice
-    else if (q.type === 'multiple') done = Array.isArray(a.choices) && a.choices.length > 0
-    else if (q.type === 'judge') done = typeof a.bool === 'boolean'
-    else if (q.type === 'blank') done = Array.isArray(a.blanks) && a.blanks.some((x: any) => String(x || '').trim() !== '')
-    else if (q.type === 'program') done = String(a.code || '').trim() !== ''
-    if (!done) out.push({ no: i + 1, label: typeLabel(q.type) })
+    if (!isAnswered(q)) out.push({ no: i + 1, label: typeLabel(q.type) })
   }
   return out
 }
@@ -582,6 +678,7 @@ onBeforeUnmount(() => {
   clearInterval(tickTimer)
   clearInterval(pollTimer)
   clearTimeout(saveTimer)
+  qObserver?.disconnect()
 })
 </script>
 
@@ -624,10 +721,35 @@ onBeforeUnmount(() => {
 .timer.warn { color: var(--err); background: #fef2f2; }
 .status-badge { font-size: 15px; font-weight: 600; padding: 4px 14px; line-height: 1.4; }
 
-.main { max-width: 900px; margin: 0 auto; padding: 18px 16px 96px; }
+.main { max-width: 1180px; margin: 0 auto; padding: 18px 16px 96px; }
 .notice { margin-bottom: 14px; }
 
-.q-card { padding: 18px 20px; margin-bottom: 14px; }
+.exam-layout { display: grid; grid-template-columns: minmax(0, 1fr) 216px; gap: 16px; align-items: start; }
+.exam-content { min-width: 0; }
+
+.answer-sheet { position: sticky; top: 74px; padding: 14px; max-height: calc(100vh - 160px); overflow-y: auto; }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.sheet-head strong { font-size: 14px; }
+.sheet-close { display: none; appearance: none; border: none; background: transparent; font-size: 22px; line-height: 1; color: var(--muted); cursor: pointer; padding: 0 2px; }
+.sheet-progress { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+.sheet-progress b { color: var(--primary); font-size: 14px; }
+.sheet-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.sheet-item { appearance: none; height: 34px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: #475569; font-size: 13px; font-weight: 600; cursor: pointer; font-family: inherit; transition: border-color .15s, background .15s, color .15s; }
+.sheet-item:hover { border-color: var(--primary); color: var(--primary); }
+.sheet-item.done { background: #dcfce7; border-color: #86efac; color: #166534; }
+.sheet-item.current { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(37, 99, 235, .22); color: var(--primary); }
+.sheet-item.done.current { color: #166534; }
+.sheet-legend { display: flex; gap: 12px; margin-top: 12px; font-size: 12px; color: var(--muted); }
+.sheet-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.lg { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--line); background: #fff; }
+.lg.done { background: #dcfce7; border-color: #86efac; }
+
+.sheet-mask { display: none; }
+.sheet-toggle { display: none; align-items: center; border: 1px solid var(--line); background: #fff; color: var(--text); border-radius: 8px; padding: 8px 12px; cursor: pointer; font-size: 13px; white-space: nowrap; }
+.sheet-toggle:hover { border-color: var(--primary); color: var(--primary); }
+
+.q-card { padding: 18px 20px; margin-bottom: 14px; scroll-margin-top: 76px; transition: box-shadow .15s; }
+.q-card.current { box-shadow: 0 0 0 2px rgba(37, 99, 235, .16); }
 .q-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .q-no { width: 26px; height: 26px; border-radius: 50%; background: var(--primary); color: #fff; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
 .q-type { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #eef2ff; color: #4338ca; }
@@ -695,6 +817,31 @@ onBeforeUnmount(() => {
   .bottombar { padding: 8px 12px; gap: 8px; flex-wrap: wrap; }
   .save-status { font-size: 12px; min-width: 0; }
   .bottombar .n-button { flex: none; margin-left: auto; }
+}
+
+@media (max-width: 1024px) {
+  .exam-layout { grid-template-columns: 1fr; }
+  .answer-sheet {
+    display: none;
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 250px;
+    max-height: none;
+    border-radius: 0;
+    border-top: none;
+    border-bottom: none;
+    border-right: none;
+    z-index: 60;
+    box-shadow: -4px 0 24px rgba(15, 23, 42, .14);
+    padding: 16px;
+  }
+  .answer-sheet.open { display: block; }
+  .sheet-close { display: inline-flex; }
+  .sheet-mask { display: block; position: fixed; inset: 0; background: rgba(15, 23, 42, .45); z-index: 55; }
+  .sheet-toggle { display: inline-flex; margin-left: auto; }
+  .bottombar .n-button { margin-left: 0; }
 }
 
 @media (max-width: 380px) {

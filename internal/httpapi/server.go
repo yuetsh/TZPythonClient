@@ -97,6 +97,7 @@ func (s *Server) routes() {
 			r.Get("/students", s.adminListStudents)
 			r.Post("/students", s.adminSaveStudent)
 			r.Delete("/students/{examNo}", s.adminDeleteStudent)
+			r.Post("/students/{examNo}/restore", s.adminRestoreStudent)
 			r.Post("/students/import", s.adminImportStudents)
 			r.Get("/students/center", s.adminCenterRosters)
 			r.Post("/students/import-center", s.adminImportCenterRoster)

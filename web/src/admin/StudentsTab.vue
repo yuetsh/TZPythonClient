@@ -16,6 +16,7 @@
       <div class="toolbar" style="margin-top: 12px">
         <n-input v-model:value="q" placeholder="搜索学校 / 准考证号 / 姓名" style="width: 240px" @keyup.enter="loadStudents" />
         <n-select v-model:value="filterClass" :options="filterClassOptions" style="width: 170px" @change="loadStudents" />
+        <n-checkbox v-model:checked="showDeleted" @update:checked="loadStudents">已删除</n-checkbox>
         <n-button size="small" @click="loadStudents">查询</n-button>
         <span class="grow"></span>
         <n-button size="small" @click="loadAll">刷新</n-button>
@@ -34,16 +35,24 @@
               <td>{{ s.class_name || '-' }}</td>
               <td>{{ s.name }}</td>
               <td class="mono">{{ s.exam_no }}</td>
-              <td><n-tag size="small" :type="s.status === 'active' ? 'success' : 'error'" round :bordered="false">{{ s.status === 'active' ? '正常' : '禁用' }}</n-tag></td>
+              <td>
+                <n-tag v-if="s.deleted_at" size="small" type="warning" round :bordered="false">已删除</n-tag>
+                <n-tag v-else size="small" :type="s.status === 'active' ? 'success' : 'error'" round :bordered="false">{{ s.status === 'active' ? '正常' : '禁用' }}</n-tag>
+              </td>
               <td class="muted" style="font-size: 12px">{{ fmtDateTime(s.updated_at) }}</td>
               <td>
                 <div class="actions">
-                  <n-button size="small" @click="openEdit(s)">编辑</n-button>
-                  <n-button size="small" type="error" secondary @click="remove(s)">删除</n-button>
+                  <template v-if="s.deleted_at">
+                    <n-button size="small" type="primary" secondary @click="restore(s)">恢复</n-button>
+                  </template>
+                  <template v-else>
+                    <n-button size="small" @click="openEdit(s)">编辑</n-button>
+                    <n-button size="small" type="error" secondary @click="remove(s)">删除</n-button>
+                  </template>
                 </div>
               </td>
             </tr>
-            <tr v-if="students.length === 0"><td colspan="7" class="empty">暂无学生，请点击“从数据中心拉取”或“新增学生”</td></tr>
+            <tr v-if="students.length === 0"><td colspan="7" class="empty">{{ showDeleted ? '暂无已删除学生' : '暂无学生，请点击“从数据中心拉取”或“新增学生”' }}</td></tr>
           </tbody>
         </table>
       </div>
@@ -201,6 +210,7 @@ const classes = ref<any[]>([])
 const q = ref('')
 const filterSchool = ref('')
 const filterClass = ref('')
+const showDeleted = ref(false)
 const schoolList = ref<string[]>([])
 const machineSchool = ref('')
 let schoolDefaultDone = false
@@ -277,6 +287,7 @@ async function loadStudents() {
     if (q.value) params.set('q', q.value)
     if (filterSchool.value) params.set('school', filterSchool.value)
     if (filterClass.value) params.set('class_id', filterClass.value)
+    if (showDeleted.value) params.set('deleted', '1')
     students.value = await adminApi<any[]>('GET', '/api/admin/students?' + params.toString())
     error.value = ''
   } catch (e: any) {
@@ -477,13 +488,23 @@ async function saveStudent() {
 }
 
 async function remove(s: any) {
-  if (!(await fb.confirm(`确定删除学生 ${s.exam_no}（${s.name}）吗？`))) return
+  if (!(await fb.confirm(`确定删除学生 ${s.exam_no}（${s.name}）吗？删除后不再显示且不能登录，可在“已删除”中恢复。`))) return
   try {
     await adminApi('DELETE', `/api/admin/students/${encodeURIComponent(s.exam_no)}`)
-    fb.ok('已删除')
+    fb.ok('已删除，可在“已删除”筛选中恢复')
     await loadStudents()
   } catch (e: any) {
     fb.error(e.message || '删除失败')
+  }
+}
+
+async function restore(s: any) {
+  try {
+    await adminApi('POST', `/api/admin/students/${encodeURIComponent(s.exam_no)}/restore`)
+    fb.ok(`已恢复 ${s.exam_no}（${s.name}）`)
+    await loadStudents()
+  } catch (e: any) {
+    fb.error(e.message || '恢复失败')
   }
 }
 

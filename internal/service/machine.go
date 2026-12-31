@@ -136,7 +136,7 @@ func (s *Service) LocalMachineOptions() LocalMachineOptions {
 
 	// 已设置本机学校时，本机可选项只保留本校；仅首次配置（未设置学校）时才列出本机已有学校供选择。
 	if out.School == "" {
-		if rows, err := s.db.Query(`SELECT DISTINCT school FROM students WHERE school<>'' ORDER BY school`); err == nil {
+		if rows, err := s.db.Query(`SELECT DISTINCT school FROM students WHERE school<>'' AND deleted_at='' ORDER BY school`); err == nil {
 			for rows.Next() {
 				var sch string
 				if rows.Scan(&sch) == nil {
@@ -149,7 +149,7 @@ func (s *Service) LocalMachineOptions() LocalMachineOptions {
 
 	roomsSQL := `SELECT r.id, r.name, COALESCE(NULLIF(r.school,''), (
 			SELECT st.school FROM students st
-			WHERE st.room_id = r.id AND st.school <> ''
+			WHERE st.room_id = r.id AND st.school <> '' AND st.deleted_at=''
 			GROUP BY st.school ORDER BY COUNT(*) DESC, st.school LIMIT 1
 		), '')
 		FROM rooms r`

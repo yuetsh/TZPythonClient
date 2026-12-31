@@ -279,7 +279,15 @@ func (s *Server) adminDeleteRoom(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminListStudents(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	list, err := s.svc.ListStudents(q.Get("q"), q.Get("school"), q.Get("class_id"), q.Get("room_id"))
+	var (
+		list []service.Student
+		err  error
+	)
+	if q.Get("deleted") == "1" {
+		list, err = s.svc.ListDeletedStudents(q.Get("q"), q.Get("school"), q.Get("class_id"), q.Get("room_id"))
+	} else {
+		list, err = s.svc.ListStudents(q.Get("q"), q.Get("school"), q.Get("class_id"), q.Get("room_id"))
+	}
 	if err != nil {
 		s.internalError(w, err)
 		return
@@ -308,6 +316,16 @@ func (s *Server) adminDeleteStudent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.svc.Audit(subjectOf(r), "student_delete", examNo)
+	ok(w, nil)
+}
+
+func (s *Server) adminRestoreStudent(w http.ResponseWriter, r *http.Request) {
+	examNo := chi.URLParam(r, "examNo")
+	if err := s.svc.RestoreStudent(examNo); err != nil {
+		fail(w, http.StatusBadRequest, 40001, "恢复失败："+err.Error())
+		return
+	}
+	s.svc.Audit(subjectOf(r), "student_restore", examNo)
 	ok(w, nil)
 }
 

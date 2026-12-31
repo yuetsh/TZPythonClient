@@ -315,7 +315,7 @@ func (s *Service) ReportInfoDefaults() (school, roomName string) {
 		_ = s.db.QueryRow(`SELECT name FROM rooms WHERE id=?`, roomID).Scan(&roomName)
 		if school == "" {
 			var sch string
-			if err := s.db.QueryRow(`SELECT school FROM students WHERE room_id=? AND school<>'' GROUP BY school ORDER BY COUNT(*) DESC LIMIT 1`, roomID).Scan(&sch); err == nil {
+			if err := s.db.QueryRow(`SELECT school FROM students WHERE room_id=? AND school<>'' AND deleted_at='' GROUP BY school ORDER BY COUNT(*) DESC LIMIT 1`, roomID).Scan(&sch); err == nil {
 				school = strings.TrimSpace(sch)
 			}
 		}
@@ -327,7 +327,7 @@ func (s *Service) ReportInfoDefaults() (school, roomName string) {
 		}
 	}
 	if school == "" {
-		rows, err := s.db.Query(`SELECT DISTINCT school FROM students WHERE school<>'' LIMIT 2`)
+		rows, err := s.db.Query(`SELECT DISTINCT school FROM students WHERE school<>'' AND deleted_at='' LIMIT 2`)
 		if err == nil {
 			var schools []string
 			for rows.Next() {

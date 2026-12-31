@@ -90,10 +90,11 @@
 | PUT/DELETE | `/api/admin/classes/{id}` | `{"name"}` 重命名 / 删除（有学生引用时拒绝） |
 | GET/POST | `/api/admin/rooms` | 列表 / `{"name","note"}` 新增 |
 | PUT/DELETE | `/api/admin/rooms/{id}` | `{"name","note"}` 重命名 / 删除（有学生引用时拒绝） |
-| GET | `/api/admin/students?q=&class_id=&room_id=` | 名单列表 |
+| GET | `/api/admin/students?q=&class_id=&room_id=[&deleted=1]` | 名单列表（默认不含已删除学生；`deleted=1` 返回已删除学生） |
 | POST | `/api/admin/students` | `{exam_no, school, name, class_id, room_id, status}` |
-| DELETE | `/api/admin/students/{examNo}` | 删除学生 |
-| POST | `/api/admin/students/import` | multipart：`file`（CSV/JSON，≤10 MB）、`kind`（`student` 默认 / `teacher`）、`replace=1`；`kind=teacher` 时未填班级的考生归入「教师」班级；本机已设置学校时只导入本机学校的行，其他学校的行跳过（计入 `errors`），返回 `{imported, errors}` |
+| DELETE | `/api/admin/students/{examNo}` | 删除学生（软删除：不再显示且不能登录，保留场次名单与历史数据，可恢复） |
+| POST | `/api/admin/students/{examNo}/restore` | 恢复已删除学生 |
+| POST | `/api/admin/students/import` | multipart：`file`（CSV/JSON，≤10 MB）、`kind`（`student` 默认 / `teacher`）、`replace=1`（先把现有学生标记为已删除再导入，未在本次名单中的学生保留为已删除可恢复，不删场次名单）；`kind=teacher` 时未填班级的考生归入「教师」班级；本机已设置学校时只导入本机学校的行，其他学校的行跳过（计入 `errors`），返回 `{imported, errors}` |
 | GET | `/api/admin/students/center?kind=student\|teacher` | 从数据中心拉取本校名单库列表（`GET {中心}/api/rosters?school=<本机学校>[&kind=teacher]`，本机学校未设置时返回错误），返回 `[{id, school, kind, title, filename, size, updated_at, created_at}]` |
 | POST | `/api/admin/students/import-center` | `{"id", "kind"?, "replace"?}`：从数据中心下载该名单（`GET {中心}/api/rosters/{id}/download`，`.csv` / `.json` / `.xlsx`）并走本机名单导入流程（`kind=teacher` 时未填班级归入「教师」；非本机学校的行跳过），返回 `{imported, errors, filename}` |
 | GET | `/api/admin/students/center/candidates` | 从数据中心拉取本校学生/教师名单并解析为结构化候选：`{classes:[{name, student_count}], students:[{exam_no, school, name, class_name}], teachers:[{exam_no, school, name}]}`（需已设置本机学校；未填准考证号的教师 `exam_no` 为空） |

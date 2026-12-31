@@ -470,7 +470,7 @@ func (s *Service) StartExam(id, actor string, startAt, endAt time.Time) (*Sessio
 		return nil, err
 	}
 	var roster []string
-	rows, qerr := s.db.Query(`SELECT exam_no FROM students WHERE status='active' AND (?='' OR room_id=?) ORDER BY exam_no`, exam.RoomID, exam.RoomID)
+	rows, qerr := s.db.Query(`SELECT exam_no FROM students WHERE status='active' AND deleted_at='' AND (?='' OR room_id=?) ORDER BY exam_no`, exam.RoomID, exam.RoomID)
 	if qerr == nil {
 		for rows.Next() {
 			var no string

@@ -189,7 +189,7 @@ func (s *Service) normalizeRoster(in []string) ([]string, error) {
 	var missing []string
 	for _, no := range out {
 		var n int
-		if err := s.db.QueryRow(`SELECT COUNT(*) FROM students WHERE exam_no=?`, no).Scan(&n); err != nil || n == 0 {
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM students WHERE exam_no=? AND deleted_at=''`, no).Scan(&n); err != nil || n == 0 {
 			missing = append(missing, no)
 		}
 	}

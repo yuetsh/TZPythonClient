@@ -31,6 +31,7 @@ type Student struct {
 	RoomName  string `json:"room_name"`
 	Status    string `json:"status"`
 	UpdatedAt string `json:"updated_at"`
+	DeletedAt string `json:"deleted_at,omitempty"`
 }
 
 // ---------- 班级 ----------
@@ -48,7 +49,7 @@ func (s *Service) orgSchoolFilter(school []string) string {
 
 func (s *Service) ListClasses(school ...string) ([]OrgItem, error) {
 	sqlStr := `SELECT c.id, c.school, c.name, c.sort_order, c.created_at, c.updated_at,
-		(SELECT COUNT(*) FROM students st WHERE st.class_id = c.id)
+		(SELECT COUNT(*) FROM students st WHERE st.class_id = c.id AND st.deleted_at='')
 		FROM classes c`
 	var args []any
 	if sch := s.orgSchoolFilter(school); sch != "" {
@@ -134,7 +135,7 @@ func (s *Service) ListRooms(school ...string) ([]OrgItem, error) {
 		_, _ = s.db.Exec(`UPDATE rooms SET school=?, updated_at=? WHERE school=''`, sch, nowStr())
 	}
 	sqlStr := `SELECT r.id, r.school, r.name, r.note, r.sort_order, r.created_at, r.updated_at,
-		(SELECT COUNT(*) FROM students st WHERE st.room_id = r.id)
+		(SELECT COUNT(*) FROM students st WHERE st.room_id = r.id AND st.deleted_at='')
 		FROM rooms r`
 	var args []any
 	if sch != "" {
@@ -286,7 +287,7 @@ func (s *Service) resolveRoomByNameOrID(v, sch string) (id string, err error) {
 
 // ---------- 学生 ----------
 
-const studentSelect = `SELECT st.exam_no, st.school, st.name, st.class_id, COALESCE(c.name,''), st.room_id, COALESCE(r.name,''), st.status, st.updated_at
+const studentSelect = `SELECT st.exam_no, st.school, st.name, st.class_id, COALESCE(c.name,''), st.room_id, COALESCE(r.name,''), st.status, st.updated_at, st.deleted_at
 	FROM students st
 	LEFT JOIN classes c ON c.id = st.class_id
 	LEFT JOIN rooms r ON r.id = st.room_id`
@@ -298,7 +299,7 @@ func scanStudents(rows interface {
 	out := []Student{}
 	for rows.Next() {
 		var st Student
-		if err := rows.Scan(&st.ExamNo, &st.School, &st.Name, &st.ClassID, &st.ClassName, &st.RoomID, &st.RoomName, &st.Status, &st.UpdatedAt); err != nil {
+		if err := rows.Scan(&st.ExamNo, &st.School, &st.Name, &st.ClassID, &st.ClassName, &st.RoomID, &st.RoomName, &st.Status, &st.UpdatedAt, &st.DeletedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, st)
@@ -306,8 +307,8 @@ func scanStudents(rows interface {
 	return out, nil
 }
 
-func (s *Service) ListStudents(q, school, classID, roomID string) ([]Student, error) {
-	sqlStr := studentSelect + ` WHERE 1=1`
+func (s *Service) listStudentsWhere(q, school, classID, roomID, deletedCond string) ([]Student, error) {
+	sqlStr := studentSelect + ` WHERE st.deleted_at` + deletedCond
 	var args []any
 	if q = strings.TrimSpace(q); q != "" {
 		sqlStr += ` AND (st.exam_no LIKE ? OR st.name LIKE ? OR st.school LIKE ?)`
@@ -335,12 +336,21 @@ func (s *Service) ListStudents(q, school, classID, roomID string) ([]Student, er
 	return scanStudents(rows)
 }
 
+func (s *Service) ListStudents(q, school, classID, roomID string) ([]Student, error) {
+	return s.listStudentsWhere(q, school, classID, roomID, `=''`)
+}
+
+// ListDeletedStudents 返回已删除（软删除）的学生名单，供管理台恢复误删学生。
+func (s *Service) ListDeletedStudents(q, school, classID, roomID string) ([]Student, error) {
+	return s.listStudentsWhere(q, school, classID, roomID, `<>''`)
+}
+
 func (s *Service) getStudent(examNo string) (Student, string, error) {
 	var st Student
 	var hash string
-	err := s.db.QueryRow(`SELECT st.exam_no, st.school, st.name, st.class_id, COALESCE(c.name,''), st.room_id, COALESCE(r.name,''), st.status, st.updated_at, st.password_hash
-		FROM students st LEFT JOIN classes c ON c.id=st.class_id LEFT JOIN rooms r ON r.id=st.room_id WHERE st.exam_no=?`, examNo).
-		Scan(&st.ExamNo, &st.School, &st.Name, &st.ClassID, &st.ClassName, &st.RoomID, &st.RoomName, &st.Status, &st.UpdatedAt, &hash)
+	err := s.db.QueryRow(`SELECT st.exam_no, st.school, st.name, st.class_id, COALESCE(c.name,''), st.room_id, COALESCE(r.name,''), st.status, st.updated_at, st.deleted_at, st.password_hash
+		FROM students st LEFT JOIN classes c ON c.id=st.class_id LEFT JOIN rooms r ON r.id=st.room_id WHERE st.exam_no=? AND st.deleted_at=''`, examNo).
+		Scan(&st.ExamNo, &st.School, &st.Name, &st.ClassID, &st.ClassName, &st.RoomID, &st.RoomName, &st.Status, &st.UpdatedAt, &st.DeletedAt, &hash)
 	if err != nil {
 		return Student{}, "", err
 	}
@@ -388,21 +398,25 @@ func (s *Service) SaveStudent(in StudentInput) error {
 		}
 	}
 	var exists int
-	_ = s.db.QueryRow(`SELECT COUNT(*) FROM students WHERE exam_no=?`, in.ExamNo).Scan(&exists)
+	var deletedAt string
+	_ = s.db.QueryRow(`SELECT COUNT(*), COALESCE(MAX(deleted_at),'') FROM students WHERE exam_no=?`, in.ExamNo).Scan(&exists, &deletedAt)
 	now := nowStr()
 	if exists == 0 {
-		_, err := s.db.Exec(`INSERT INTO students(exam_no, school, name, class_id, room_id, password_hash, status, updated_at) VALUES(?,?,?,?,?,?,?,?)`,
+		_, err := s.db.Exec(`INSERT INTO students(exam_no, school, name, class_id, room_id, password_hash, status, updated_at, deleted_at) VALUES(?,?,?,?,?,?,?,?,'')`,
 			in.ExamNo, in.School, in.Name, in.ClassID, in.RoomID, "", in.Status, now)
 		return err
 	}
-	_, err := s.db.Exec(`UPDATE students SET school=?, name=?, class_id=?, room_id=?, status=?, updated_at=? WHERE exam_no=?`,
+	// 编辑已软删除的学生视为恢复。
+	_, err := s.db.Exec(`UPDATE students SET school=?, name=?, class_id=?, room_id=?, status=?, updated_at=?, deleted_at='' WHERE exam_no=?`,
 		in.School, in.Name, in.ClassID, in.RoomID, in.Status, now, in.ExamNo)
 	return err
 }
 
+// DeleteStudent 软删除学生：只标记 deleted_at，保留学生行与场次考生名单，
+// 以免破坏历史场次、提交记录、导出与上报中的姓名/学校/班级；可在管理台恢复。
 func (s *Service) DeleteStudent(examNo string) error {
-	_, _ = s.db.Exec(`DELETE FROM exam_session_students WHERE exam_no=?`, examNo)
-	res, err := s.db.Exec(`DELETE FROM students WHERE exam_no=?`, examNo)
+	now := nowStr()
+	res, err := s.db.Exec(`UPDATE students SET deleted_at=?, updated_at=? WHERE exam_no=? AND deleted_at=''`, now, now, examNo)
 	if err != nil {
 		return err
 	}
@@ -410,6 +424,23 @@ func (s *Service) DeleteStudent(examNo string) error {
 		return errNotFound
 	}
 	return nil
+}
+
+// RestoreStudent 恢复被软删除的学生。
+func (s *Service) RestoreStudent(examNo string) error {
+	var deletedAt string
+	err := s.db.QueryRow(`SELECT deleted_at FROM students WHERE exam_no=?`, examNo).Scan(&deletedAt)
+	if err == sql.ErrNoRows {
+		return errNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if deletedAt == "" {
+		return nil
+	}
+	_, err = s.db.Exec(`UPDATE students SET deleted_at='', updated_at=? WHERE exam_no=?`, nowStr(), examNo)
+	return err
 }
 
 // ImportStudentsJSON 解析 JSON 数组导入。
@@ -421,7 +452,7 @@ type ImportRow struct {
 	RoomID    string `json:"room_id"` // 机房名称或 ID
 }
 
-// ImportStudents 导入名单（rows 已解析），replace=true 先清空学生表（不删班级/机房）。
+// ImportStudents 导入名单（rows 已解析），replace=true 先把现有学生标记为已删除再导入（不物理删除，不删班级/机房/场次名单）。
 // 返回成功导入数与跳过的无效行说明。
 func (s *Service) ImportStudents(rows []ImportRow, replace bool) (imported int, errs []string, err error) {
 	return s.ImportStudentsWithDefaultClass(rows, replace, "")
@@ -462,15 +493,15 @@ func (s *Service) ImportStudentsWithDefaultClass(rows []ImportRow, replace bool,
 			tx.Rollback()
 		}
 	}()
+	now := nowStr()
 	if replace {
-		if _, err = tx.Exec(`DELETE FROM exam_session_students`); err != nil {
-			return
-		}
-		if _, err = tx.Exec(`DELETE FROM students`); err != nil {
+		// 全量替换不再物理删除学生与场次考生名单：先把现有学生标记为已删除，
+		// 本次导入命中的考号会恢复并覆盖字段，未命中的保留为已删除（可在管理台恢复），
+		// 历史场次名单与提交记录因此不受影响。
+		if _, err = tx.Exec(`UPDATE students SET deleted_at=?, updated_at=? WHERE deleted_at=''`, now, now); err != nil {
 			return
 		}
 	}
-	now := nowStr()
 	for i, r := range rows {
 		r.ExamNo = strings.TrimSpace(r.ExamNo)
 		r.School = strings.TrimSpace(r.School)
@@ -501,10 +532,10 @@ func (s *Service) ImportStudentsWithDefaultClass(rows []ImportRow, replace bool,
 			errs = append(errs, fmt.Sprintf("第 %d 行：机房处理失败: %v", i+1, e))
 			continue
 		}
-		if _, e = tx.Exec(`INSERT INTO students(exam_no, school, name, class_id, room_id, password_hash, status, updated_at)
-			VALUES(?,?,?,?,?,'','active',?)
+		if _, e = tx.Exec(`INSERT INTO students(exam_no, school, name, class_id, room_id, password_hash, status, updated_at, deleted_at)
+			VALUES(?,?,?,?,?,'','active',?,'')
 			ON CONFLICT(exam_no) DO UPDATE SET school=excluded.school, name=excluded.name, class_id=excluded.class_id, room_id=excluded.room_id,
-			password_hash='', status='active', updated_at=excluded.updated_at`,
+			password_hash='', status='active', updated_at=excluded.updated_at, deleted_at=''`,
 			r.ExamNo, r.School, r.Name, classID, roomID, now); e != nil {
 			errs = append(errs, fmt.Sprintf("第 %d 行：写入失败: %v", i+1, e))
 			continue

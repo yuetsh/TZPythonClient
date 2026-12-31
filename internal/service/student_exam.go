@@ -56,7 +56,7 @@ type StudentLoginOption struct {
 func (s *Service) StudentLoginOptions() []StudentLoginOption {
 	q := `SELECT st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,'')
 		FROM students st LEFT JOIN classes c ON c.id=st.class_id LEFT JOIN rooms r ON r.id=st.room_id
-		WHERE st.status='active'`
+		WHERE st.status='active' AND st.deleted_at=''`
 	q += ` ORDER BY COALESCE(c.name,''), st.name, st.exam_no`
 	rows, err := s.db.Query(q)
 	if err != nil {

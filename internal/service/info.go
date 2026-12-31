@@ -107,7 +107,7 @@ func (s *Service) Info(appName string) ServerInfo {
 	} else {
 		info.PythonOK = true
 	}
-	_ = s.db.QueryRow(`SELECT COUNT(*) FROM students`).Scan(&info.StudentCount)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM students WHERE deleted_at=''`).Scan(&info.StudentCount)
 	if gs.School != "" {
 		_ = s.db.QueryRow(`SELECT COUNT(*) FROM classes WHERE school=?`, gs.School).Scan(&info.ClassCount)
 		_ = s.db.QueryRow(`SELECT COUNT(*) FROM rooms WHERE school=?`, gs.School).Scan(&info.RoomCount)

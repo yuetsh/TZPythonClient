@@ -699,7 +699,7 @@ onBeforeUnmount(() => {
 .name-hint { padding: 10px 0; color: var(--muted); font-size: 13px; }
 .name-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; max-height: 250px; overflow-y: auto; padding: 2px; }
 .name-chip { appearance: none; border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 10px 6px; cursor: pointer; text-align: center; color: var(--text); font-size: 15px; line-height: 1.3; font-family: inherit; transition: all .15s; }
-.name-chip:hover:not(:disabled) { border-color: var(--primary); background: #eff6ff; }
+.name-chip:hover:not(:disabled):not(.active) { border-color: var(--primary); background: #eff6ff; color: var(--primary-d); }
 .name-chip.active { border-color: var(--primary); background: var(--primary); color: #fff; box-shadow: 0 0 0 2px rgba(37, 99, 235, .15); }
 .name-chip:disabled { opacity: .6; cursor: not-allowed; }
 .name-chip .name-main { display: block; }

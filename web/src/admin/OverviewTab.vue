@@ -10,7 +10,10 @@
       <div v-if="info" class="stack">
         <div v-for="u in info.student_urls" :key="u" class="url-box">
           <span class="mono">{{ u }}</span>
-          <n-button size="small" @click="copy(u)">复制</n-button>
+          <div class="url-actions">
+            <n-button size="small" @click="downloadEntry(u)">下载入口</n-button>
+            <n-button size="small" @click="copy(u)">复制</n-button>
+          </div>
         </div>
       </div>
       <div v-else class="empty">加载中…</div>
@@ -123,6 +126,36 @@ async function load() {
   }
 }
 
+function downloadEntry(u: string) {
+  const safeUrl = JSON.stringify(u).replace(/</g, '\\u003c')
+  const html = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="refresh" content="0;url=${u}">
+<title>正在打开答题系统…</title>
+<script>location.replace(${safeUrl})<\/script>
+</head>
+<body>
+<p>正在打开答题系统，如果没有自动跳转，请点击：<a href="${u}">${u}</a></p>
+</body>
+</html>
+`
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  let host = ''
+  try {
+    host = new URL(u).hostname
+  } catch {}
+  a.href = url
+  a.download = `答题系统${host ? '-' + host : ''}.html`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 async function copy(text: string) {
   try {
     await navigator.clipboard.writeText(text)
@@ -192,4 +225,5 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .url-box { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 10px 14px; font-size: 17px; font-weight: 600; color: #1d4ed8; }
+.url-actions { display: flex; gap: 8px; flex-shrink: 0; }
 </style>

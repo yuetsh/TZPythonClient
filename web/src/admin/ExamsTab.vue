@@ -339,7 +339,6 @@
       <div class="row" style="margin-bottom: 8px; flex-wrap: wrap">
         <n-input v-model:value="sessionFilter.q" placeholder="搜索姓名 / 准考证号" clearable style="width: 190px" />
         <n-select v-model:value="sessionFilter.class_id" :options="classFilterOptions" style="width: 150px" />
-        <n-select v-model:value="sessionFilter.room_id" :options="sessionRoomFilterOptions" style="width: 150px" />
         <span style="flex: 1"></span>
         <n-button size="small" @click="selectAllFilteredStudents">全选筛选结果</n-button>
         <n-button size="small" @click="sessionModal.student_exam_nos = []">清空已选</n-button>
@@ -426,21 +425,15 @@ const classFilterOptions = computed(() => [
   { label: '全部班级', value: '' },
   ...sessionClassFilterOptions.value,
 ])
-const sessionRoomFilterOptions = computed(() => [
-  { label: '全部机房', value: '' },
-  ...sessionRoomOptionsScoped.value,
-])
 const schoolScopedStudents = computed(() =>
   sessionFilter.school ? students.value.filter((st) => (st.school || '').trim() === sessionFilter.school) : students.value,
 )
 const sessionClassFilterOptions = computed(() => classes.value.map((c) => ({ label: c.name, value: c.id })))
-const sessionRoomOptionsScoped = computed(() => rooms.value.map((r) => ({ label: r.name, value: r.id })))
 const filteredSessionStudents = computed(() => {
   const q = (sessionFilter.q || '').trim().toLowerCase()
   return schoolScopedStudents.value.filter((st) => {
     if (sessionFilter.class_id && st.class_id !== sessionFilter.class_id) return false
     // 名单通常不含机房信息：未填写机房的学生不因机房筛选被排除
-    if (sessionFilter.room_id && st.room_id && st.room_id !== sessionFilter.room_id) return false
     if (q) {
       const hay = `${st.name || ''} ${st.exam_no || ''}`.toLowerCase()
       if (!hay.includes(q)) return false
@@ -884,7 +877,6 @@ function openSessionModal(exam: any, sess?: any) {
         const ms = new Date(full.end_at).getTime() - st.getTime()
         sessionModal.duration = Math.max(1, Math.round(ms / 60000) || Number(sessionModal.duration || 60))
         sessionModal.student_exam_nos = (full.student_exam_nos || []).slice()
-        sessionFilter.room_id = full.room_id || ''
         sessionModal.show = true
       }).catch((err: any) => fb.error(err.message || '加载场次失败'))
     } catch (err: any) {
@@ -905,7 +897,6 @@ function openSessionModal(exam: any, sess?: any) {
   sessionModal.startTime = `${String(nowDate.getHours()).padStart(2, '0')}:${String(nowDate.getMinutes()).padStart(2, '0')}`
   sessionModal.duration = duration
   sessionModal.student_exam_nos = []
-  sessionFilter.room_id = exam.room_id || ''
   sessionModal.show = true
 }
 

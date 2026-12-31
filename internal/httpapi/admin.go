@@ -323,23 +323,41 @@ func (s *Server) adminImportStudents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	replace := r.FormValue("replace") == "1" || r.FormValue("replace") == "true"
+	kind, err := service.NormalizeRosterKind(r.FormValue("kind"))
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
 	var rows []service.ImportRow
 	rows, err = parseStudentFile(hdr.Filename, data)
 	if err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
-	imported, rowErrs, err := s.svc.ImportStudents(rows, replace)
+	imported, rowErrs, err := importRosterRows(s.svc, rows, replace, kind)
 	if err != nil {
 		fail(w, http.StatusBadRequest, 40001, "导入失败："+err.Error())
 		return
 	}
-	s.svc.Audit(subjectOf(r), "students_import", "count="+strconv.Itoa(imported))
+	s.svc.Audit(subjectOf(r), "students_import", "count="+strconv.Itoa(imported)+" kind="+kind)
 	ok(w, map[string]any{"imported": imported, "errors": rowErrs})
 }
 
+// importRosterRows 按名单类型选择导入方式：教师名单未填班级时归入「教师」班级。
+func importRosterRows(svc *service.Service, rows []service.ImportRow, replace bool, kind string) (int, []string, error) {
+	if kind == service.RosterKindTeacher {
+		return svc.ImportTeacherStudents(rows, replace)
+	}
+	return svc.ImportStudents(rows, replace)
+}
+
 func (s *Server) adminCenterRosters(w http.ResponseWriter, r *http.Request) {
-	list, err := s.svc.PullCenterRosters()
+	kind, err := service.NormalizeRosterKind(r.URL.Query().Get("kind"))
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	list, err := s.svc.PullCenterRosters(kind)
 	if err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
@@ -350,9 +368,15 @@ func (s *Server) adminCenterRosters(w http.ResponseWriter, r *http.Request) {
 func (s *Server) adminImportCenterRoster(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ID      string `json:"id"`
+		Kind    string `json:"kind"`
 		Replace bool   `json:"replace"`
 	}
 	if err := readJSON(r, &in); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	kind, err := service.NormalizeRosterKind(in.Kind)
+	if err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
@@ -366,12 +390,12 @@ func (s *Server) adminImportCenterRoster(w http.ResponseWriter, r *http.Request)
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
-	imported, rowErrs, err := s.svc.ImportStudents(rows, in.Replace)
+	imported, rowErrs, err := importRosterRows(s.svc, rows, in.Replace, kind)
 	if err != nil {
 		fail(w, http.StatusBadRequest, 40001, "导入失败："+err.Error())
 		return
 	}
-	s.svc.Audit(subjectOf(r), "students_import_center", "count="+strconv.Itoa(imported))
+	s.svc.Audit(subjectOf(r), "students_import_center", "count="+strconv.Itoa(imported)+" kind="+kind)
 	ok(w, map[string]any{"imported": imported, "errors": rowErrs, "filename": filename})
 }
 

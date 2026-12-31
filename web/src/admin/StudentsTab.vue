@@ -7,7 +7,8 @@
         <h3>学生名单 <span class="muted" style="font-weight: 400; font-size: 13px">共 {{ students.length }} 人</span></h3>
         <div class="actions">
           <n-button size="small" type="primary" @click="openAdd">新增学生</n-button>
-          <n-button size="small" @click="openCenterModal">从数据中心拉取</n-button>
+          <n-button size="small" @click="openCenterModal('student')">从数据中心拉取</n-button>
+          <n-button size="small" @click="openCenterModal('teacher')">拉取教师名单</n-button>
           <n-button size="small" @click="showImport = !showImport">导入名单（CSV / JSON）</n-button>
           <n-button size="small" type="error" secondary @click="openClearStudents">清空学生数据</n-button>
         </div>
@@ -98,8 +99,8 @@
       </div>
     </div>
 
-    <!-- 从数据中心拉取学生名单 -->
-    <n-modal v-model:show="centerModal.show" preset="card" title="从数据中心拉取学生名单" :mask-closable="!centerModal.pullingId && !centerModal.uploading" style="max-width: 780px; width: calc(100% - 32px)">
+    <!-- 从数据中心拉取学生/教师名单 -->
+    <n-modal v-model:show="centerModal.show" preset="card" :title="centerModal.kind === 'teacher' ? '从数据中心拉取教师名单' : '从数据中心拉取学生名单'" :mask-closable="!centerModal.pullingId && !centerModal.uploading" style="max-width: 780px; width: calc(100% - 32px)">
       <div class="row" style="margin-bottom: 10px; align-items: center; flex-wrap: wrap">
         <span class="badge" :class="centerNetBadgeClass">{{ centerNetBadgeText }}</span>
         <span style="flex: 1"></span>
@@ -109,12 +110,17 @@
 
       <template v-if="centerModal.netState === 'offline'">
         <div class="muted" style="font-size: 13px; line-height: 1.8; padding: 8px 0 12px">
-          当前未连接外网，无法从数据中心拉取学生名单。可直接上传本地名单文件（<b>.csv</b> 或 <b>.json</b>，≤ 10 MB）导入本机。
+          当前未连接外网，无法从数据中心拉取{{ centerKindLabel }}。可直接上传本地名单文件（<b>.csv</b> 或 <b>.json</b>，≤ 10 MB）导入本机。
         </div>
       </template>
       <template v-else>
         <div class="muted" style="font-size: 13px; margin-bottom: 10px">
-          名单由数据中心「学生名单库」统一维护，导入后学生不预先指定机房；没有外网时也可上传本地名单文件。
+          <template v-if="centerModal.kind === 'teacher'">
+            教师名单由数据中心「教师名单库」统一维护，各学校任课老师也参加考试，导入后班级为「教师」且不预先指定机房；没有外网时也可上传本地名单文件。
+          </template>
+          <template v-else>
+            名单由数据中心「学生名单库」统一维护，导入后学生不预先指定机房；没有外网时也可上传本地名单文件。
+          </template>
         </div>
         <div class="table-wrap">
           <table>
@@ -131,7 +137,7 @@
               </tr>
               <tr v-if="centerModal.loading"><td colspan="5" class="empty">正在检测外网并拉取名单列表…</td></tr>
               <tr v-else-if="centerModal.netState === 'failed'"><td colspan="5" class="empty">连接数据中心失败，可点击“刷新”重试，或直接上传本地名单文件</td></tr>
-              <tr v-else-if="centerModal.rosters.length === 0"><td colspan="5" class="empty">数据中心学生名单库暂无名单，可上传本地名单文件导入</td></tr>
+              <tr v-else-if="centerModal.rosters.length === 0"><td colspan="5" class="empty">数据中心{{ centerModal.kind === 'teacher' ? '教师名单库' : '学生名单库' }}暂无名单，可上传本地名单文件导入</td></tr>
             </tbody>
           </table>
         </div>
@@ -139,7 +145,7 @@
 
       <div class="row" style="margin-top: 12px; align-items: center">
         <n-checkbox v-model:checked="centerModal.replace" :disabled="!!centerModal.pullingId || centerModal.uploading">清空原有学生后再导入</n-checkbox>
-        <span class="muted" style="font-size: 12px">名单通常不含机房信息，导入后学生不预先指定机房</span>
+        <span class="muted" style="font-size: 12px">{{ centerModal.kind === 'teacher' ? '教师名单未填班级时统一归入「教师」班级，不预先指定机房' : '名单通常不含机房信息，导入后学生不预先指定机房' }}</span>
       </div>
       <div class="row" style="justify-content: flex-end; margin-top: 14px; align-items: center">
         <input ref="centerUploadInput" type="file" accept=".csv,.json,text/csv,application/json" style="display: none" @change="onCenterUploadFile" />
@@ -240,6 +246,7 @@ const clearStudentsBusy = ref(false)
 
 const centerModal = reactive({
   show: false,
+  kind: 'student' as 'student' | 'teacher',
   loading: false,
   error: '',
   netState: 'checking' as 'checking' | 'online' | 'offline' | 'failed',
@@ -249,6 +256,7 @@ const centerModal = reactive({
   replace: false,
 })
 const centerUploadInput = ref<HTMLInputElement | null>(null)
+const centerKindLabel = computed(() => (centerModal.kind === 'teacher' ? '教师名单' : '学生名单'))
 const centerNetBadgeClass = computed(() => {
   if (centerModal.netState === 'online') return 'ok'
   if (centerModal.netState === 'offline' || centerModal.netState === 'failed') return 'err'
@@ -259,11 +267,11 @@ const centerNetBadgeText = computed(() => {
     case 'checking':
       return '正在检测外网连接…'
     case 'online':
-      return `已连接外网，数据中心共有 ${centerModal.rosters.length} 份学生名单可拉取`
+      return `已连接外网，数据中心共有 ${centerModal.rosters.length} 份${centerKindLabel.value}可拉取`
     case 'offline':
       return '未连接外网，可上传本地名单文件导入'
     case 'failed':
-      return '外网已连接，但拉取数据中心学生名单失败'
+      return `外网已连接，但拉取数据中心${centerKindLabel.value}失败`
   }
   return ''
 })
@@ -406,7 +414,8 @@ function openClearStudents() {
   showClearStudents.value = true
 }
 
-async function openCenterModal() {
+async function openCenterModal(kind: 'student' | 'teacher' = 'student') {
+  centerModal.kind = kind
   centerModal.show = true
   centerModal.rosters = []
   centerModal.error = ''
@@ -432,13 +441,13 @@ async function loadCenterRosters() {
       return
     }
     try {
-      const list = await adminApi<any[]>('GET', '/api/admin/students/center')
+      const list = await adminApi<any[]>('GET', '/api/admin/students/center?kind=' + encodeURIComponent(centerModal.kind))
       centerModal.rosters = Array.isArray(list) ? list : []
       centerModal.netState = 'online'
     } catch (e: any) {
       centerModal.rosters = []
       centerModal.netState = 'failed'
-      centerModal.error = e.message || '拉取数据中心学生名单失败'
+      centerModal.error = e.message || `拉取数据中心${centerKindLabel.value}失败`
     }
   } finally {
     centerModal.loading = false
@@ -456,12 +465,12 @@ async function pullCenterRoster(r: any) {
   centerModal.pullingId = r.id
   centerModal.error = ''
   try {
-    const res = await adminApi<any>('POST', '/api/admin/students/import-center', { id: r.id, replace: centerModal.replace })
+    const res = await adminApi<any>('POST', '/api/admin/students/import-center', { id: r.id, kind: centerModal.kind, replace: centerModal.replace })
     centerModal.show = false
     await loadAll()
     fb.ok(`已从数据中心导入「${r.title}」：成功导入 ${rosterResultText(res)}`)
   } catch (e: any) {
-    centerModal.error = '拉取学生名单失败：' + (e.message || '未知错误')
+    centerModal.error = `拉取${centerKindLabel.value}失败：` + (e.message || '未知错误')
   } finally {
     centerModal.pullingId = ''
   }
@@ -489,6 +498,7 @@ async function onCenterUploadFile(ev: Event) {
   try {
     const fd = new FormData()
     fd.append('file', f, f.name)
+    fd.append('kind', centerModal.kind)
     fd.append('replace', centerModal.replace ? '1' : '0')
     const res = await adminApi<any>('POST', '/api/admin/students/import', fd)
     centerModal.show = false

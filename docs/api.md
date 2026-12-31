@@ -93,9 +93,9 @@
 | GET | `/api/admin/students?q=&class_id=&room_id=` | 名单列表 |
 | POST | `/api/admin/students` | `{exam_no, school, name, class_id, room_id, status}` |
 | DELETE | `/api/admin/students/{examNo}` | 删除学生 |
-| POST | `/api/admin/students/import` | multipart：`file`（CSV/JSON，≤10 MB）、`replace=1`，返回 `{imported, errors}` |
-| GET | `/api/admin/students/center` | 从数据中心拉取学生名单库列表（`GET {中心}/api/rosters`），返回 `[{id, title, filename, size, updated_at, created_at}]` |
-| POST | `/api/admin/students/import-center` | `{"id", "replace"?}`：从数据中心下载该名单（`GET {中心}/api/rosters/{id}/download`，`.csv` 或 `.json`）并走本机名单导入流程，返回 `{imported, errors, filename}` |
+| POST | `/api/admin/students/import` | multipart：`file`（CSV/JSON，≤10 MB）、`kind`（`student` 默认 / `teacher`）、`replace=1`；`kind=teacher` 时未填班级的考生归入「教师」班级，返回 `{imported, errors}` |
+| GET | `/api/admin/students/center?kind=student\|teacher` | 从数据中心拉取名单库列表（`GET {中心}/api/rosters[?kind=teacher]`），返回 `[{id, kind, title, filename, size, updated_at, created_at}]` |
+| POST | `/api/admin/students/import-center` | `{"id", "kind"?, "replace"?}`：从数据中心下载该名单（`GET {中心}/api/rosters/{id}/download`，`.csv` 或 `.json`）并走本机名单导入流程（`kind=teacher` 时未填班级归入「教师」），返回 `{imported, errors, filename}` |
 | POST | `/api/admin/uploads` | multipart：`file`（png/jpg/gif/webp，≤5 MB）→ `{"url":"/files/<32hex>.<ext>"}` |
 | GET | `/api/admin/exams` | 考试/试卷列表 |
 | POST | `/api/admin/exams` | 新建/保存试卷 `{id?, title, duration_min, room_id, paper}` |

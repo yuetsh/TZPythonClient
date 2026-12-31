@@ -406,9 +406,20 @@ type ImportRow struct {
 // ImportStudents 导入名单（rows 已解析），replace=true 先清空学生表（不删班级/机房）。
 // 返回成功导入数与跳过的无效行说明。
 func (s *Service) ImportStudents(rows []ImportRow, replace bool) (imported int, errs []string, err error) {
+	return s.ImportStudentsWithDefaultClass(rows, replace, "")
+}
+
+// ImportTeacherStudents 导入教师名单：名单中未填写班级的考生，班级统一归入「教师」。
+func (s *Service) ImportTeacherStudents(rows []ImportRow, replace bool) (imported int, errs []string, err error) {
+	return s.ImportStudentsWithDefaultClass(rows, replace, TeacherClassName)
+}
+
+// ImportStudentsWithDefaultClass 导入名单；某行未填班级时使用 defaultClass。
+func (s *Service) ImportStudentsWithDefaultClass(rows []ImportRow, replace bool, defaultClass string) (imported int, errs []string, err error) {
 	if len(rows) == 0 {
 		return 0, nil, errors.New("没有可导入的数据")
 	}
+	defaultClass = strings.TrimSpace(defaultClass)
 	localSchool := s.localSchool()
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -439,7 +450,11 @@ func (s *Service) ImportStudents(rows []ImportRow, replace bool) (imported int, 
 			errs = append(errs, fmt.Sprintf("第 %d 行：准考证号或姓名为空，已跳过", i+1))
 			continue
 		}
-		classID, e := s.resolveClassByNameTx(tx, r.School, r.ClassName)
+		className := strings.TrimSpace(r.ClassName)
+		if className == "" {
+			className = defaultClass
+		}
+		classID, e := s.resolveClassByNameTx(tx, r.School, className)
 		if e != nil {
 			errs = append(errs, fmt.Sprintf("第 %d 行：班级处理失败: %v", i+1, e))
 			continue

@@ -14,9 +14,30 @@ import (
 
 const maxRosterImportSize = 10 << 20 // 与教师机本地名单导入上限一致
 
-// CenterRoster 是数据中心学生名单库中的一份可拉取名单。
+// 名单类型：学生名单 / 教师名单（各学校任课老师也参加考试，班级为「教师」）。
+const (
+	RosterKindStudent = "student"
+	RosterKindTeacher = "teacher"
+	TeacherClassName  = "教师"
+)
+
+// NormalizeRosterKind 校验并规范化名单类型，空值默认为学生名单。
+func NormalizeRosterKind(kind string) (string, error) {
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	switch kind {
+	case "", RosterKindStudent:
+		return RosterKindStudent, nil
+	case RosterKindTeacher:
+		return RosterKindTeacher, nil
+	default:
+		return "", errors.New("名单类型无效，仅支持学生名单或教师名单")
+	}
+}
+
+// CenterRoster 是数据中心名单库中的一份可拉取名单。
 type CenterRoster struct {
 	ID        string `json:"id"`
+	Kind      string `json:"kind"`
 	Title     string `json:"title"`
 	Filename  string `json:"filename"`
 	Size      int64  `json:"size"`
@@ -24,16 +45,25 @@ type CenterRoster struct {
 	CreatedAt string `json:"created_at"`
 }
 
-// PullCenterRosters 从数据中心拉取可用的学生名单列表（公开只读接口）。
-func (s *Service) PullCenterRosters() ([]CenterRoster, error) {
-	resp, err := s.centerRequest(http.MethodGet, "/api/rosters", 10*time.Second)
+// PullCenterRosters 从数据中心拉取可用的名单列表（公开只读接口）。
+// kind 为 student 或 teacher；数据中心旧版本返回的名单无 kind 字段，按学生名单处理。
+func (s *Service) PullCenterRosters(kind string) ([]CenterRoster, error) {
+	kind, err := NormalizeRosterKind(kind)
+	if err != nil {
+		return nil, err
+	}
+	path := "/api/rosters"
+	if kind != RosterKindStudent {
+		path += "?kind=" + url.QueryEscape(kind)
+	}
+	resp, err := s.centerRequest(http.MethodGet, path, 10*time.Second)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, errors.New("数据中心不支持拉取学生名单，请升级数据中心程序")
+		return nil, errors.New("数据中心不支持拉取名单，请升级数据中心程序")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("数据中心返回 %d：%s", resp.StatusCode, centerRespMessage(body))
@@ -46,21 +76,32 @@ func (s *Service) PullCenterRosters() ([]CenterRoster, error) {
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &wrap); err != nil {
-		return nil, errors.New("数据中心不支持拉取学生名单，请升级数据中心程序")
+		return nil, errors.New("数据中心不支持拉取名单，请升级数据中心程序")
 	}
 	if wrap.Code != 0 {
 		msg := wrap.Message
 		if msg == "" {
 			msg = "未知错误"
 		}
-		return nil, errors.New("拉取数据中心学生名单列表失败：" + msg)
+		return nil, errors.New("拉取数据中心名单列表失败：" + msg)
 	}
 	out := make([]CenterRoster, 0, len(wrap.Data.Rosters))
 	for _, r := range wrap.Data.Rosters {
 		r.ID = strings.TrimSpace(r.ID)
+		r.Kind = strings.ToLower(strings.TrimSpace(r.Kind))
 		r.Title = strings.TrimSpace(r.Title)
 		r.Filename = strings.TrimSpace(r.Filename)
 		if r.ID == "" {
+			continue
+		}
+		// 兼容旧版数据中心（不返回 kind，全部按学生名单处理）
+		if r.Kind == "" {
+			r.Kind = RosterKindStudent
+		}
+		if r.Kind != kind {
+			continue
+		}
+		if r.Kind != RosterKindStudent && r.Kind != RosterKindTeacher {
 			continue
 		}
 		if r.Title == "" {

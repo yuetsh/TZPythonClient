@@ -39,6 +39,8 @@ type ReportRecord struct {
 	Name        string                     `json:"name"`
 	ClassName   string                     `json:"class_name"`
 	RoomID      string                     `json:"room_id"`
+	SessionID   string                     `json:"session_id,omitempty"`
+	SessionName string                     `json:"session_name,omitempty"`
 	ExamID      string                     `json:"exam_id"`
 	ExamTitle   string                     `json:"exam_title"`
 	SubmittedAt string                     `json:"submitted_at"`
@@ -51,12 +53,14 @@ type ReportRecord struct {
 }
 
 type ReportBatch struct {
-	RoomID   string         `json:"room_id"`
-	School   string         `json:"school,omitempty"`
-	RoomName string         `json:"room_name,omitempty"`
-	ExamID   string         `json:"exam_id"`
-	BatchID  string         `json:"batch_id"`
-	Records  []ReportRecord `json:"records"`
+	RoomID      string         `json:"room_id"`
+	School      string         `json:"school,omitempty"`
+	RoomName    string         `json:"room_name,omitempty"`
+	SessionID   string         `json:"session_id,omitempty"`
+	SessionName string         `json:"session_name,omitempty"`
+	ExamID      string         `json:"exam_id"`
+	BatchID     string         `json:"batch_id"`
+	Records     []ReportRecord `json:"records"`
 }
 
 func (s *Service) reportRoomID(cfg ReportConfig) string {
@@ -71,28 +75,35 @@ func (s *Service) reportRoomID(cfg ReportConfig) string {
 
 var pushMu sync.Mutex
 
-// buildReportRecords 生成某场考试的提交记录。
-// onlyUnsynced=true 时只取未上报且符合上报时机的记录（用于推送）；false 取全部已提交记录（用于导出）。
-func (s *Service) buildReportRecords(examID string, cfg ReportConfig, onlyUnsynced bool) ([]ReportRecord, []int64, error) {
+// buildReportRecords 生成某场考试（可选指定考试场次）的提交记录。
+// onlyUnsynced=true 时只取指定场次中未上报且符合上报时机的记录（用于推送）；false 取全部已提交记录（用于导出）。
+func (s *Service) buildReportRecords(examID, sessionID string, cfg ReportConfig, onlyUnsynced bool) ([]ReportRecord, []int64, error) {
 	var title string
 	if err := s.db.QueryRow(`SELECT title FROM exams WHERE id=?`, examID).Scan(&title); err != nil {
 		return nil, nil, errNotFound
 	}
 	roomID := s.reportRoomID(cfg)
 	sqlStr := `SELECT s.id, s.client_uuid, s.revision, s.exam_no, COALESCE(st.school,''), COALESCE(st.name,''), COALESCE(c.name,''),
-		COALESCE(s.submitted_at,''), s.updated_at, s.ip, s.ua, s.answers_json, COALESCE(s.total_score,0)
+		COALESCE(s.submitted_at,''), s.updated_at, s.ip, s.ua, s.answers_json, COALESCE(s.total_score,0),
+		COALESCE(s.session_id,''), COALESCE(es.name,'')
 		FROM submissions s
+		LEFT JOIN exam_sessions es ON es.id = s.session_id
 		LEFT JOIN students st ON st.exam_no = s.exam_no
 		LEFT JOIN classes c ON c.id = st.class_id
 		WHERE s.exam_id=? AND s.status='submitted'`
+	args := []any{examID}
 	if onlyUnsynced {
-		sqlStr += ` AND s.synced=0`
+		sqlStr += ` AND s.synced=0 AND COALESCE(s.session_id,'')=?`
+		args = append(args, sessionID)
 		if cfg.Mode != "on_submit" {
 			sqlStr += ` AND s.grading_status='graded'`
 		}
+	} else if sessionID != "" {
+		sqlStr += ` AND s.session_id=?`
+		args = append(args, sessionID)
 	}
 	sqlStr += ` ORDER BY s.exam_no`
-	rows, err := s.db.Query(sqlStr, examID)
+	rows, err := s.db.Query(sqlStr, args...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -100,6 +111,7 @@ func (s *Service) buildReportRecords(examID string, cfg ReportConfig, onlyUnsync
 		id                                          int64
 		clientUUID, examNo, school, name, className string
 		submittedAt, updatedAt, ip, ua, answers     string
+		sessionID, sessionName                      string
 		revision                                    int
 		total                                       float64
 	}
@@ -107,7 +119,7 @@ func (s *Service) buildReportRecords(examID string, cfg ReportConfig, onlyUnsync
 	for rows.Next() {
 		var r rawSub
 		if err := rows.Scan(&r.id, &r.clientUUID, &r.revision, &r.examNo, &r.school, &r.name, &r.className,
-			&r.submittedAt, &r.updatedAt, &r.ip, &r.ua, &r.answers, &r.total); err != nil {
+			&r.submittedAt, &r.updatedAt, &r.ip, &r.ua, &r.answers, &r.total, &r.sessionID, &r.sessionName); err != nil {
 			rows.Close()
 			return nil, nil, err
 		}
@@ -120,7 +132,8 @@ func (s *Service) buildReportRecords(examID string, cfg ReportConfig, onlyUnsync
 	for _, r := range subs {
 		rec := ReportRecord{
 			ClientUUID: r.clientUUID, Revision: r.revision, ExamNo: r.examNo, School: r.school, Name: r.name, ClassName: r.className,
-			RoomID: roomID, ExamID: examID, ExamTitle: title, SubmittedAt: r.submittedAt, UpdatedAt: r.updatedAt,
+			RoomID: roomID, SessionID: r.sessionID, SessionName: r.sessionName, ExamID: examID, ExamTitle: title,
+			SubmittedAt: r.submittedAt, UpdatedAt: r.updatedAt,
 			IP: r.ip, UA: r.ua, TotalScore: r.total, Answers: map[string]json.RawMessage{},
 		}
 		_ = json.Unmarshal([]byte(r.answers), &rec.Answers)
@@ -165,73 +178,81 @@ func (s *Service) PushNow() (int, error) {
 		return 0, errors.New("未配置上报地址")
 	}
 	s.FillReportDefaults(&cfg)
-	var examID string
-	q := `SELECT exam_id FROM submissions WHERE status='submitted' AND synced=0`
-	if cfg.Mode != "on_submit" {
-		q += ` AND grading_status='graded'`
-	}
-	q += ` GROUP BY exam_id ORDER BY MAX(id) DESC LIMIT 1`
-	if err := s.db.QueryRow(q).Scan(&examID); err != nil {
-		return 0, nil // 没有需要上报的数据
-	}
-	records, ids, err := s.buildReportRecords(examID, cfg, true)
-	if err != nil {
-		return 0, err
-	}
-	if len(ids) == 0 {
-		return 0, nil
-	}
-	batch := ReportBatch{
-		RoomID: s.reportRoomID(cfg), School: cfg.School, RoomName: cfg.RoomName,
-		ExamID: examID, BatchID: auth.NewUUID(), Records: records,
-	}
-	body, err := json.Marshal(batch)
-	if err != nil {
-		return 0, err
-	}
-	req, err := http.NewRequest(http.MethodPost, cfg.URL, bytes.NewReader(body))
-	if err != nil {
-		return 0, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if cfg.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+cfg.Token)
-		mac := hmac.New(sha256.New, []byte(cfg.Token))
-		mac.Write(body)
-		req.Header.Set("X-Signature", hex.EncodeToString(mac.Sum(nil)))
-	}
-	req.Header.Set("X-Room-Id", batch.RoomID)
-
-	client := &http.Client{Timeout: 30 * time.Second}
-	var failMsg string
-	resp, derr := client.Do(req)
-	if derr != nil {
-		failMsg = derr.Error()
-	} else {
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		resp.Body.Close()
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			failMsg = fmt.Sprintf("中心返回 %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	total := 0
+	for {
+		examID, sessionID, sessionName := "", "", ""
+		q := `SELECT exam_id, COALESCE(session_id,'') FROM submissions WHERE status='submitted' AND synced=0`
+		if cfg.Mode != "on_submit" {
+			q += ` AND grading_status='graded'`
 		}
-	}
-	now := nowStr()
-	if failMsg != "" {
-		if len(failMsg) > 500 {
-			failMsg = failMsg[:500]
+		q += ` GROUP BY exam_id, COALESCE(session_id,'') ORDER BY MAX(id) DESC LIMIT 1`
+		if err := s.db.QueryRow(q).Scan(&examID, &sessionID); err != nil {
+			break // 没有需要上报的数据
+		}
+		if sessionID != "" {
+			_ = s.db.QueryRow(`SELECT COALESCE(name,'') FROM exam_sessions WHERE id=?`, sessionID).Scan(&sessionName)
+		}
+		records, ids, err := s.buildReportRecords(examID, sessionID, cfg, true)
+		if err != nil {
+			return total, err
+		}
+		if len(ids) == 0 {
+			break
+		}
+		batch := ReportBatch{
+			RoomID: s.reportRoomID(cfg), School: cfg.School, RoomName: cfg.RoomName,
+			SessionID: sessionID, SessionName: sessionName,
+			ExamID: examID, BatchID: auth.NewUUID(), Records: records,
+		}
+		body, err := json.Marshal(batch)
+		if err != nil {
+			return total, err
+		}
+		req, err := http.NewRequest(http.MethodPost, cfg.URL, bytes.NewReader(body))
+		if err != nil {
+			return total, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if cfg.Token != "" {
+			req.Header.Set("Authorization", "Bearer "+cfg.Token)
+			mac := hmac.New(sha256.New, []byte(cfg.Token))
+			mac.Write(body)
+			req.Header.Set("X-Signature", hex.EncodeToString(mac.Sum(nil)))
+		}
+		req.Header.Set("X-Room-Id", batch.RoomID)
+
+		client := &http.Client{Timeout: 30 * time.Second}
+		var failMsg string
+		resp, derr := client.Do(req)
+		if derr != nil {
+			failMsg = derr.Error()
+		} else {
+			respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+			resp.Body.Close()
+			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+				failMsg = fmt.Sprintf("中心返回 %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+			}
+		}
+		now := nowStr()
+		if failMsg != "" {
+			if len(failMsg) > 500 {
+				failMsg = failMsg[:500]
+			}
+			for _, id := range ids {
+				_, _ = s.db.Exec(`UPDATE submissions SET sync_error=? WHERE id=?`, failMsg, id)
+			}
+			_, _ = s.db.Exec(`INSERT INTO report_logs(kind, payload_id, count, status, error, created_at) VALUES('submissions',?,?,'failed',?,?)`,
+				batch.BatchID, len(ids), failMsg, now)
+			return total, errors.New("上报失败：" + failMsg)
 		}
 		for _, id := range ids {
-			_, _ = s.db.Exec(`UPDATE submissions SET sync_error=? WHERE id=?`, failMsg, id)
+			_, _ = s.db.Exec(`UPDATE submissions SET synced=1, sync_error='' WHERE id=?`, id)
 		}
-		_, _ = s.db.Exec(`INSERT INTO report_logs(kind, payload_id, count, status, error, created_at) VALUES('submissions',?,?,'failed',?,?)`,
-			batch.BatchID, len(ids), failMsg, now)
-		return 0, errors.New("上报失败：" + failMsg)
+		_, _ = s.db.Exec(`INSERT INTO report_logs(kind, payload_id, count, status, error, created_at) VALUES('submissions',?,?,'ok','',?)`,
+			batch.BatchID, len(ids), now)
+		total += len(ids)
 	}
-	for _, id := range ids {
-		_, _ = s.db.Exec(`UPDATE submissions SET synced=1, sync_error='' WHERE id=?`, id)
-	}
-	_, _ = s.db.Exec(`INSERT INTO report_logs(kind, payload_id, count, status, error, created_at) VALUES('submissions',?,?,'ok','',?)`,
-		batch.BatchID, len(ids), now)
-	return len(ids), nil
+	return total, nil
 }
 
 // DefaultReportURL 是数据中心默认上报地址。

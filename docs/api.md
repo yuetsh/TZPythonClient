@@ -98,9 +98,10 @@
 | GET | `/api/admin/exams` | 考试/试卷列表 |
 | POST | `/api/admin/exams` | 新建/保存试卷 `{id?, title, duration_min, room_id, paper}` |
 | GET/DELETE | `/api/admin/exams/{id}` | 详情 / 删除（已有提交时拒绝） |
-| POST | `/api/admin/exams/{id}/start` | 开考（同时仅允许一场 running） |
-| POST | `/api/admin/exams/{id}/end` | 结束考试（自动提交有草稿的未交卷学生） |
-| POST | `/api/admin/exams/{id}/extend` | `{"minutes"}` 延时 |
+| GET/POST | `/api/admin/sessions` | 考试场次列表 / 新建场次 `{exam_id, room_id, name, start_at, end_at, student_nos:[...]}`（同机房时间不可重叠，同一考生时间不可重叠，名单不能为空） |
+| GET/PUT/DELETE | `/api/admin/sessions/{id}` | 场次详情 / 修改 / 删除（有提交时拒绝） |
+| POST | `/api/admin/sessions/{id}/end` | 结束场次（自动提交有草稿的未交卷学生） |
+| POST | `/api/admin/sessions/{id}/extend` | `{"minutes"}` 延时 |
 | GET | `/api/admin/submissions?exam_id=&status=&q=` | 提交列表；`status` 可为 `pending`（待阅卷/运行中/AI 中）、`graded`、`unsubmitted`（未提交的名单学生） |
 | GET | `/api/admin/submissions/{id}` | 提交详情：答案、`paper`、`scores`、`runs` |
 | POST | `/api/admin/submissions/{id}/grade` | `{"question_id","score","comment"}` 人工评分 |
@@ -157,14 +158,17 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 - `after_grading`（默认）：仅推送 `grading_status='graded'` 的提交
 - `on_submit`：已提交即推送
 
-每次取最近一场有数据的考试，合成一批 POST JSON：
+按场次逐批上报：每次取出尚未同步数据中的一个场次（同一试卷的不同场次分开成批，兼容旧数据无场次时以 `exam_id` 作为场次键），合成一批 POST JSON，直到没有未同步记录：
 
 ```json
 {
   "room_id": "room-1",
   "school": "台州市第一职业技术学校",
   "room_name": "1号机房",
-  "teacher_name": "张老师",
+  "school": "台州市第一职业技术学校",
+  "room_name": "1号机房",
+  "session_id": "s_xxxx",
+  "session_name": "上午场",
   "exam_id": "e_xxxx",
   "batch_id": "uuid",
   "records": [
@@ -176,6 +180,8 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
       "name": "张三",
       "class_name": "计算机1班",
       "room_id": "1号机房",
+      "session_id": "s_xxxx",
+      "session_name": "上午场",
       "exam_id": "e_xxxx",
       "exam_title": "第一次模拟测试",
       "submitted_at": "2026-12-30T02:00:00Z",
@@ -205,7 +211,7 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 
 - 返回任意 2xx 视为成功，本程序将本批提交标记 `synced=1` 并写成功日志。
 - 非 2xx 或网络错误：记录 `sync_error` 与失败日志，提交保持未同步，下次定时任务（每 30 秒，`enabled=true` 时）或手动“立即上报”重试。
-- 中心端按 `(room_id, exam_id, exam_no)` 做 upsert，`client_uuid` 用于幂等去重。
+- 中心端按 `(room_id, session_id, exam_no)` 做 upsert，`client_uuid` 用于幂等去重；`session_id` 缺省时回退为 `exam_id`。
 - 失败时不会丢失本地数据；也可随时用“导出成绩 JSON/CSV”离线摆渡。
 
 ## 5. DeepSeek AI 阅卷请求

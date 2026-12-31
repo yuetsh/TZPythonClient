@@ -134,22 +134,32 @@ func (s *Service) LocalMachineOptions() LocalMachineOptions {
 	}
 	addSchool(out.School)
 
-	if rows, err := s.db.Query(`SELECT DISTINCT school FROM students WHERE school<>'' ORDER BY school`); err == nil {
-		for rows.Next() {
-			var sch string
-			if rows.Scan(&sch) == nil {
-				addSchool(sch)
+	// 已设置本机学校时，本机可选项只保留本校；仅首次配置（未设置学校）时才列出本机已有学校供选择。
+	if out.School == "" {
+		if rows, err := s.db.Query(`SELECT DISTINCT school FROM students WHERE school<>'' ORDER BY school`); err == nil {
+			for rows.Next() {
+				var sch string
+				if rows.Scan(&sch) == nil {
+					addSchool(sch)
+				}
 			}
+			rows.Close()
 		}
-		rows.Close()
 	}
 
-	rows, err := s.db.Query(`SELECT r.id, r.name, COALESCE((
+	roomsSQL := `SELECT r.id, r.name, COALESCE(NULLIF(r.school,''), (
 			SELECT st.school FROM students st
 			WHERE st.room_id = r.id AND st.school <> ''
 			GROUP BY st.school ORDER BY COUNT(*) DESC, st.school LIMIT 1
 		), '')
-		FROM rooms r ORDER BY r.sort_order, r.name`)
+		FROM rooms r`
+	var roomArgs []any
+	if out.School != "" {
+		roomsSQL += ` WHERE r.school = ? OR r.school = ''`
+		roomArgs = append(roomArgs, out.School)
+	}
+	roomsSQL += ` ORDER BY r.sort_order, r.name`
+	rows, err := s.db.Query(roomsSQL, roomArgs...)
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {
@@ -159,7 +169,9 @@ func (s *Service) LocalMachineOptions() LocalMachineOptions {
 			}
 			name = strings.TrimSpace(name)
 			school = strings.TrimSpace(school)
-			if id == out.RoomID && out.School != "" {
+			if out.School != "" {
+				school = out.School
+			} else if id == out.RoomID && out.School != "" {
 				school = out.School
 			}
 			out.Rooms = append(out.Rooms, DirectoryRoom{School: school, RoomName: name})

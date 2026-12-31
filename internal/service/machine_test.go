@@ -21,9 +21,9 @@ func TestLocalMachineOptions(t *testing.T) {
 	svc := New(db, dir, "test", nil)
 	now := nowStr()
 	stmts := []string{
-		`INSERT INTO rooms(id,name,created_at,updated_at) VALUES('r1','1号机房','` + now + `','` + now + `')`,
-		`INSERT INTO rooms(id,name,created_at,updated_at) VALUES('r2','2号机房','` + now + `','` + now + `')`,
-		`INSERT INTO rooms(id,name,created_at,updated_at) VALUES('r3','3号机房','` + now + `','` + now + `')`,
+		`INSERT INTO rooms(id,school,name,created_at,updated_at) VALUES('r1','甲校','1号机房','` + now + `','` + now + `')`,
+		`INSERT INTO rooms(id,school,name,created_at,updated_at) VALUES('r2','乙校','2号机房','` + now + `','` + now + `')`,
+		`INSERT INTO rooms(id,school,name,created_at,updated_at) VALUES('r3','丙校','3号机房','` + now + `','` + now + `')`,
 		`INSERT INTO students(exam_no,school,name,class_id,room_id,password_hash,updated_at) VALUES('S001','甲校','张三','','r1','x','` + now + `')`,
 		`INSERT INTO students(exam_no,school,name,class_id,room_id,password_hash,updated_at) VALUES('S002','甲校','李四','','r1','x','` + now + `')`,
 		`INSERT INTO students(exam_no,school,name,class_id,room_id,password_hash,updated_at) VALUES('S003','乙校','王五','','r1','x','` + now + `')`,
@@ -41,7 +41,7 @@ func TestLocalMachineOptions(t *testing.T) {
 	if got.School != "丙校" || got.RoomID != "r3" || got.RoomName != "3号机房" {
 		t.Fatalf("current = %+v", got)
 	}
-	wantSchools := []string{"丙校", "乙校", "甲校"}
+	wantSchools := []string{"丙校"}
 	if len(got.Schools) != len(wantSchools) {
 		t.Fatalf("schools = %v", got.Schools)
 	}
@@ -50,11 +50,7 @@ func TestLocalMachineOptions(t *testing.T) {
 			t.Fatalf("schools = %v", got.Schools)
 		}
 	}
-	roomSchool := map[string]string{}
-	for _, r := range got.Rooms {
-		roomSchool[r.RoomName] = r.School
-	}
-	if roomSchool["1号机房"] != "甲校" || roomSchool["2号机房"] != "乙校" || roomSchool["3号机房"] != "丙校" {
+	if len(got.Rooms) != 1 || got.Rooms[0].RoomName != "3号机房" || got.Rooms[0].School != "丙校" {
 		t.Fatalf("rooms = %+v", got.Rooms)
 	}
 }

@@ -579,6 +579,7 @@ draft ──(试卷校验通过)──▶ ready ──(教师点“开考”)─
 | POST | `/api/admin/uploads` | 上传题干图片（multipart，≤5 MB，png/jpg/gif/webp），返回 `/files/<32hex>.<ext>` |
 | GET | `/api/admin/exams` | 试卷/考试列表 |
 | POST | `/api/admin/exams` | 新建或保存试卷（仅 draft/ready 可编辑） |
+| POST | `/api/admin/exams/import` | 导入试卷文件（multipart：`.json` 或 `.zip`，zip 含 1 个 JSON 与图片；≤60 MB） |
 | GET/DELETE | `/api/admin/exams/{id}` | 详情 / 删除（已有提交时拒绝） |
 | POST | `/api/admin/exams/{id}/start` | 开考（同一时间只允许一场进行中） |
 | POST | `/api/admin/exams/{id}/end` | 结束考试（自动提交未交卷但有草稿的学生） |

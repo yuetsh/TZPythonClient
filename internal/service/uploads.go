@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"tzpython/internal/auth"
 )
@@ -50,6 +51,16 @@ func (s *Service) SaveUpload(filename string, data []byte) (string, error) {
 		return "", err
 	}
 	return "/files/" + name, nil
+}
+
+// deleteUploadByURL 删除本次导入已保存但最终未入库的图片（失败回滚用，尽力而为）。
+func (s *Service) deleteUploadByURL(url string) {
+	name := strings.TrimPrefix(url, "/files/")
+	if !uploadNameRe.MatchString(name) {
+		return
+	}
+	_, _ = s.db.Exec(`DELETE FROM uploads WHERE path=?`, "uploads/"+name)
+	_ = os.Remove(filepath.Join(s.dataDir, "uploads", name))
 }
 
 var _ = sql.ErrNoRows

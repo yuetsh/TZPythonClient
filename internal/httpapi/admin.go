@@ -410,6 +410,36 @@ func (s *Server) adminSaveExam(w http.ResponseWriter, r *http.Request) {
 	ok(w, e)
 }
 
+func (s *Server) adminImportExam(w http.ResponseWriter, r *http.Request) {
+	const maxSize = 60 << 20
+	r.Body = http.MaxBytesReader(w, r.Body, maxSize+2<<20)
+	if err := r.ParseMultipartForm(8 << 20); err != nil {
+		fail(w, http.StatusBadRequest, 40001, "试卷文件过大（最大 60 MB）或格式错误")
+		return
+	}
+	file, hdr, err := r.FormFile("file")
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, "请选择要导入的试卷文件")
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxSize+1))
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, "读取文件失败")
+		return
+	}
+	if len(data) > maxSize {
+		fail(w, http.StatusBadRequest, 40001, "试卷文件不能超过 60 MB")
+		return
+	}
+	e, err := s.svc.ImportExamFile(hdr.Filename, data, subjectOf(r))
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	ok(w, e)
+}
+
 func (s *Server) adminDeleteExam(w http.ResponseWriter, r *http.Request) {
 	if err := s.svc.DeleteExam(chi.URLParam(r, "id"), subjectOf(r)); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())

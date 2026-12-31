@@ -35,10 +35,17 @@ type Student struct {
 
 // ---------- 班级 ----------
 
-func (s *Service) ListClasses() ([]OrgItem, error) {
-	rows, err := s.db.Query(`SELECT c.id, c.name, c.sort_order, c.created_at, c.updated_at,
+func (s *Service) ListClasses(school ...string) ([]OrgItem, error) {
+	sqlStr := `SELECT c.id, c.name, c.sort_order, c.created_at, c.updated_at,
 		(SELECT COUNT(*) FROM students st WHERE st.class_id = c.id)
-		FROM classes c ORDER BY c.sort_order, c.name`)
+		FROM classes c`
+	var args []any
+	if len(school) > 0 && strings.TrimSpace(school[0]) != "" {
+		sqlStr += ` WHERE EXISTS (SELECT 1 FROM students st WHERE st.class_id = c.id AND st.school = ?)`
+		args = append(args, strings.TrimSpace(school[0]))
+	}
+	sqlStr += ` ORDER BY c.sort_order, c.name`
+	rows, err := s.db.Query(sqlStr, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -109,10 +116,17 @@ func (s *Service) DeleteClass(id string) error {
 
 // ---------- 机房 ----------
 
-func (s *Service) ListRooms() ([]OrgItem, error) {
-	rows, err := s.db.Query(`SELECT r.id, r.name, r.note, r.sort_order, r.created_at, r.updated_at,
+func (s *Service) ListRooms(school ...string) ([]OrgItem, error) {
+	sqlStr := `SELECT r.id, r.name, r.note, r.sort_order, r.created_at, r.updated_at,
 		(SELECT COUNT(*) FROM students st WHERE st.room_id = r.id)
-		FROM rooms r ORDER BY r.sort_order, r.name`)
+		FROM rooms r`
+	var args []any
+	if len(school) > 0 && strings.TrimSpace(school[0]) != "" {
+		sqlStr += ` WHERE EXISTS (SELECT 1 FROM students st WHERE st.room_id = r.id AND st.school = ?)`
+		args = append(args, strings.TrimSpace(school[0]))
+	}
+	sqlStr += ` ORDER BY r.sort_order, r.name`
+	rows, err := s.db.Query(sqlStr, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -257,13 +271,17 @@ func scanStudents(rows interface {
 	return out, nil
 }
 
-func (s *Service) ListStudents(q, classID, roomID string) ([]Student, error) {
+func (s *Service) ListStudents(q, school, classID, roomID string) ([]Student, error) {
 	sqlStr := studentSelect + ` WHERE 1=1`
 	var args []any
 	if q = strings.TrimSpace(q); q != "" {
 		sqlStr += ` AND (st.exam_no LIKE ? OR st.name LIKE ? OR st.school LIKE ?)`
 		like := "%" + q + "%"
 		args = append(args, like, like, like)
+	}
+	if school = strings.TrimSpace(school); school != "" {
+		sqlStr += ` AND st.school=?`
+		args = append(args, school)
 	}
 	if classID != "" {
 		sqlStr += ` AND st.class_id=?`

@@ -295,6 +295,7 @@
       </div>
       <div class="row" style="margin-bottom: 8px; flex-wrap: wrap">
         <n-input v-model:value="sessionFilter.q" placeholder="搜索姓名 / 准考证号" clearable style="width: 190px" />
+        <n-select v-model:value="sessionFilter.school" :options="sessionSchoolFilterOptions" style="width: 180px" @update:value="onSessionSchoolChange" />
         <n-select v-model:value="sessionFilter.class_id" :options="classFilterOptions" style="width: 150px" />
         <n-select v-model:value="sessionFilter.room_id" :options="sessionRoomFilterOptions" style="width: 150px" />
         <span style="flex: 1"></span>
@@ -348,7 +349,8 @@ const sessionModal = reactive<any>({
   show: false, saving: false, id: '', exam_id: '', examTitle: '', duration: 60,
   name: '', room_id: '', startDate: null as number | null, startTime: '', student_exam_nos: [] as string[],
 })
-const sessionFilter = reactive({ q: '', class_id: '', room_id: '' })
+const sessionFilter = reactive({ q: '', school: '', class_id: '', room_id: '' })
+const machineSchool = ref('')
 const sessionStartAt = computed(() => {
   if (!sessionModal.startDate || !sessionModal.startTime) return 0
   const m = /^(\d{1,2}):(\d{2})/.exec(String(sessionModal.startTime))
@@ -374,15 +376,39 @@ const sessionRoomOptions = computed(() => [
 ])
 const classFilterOptions = computed(() => [
   { label: '全部班级', value: '' },
-  ...classes.value.map((c) => ({ label: c.name, value: c.id })),
+  ...sessionClassFilterOptions.value,
 ])
 const sessionRoomFilterOptions = computed(() => [
   { label: '全部机房', value: '' },
-  ...rooms.value.map((r) => ({ label: r.name, value: r.id })),
+  ...sessionRoomOptionsScoped.value,
 ])
+const sessionSchoolFilterOptions = computed(() => {
+  const set = new Set<string>()
+  for (const st of students.value) {
+    const sch = (st.school || '').trim()
+    if (sch) set.add(sch)
+  }
+  if (machineSchool.value) set.add(machineSchool.value)
+  return [{ label: '全部学校', value: '' }, ...Array.from(set).map((sch) => ({ label: sch, value: sch }))]
+})
+const schoolScopedStudents = computed(() =>
+  sessionFilter.school ? students.value.filter((st) => (st.school || '').trim() === sessionFilter.school) : students.value,
+)
+const sessionClassFilterOptions = computed(() => {
+  const items = sessionFilter.school
+    ? classes.value.filter((c) => schoolScopedStudents.value.some((st) => st.class_id === c.id))
+    : classes.value
+  return items.map((c) => ({ label: c.name, value: c.id }))
+})
+const sessionRoomOptionsScoped = computed(() => {
+  const items = sessionFilter.school
+    ? rooms.value.filter((r) => schoolScopedStudents.value.some((st) => st.room_id === r.id))
+    : rooms.value
+  return items.map((r) => ({ label: r.name, value: r.id }))
+})
 const filteredSessionStudents = computed(() => {
   const q = (sessionFilter.q || '').trim().toLowerCase()
-  return students.value.filter((st) => {
+  return schoolScopedStudents.value.filter((st) => {
     if (sessionFilter.class_id && st.class_id !== sessionFilter.class_id) return false
     if (sessionFilter.room_id && st.room_id !== sessionFilter.room_id) return false
     if (q) {
@@ -439,18 +465,20 @@ function fmtRemain(sec: number) {
 
 async function load() {
   try {
-    const [es, rs, cs, sts, sss] = await Promise.all([
+    const [es, rs, cs, sts, sss, info] = await Promise.all([
       adminApi<any[]>('GET', '/api/admin/exams'),
       adminApi<any[]>('GET', '/api/admin/rooms'),
       adminApi<any[]>('GET', '/api/admin/classes'),
       adminApi<any[]>('GET', '/api/admin/students'),
       adminApi<any[]>('GET', '/api/admin/sessions'),
+      adminApi<any>('GET', '/api/admin/info'),
     ])
     exams.value = es
     rooms.value = rs
     classes.value = cs
     students.value = sts
     sessions.value = sss
+    machineSchool.value = (info.school || '').trim()
     error.value = ''
   } catch (e: any) {
     error.value = e.message || '加载失败'
@@ -726,6 +754,7 @@ async function onImportFile(ev: Event) {
 
 function openSessionModal(exam: any, sess?: any) {
   sessionFilter.q = ''
+  sessionFilter.school = defaultSessionSchool()
   sessionFilter.class_id = ''
   if (sess) {
     try {
@@ -764,6 +793,18 @@ function openSessionModal(exam: any, sess?: any) {
   sessionModal.student_exam_nos = []
   sessionFilter.room_id = exam.room_id || ''
   sessionModal.show = true
+}
+
+function onSessionSchoolChange() {
+  const validClass = classFilterOptions.value.some((o) => o.value === sessionFilter.class_id)
+  if (!validClass) sessionFilter.class_id = ''
+  const validRoom = sessionRoomFilterOptions.value.some((o) => o.value === sessionFilter.room_id)
+  if (!validRoom) sessionFilter.room_id = ''
+}
+
+function defaultSessionSchool() {
+  if (!machineSchool.value) return ''
+  return students.value.some((st) => (st.school || '').trim() === machineSchool.value) ? machineSchool.value : ''
 }
 
 function selectAllFilteredStudents() {

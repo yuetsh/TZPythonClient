@@ -61,6 +61,7 @@
       <!-- 筛选 -->
       <div class="toolbar" style="margin-top: 12px">
         <n-input v-model:value="q" placeholder="搜索学校 / 准考证号 / 姓名" style="width: 240px" @keyup.enter="loadStudents" />
+        <n-select v-model:value="filterSchool" :options="filterSchoolOptions" style="width: 180px" @change="onFilterSchoolChange" />
         <n-select v-model:value="filterClass" :options="filterClassOptions" style="width: 170px" @change="loadStudents" />
         <n-select v-model:value="filterRoom" :options="filterRoomOptions" style="width: 170px" @change="loadStudents" />
         <n-button size="small" @click="loadStudents">查询</n-button>
@@ -168,8 +169,12 @@ const students = ref<any[]>([])
 const classes = ref<any[]>([])
 const rooms = ref<any[]>([])
 const q = ref('')
+const filterSchool = ref('')
 const filterClass = ref('')
 const filterRoom = ref('')
+const schoolList = ref<string[]>([])
+const machineSchool = ref('')
+let schoolDefaultDone = false
 
 const showImport = ref(false)
 const uploadFiles = ref<UploadFileInfo[]>([])
@@ -187,6 +192,15 @@ const saving = ref(false)
 const editError = ref('')
 const editForm = reactive({ exam_no: '', school: '', name: '', class_id: '', room_id: '', status: 'active', isNew: true })
 
+const filterSchoolOptions = computed(() => {
+  const set = new Set<string>(schoolList.value)
+  if (machineSchool.value) set.add(machineSchool.value)
+  for (const st of students.value) {
+    const sch = (st.school || '').trim()
+    if (sch) set.add(sch)
+  }
+  return [{ label: '全部学校', value: '' }, ...Array.from(set).map((sch) => ({ label: sch, value: sch }))]
+})
 const filterClassOptions = computed(() => [
   { label: '全部班级', value: '' },
   ...classes.value.map((c) => ({ label: c.name, value: c.id })),
@@ -212,6 +226,7 @@ async function loadStudents() {
   try {
     const params = new URLSearchParams()
     if (q.value) params.set('q', q.value)
+    if (filterSchool.value) params.set('school', filterSchool.value)
     if (filterClass.value) params.set('class_id', filterClass.value)
     if (filterRoom.value) params.set('room_id', filterRoom.value)
     students.value = await adminApi<any[]>('GET', '/api/admin/students?' + params.toString())
@@ -223,16 +238,50 @@ async function loadStudents() {
 
 async function loadOrg() {
   try {
-    const [cs, rs] = await Promise.all([adminApi<any[]>('GET', '/api/admin/classes'), adminApi<any[]>('GET', '/api/admin/rooms')])
+    const params = new URLSearchParams()
+    if (filterSchool.value) params.set('school', filterSchool.value)
+    const suffix = params.toString() ? '?' + params.toString() : ''
+    const [cs, rs, opts] = await Promise.all([
+      adminApi<any[]>('GET', '/api/admin/classes' + suffix),
+      adminApi<any[]>('GET', '/api/admin/rooms' + suffix),
+      adminApi<any>('GET', '/api/admin/machine/options'),
+    ])
     classes.value = cs
     rooms.value = rs
+    if (opts) {
+      schoolList.value = Array.isArray(opts.schools) ? opts.schools : []
+      machineSchool.value = (opts.school || '').trim()
+    }
   } catch (e) {
     /* ignore */
   }
 }
 
+async function onFilterSchoolChange() {
+  filterClass.value = ''
+  filterRoom.value = ''
+  await loadOrg()
+  await loadStudents()
+}
+
 async function loadAll() {
-  await Promise.all([loadStudents(), loadOrg()])
+  await loadOrg()
+  if (!schoolDefaultDone) {
+    schoolDefaultDone = true
+    if (machineSchool.value && filterSchool.value !== machineSchool.value) {
+      filterSchool.value = machineSchool.value
+      await loadOrg()
+      await loadStudents()
+      if (!students.value.length) {
+        filterSchool.value = ''
+        await loadOrg()
+        await loadStudents()
+      }
+      return
+    }
+  }
+  await loadStudents()
+  await loadOrg()
 }
 
 function onUploadChange(options: { fileList: UploadFileInfo[] }) {

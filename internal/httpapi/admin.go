@@ -168,7 +168,7 @@ func (s *Server) adminClearData(w http.ResponseWriter, r *http.Request) {
 // ---------- 班级 / 机房 ----------
 
 func (s *Server) adminListClasses(w http.ResponseWriter, r *http.Request) {
-	list, err := s.svc.ListClasses()
+	list, err := s.svc.ListClasses(r.URL.Query().Get("school"))
 	if err != nil {
 		s.internalError(w, err)
 		return
@@ -217,7 +217,7 @@ func (s *Server) adminDeleteClass(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) adminListRooms(w http.ResponseWriter, r *http.Request) {
-	list, err := s.svc.ListRooms()
+	list, err := s.svc.ListRooms(r.URL.Query().Get("school"))
 	if err != nil {
 		s.internalError(w, err)
 		return
@@ -271,7 +271,7 @@ func (s *Server) adminDeleteRoom(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminListStudents(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	list, err := s.svc.ListStudents(q.Get("q"), q.Get("class_id"), q.Get("room_id"))
+	list, err := s.svc.ListStudents(q.Get("q"), q.Get("school"), q.Get("class_id"), q.Get("room_id"))
 	if err != nil {
 		s.internalError(w, err)
 		return

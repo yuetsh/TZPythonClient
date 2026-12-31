@@ -8,7 +8,7 @@
         <div class="actions">
           <n-button size="small" type="primary" @click="openAdd">新增学生</n-button>
           <n-button size="small" @click="openCenterModal">从数据中心拉取</n-button>
-          <n-button size="small" @click="showImport = !showImport">导入名单（CSV / JSON）</n-button>
+          <n-button size="small" @click="showImport = !showImport">导入名单（CSV / JSON / Excel）</n-button>
           <n-button size="small" type="error" secondary @click="openClearStudents">清空学生数据</n-button>
         </div>
       </div>
@@ -20,7 +20,7 @@
           :show-file-list="false"
           :file-list="uploadFiles"
           :disabled="importing"
-          accept=".csv,.json,text/csv,application/json"
+          accept=".csv,.json,.xlsx,text/csv,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
           @change="onUploadChange"
         >
           <n-upload-dragger>
@@ -109,7 +109,7 @@
 
       <template v-if="centerModal.netState === 'offline'">
         <div class="muted" style="font-size: 13px; line-height: 1.8; padding: 4px 0 10px">
-          当前未连接外网，已切换为本地名单上传模式。请选择本机名单文件（<b>.csv</b> 或 <b>.json</b>，≤ 10 MB）导入。
+          当前未连接外网，已切换为本地名单上传模式。请选择本机名单文件（<b>.csv</b>、<b>.json</b> 或 <b>.xlsx</b>，≤ 10 MB）导入。
         </div>
         <div class="row" style="gap: 12px; margin-bottom: 10px; align-items: center">
           <span class="muted" style="font-size: 13px">名单类型</span>
@@ -123,7 +123,7 @@
           :show-file-list="false"
           :file-list="centerUploadFiles"
           :disabled="centerModal.uploading"
-          accept=".csv,.json,text/csv,application/json"
+          accept=".csv,.json,.xlsx,text/csv,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
           @change="onCenterPickFile"
         >
           <n-upload-dragger>
@@ -138,7 +138,7 @@
               <div class="drop-icon">⇪</div>
               <div class="drop-main">
                 <div class="drop-title">点击选择本地{{ centerKindLabel }}文件，或将文件拖拽到这里</div>
-                <div class="drop-sub">支持 CSV / JSON，单个文件 ≤ 10 MB</div>
+                <div class="drop-sub">支持 CSV / JSON / Excel，单个文件 ≤ 10 MB</div>
               </div>
             </template>
           </n-upload-dragger>
@@ -460,13 +460,13 @@ async function loadAll() {
   await loadOrg()
 }
 
-// pickRosterFile 从 n-upload 的 change 事件中取出并校验名单文件（.csv / .json）。
+// pickRosterFile 从 n-upload 的 change 事件中取出并校验名单文件（.csv / .json / .xlsx）。
 function pickRosterFile(options: { fileList: UploadFileInfo[] }): { file: File; list: UploadFileInfo[] } | null {
   const last = options.fileList.length ? options.fileList[options.fileList.length - 1] : null
   const raw = last?.file || null
   if (!raw) return null
-  if (!/\.(csv|json)$/i.test(raw.name)) {
-    fb.warn('请选择 .csv 或 .json 文件')
+  if (!/\.(csv|json|xlsx)$/i.test(raw.name)) {
+    fb.warn('请选择 .csv、.json 或 .xlsx 文件')
     return null
   }
   return { file: raw, list: last ? [last] : [] }

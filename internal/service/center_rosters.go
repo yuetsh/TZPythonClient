@@ -167,8 +167,11 @@ func (s *Service) DownloadCenterRoster(id string) (filename string, data []byte,
 	if filename == "" {
 		ext := ".csv"
 		trimmed := strings.TrimSpace(string(data))
-		if strings.HasPrefix(trimmed, "[") {
+		switch {
+		case strings.HasPrefix(trimmed, "["):
 			ext = ".json"
+		case strings.HasPrefix(trimmed, "PK"):
+			ext = ".xlsx"
 		}
 		filename = "center-roster-" + id + ext
 	}

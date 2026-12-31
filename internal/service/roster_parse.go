@@ -13,16 +13,24 @@ import (
 	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
-// ParseRosterFile 按文件名与内容解析名单（CSV / JSON）为导入行。
+// ParseRosterFile 按文件名与内容解析名单（CSV / JSON / Excel）为导入行。
 // CSV 自动识别 UTF-8 / GBK 编码，支持按表头列名映射（学校/班级/姓名/准考证号/机房）；
 // 无表头时按旧格式 exam_no,name,class_name,room_id,password 解析。
 func ParseRosterFile(filename string, data []byte) ([]ImportRow, error) {
 	name := strings.ToLower(strings.TrimSpace(filename))
 	trimmed := bytes.TrimSpace(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}))
-	if strings.HasSuffix(name, ".json") || (len(trimmed) > 0 && trimmed[0] == '[') {
+	switch {
+	case strings.HasSuffix(name, ".json") || (len(trimmed) > 0 && trimmed[0] == '['):
 		return ParseStudentJSON(data)
+	case strings.HasSuffix(name, ".xlsx"):
+		records, err := parseXLSXRows(data)
+		if err != nil {
+			return nil, err
+		}
+		return parseRosterRecords(records)
+	default:
+		return parseCSVRoster(data)
 	}
-	return parseCSVRoster(data)
 }
 
 func parseCSVRoster(data []byte) ([]ImportRow, error) {
@@ -45,6 +53,10 @@ func parseCSVRoster(data []byte) ([]ImportRow, error) {
 		}
 		return nil, fmt.Errorf("CSV 解析失败: %v", err)
 	}
+	return parseRosterRecords(records)
+}
+
+func parseRosterRecords(records [][]string) ([]ImportRow, error) {
 	start := 0
 	cols := map[string]int{}
 	if len(records) > 0 {

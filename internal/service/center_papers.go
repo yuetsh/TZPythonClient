@@ -22,7 +22,7 @@ type CenterPaper struct {
 	CreatedAt string `json:"created_at"`
 }
 
-func (s *Service) centerPaperRequest(method, path string, timeout time.Duration) (*http.Response, error) {
+func (s *Service) centerRequest(method, path string, timeout time.Duration) (*http.Response, error) {
 	cfg := s.GetReportConfig()
 	reportURL := strings.TrimSpace(cfg.URL)
 	if reportURL == "" {
@@ -59,7 +59,7 @@ func centerRespMessage(body []byte) string {
 
 // PullCenterPapers 从数据中心拉取可用的试卷列表（公开只读接口）。
 func (s *Service) PullCenterPapers() ([]CenterPaper, error) {
-	resp, err := s.centerPaperRequest(http.MethodGet, "/api/papers", 10*time.Second)
+	resp, err := s.centerRequest(http.MethodGet, "/api/papers", 10*time.Second)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +113,7 @@ func (s *Service) ImportCenterPaper(id, actor string) (*Exam, error) {
 	if id == "" {
 		return nil, errors.New("请选择要拉取的试卷")
 	}
-	resp, err := s.centerPaperRequest(http.MethodGet, "/api/papers/"+url.PathEscape(id)+"/download", 60*time.Second)
+	resp, err := s.centerRequest(http.MethodGet, "/api/papers/"+url.PathEscape(id)+"/download", 60*time.Second)
 	if err != nil {
 		return nil, err
 	}

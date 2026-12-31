@@ -7,6 +7,7 @@
         <h3>学生名单 <span class="muted" style="font-weight: 400; font-size: 13px">共 {{ students.length }} 人</span></h3>
         <div class="actions">
           <n-button size="small" type="primary" @click="openAdd">新增学生</n-button>
+          <n-button size="small" @click="openCenterModal">从数据中心拉取</n-button>
           <n-button size="small" @click="showImport = !showImport">导入名单（CSV / JSON）</n-button>
           <n-button size="small" type="error" secondary @click="openClearStudents">清空学生数据</n-button>
         </div>
@@ -97,6 +98,57 @@
       </div>
     </div>
 
+    <!-- 从数据中心拉取学生名单 -->
+    <n-modal v-model:show="centerModal.show" preset="card" title="从数据中心拉取学生名单" :mask-closable="!centerModal.pullingId && !centerModal.uploading" style="max-width: 780px; width: calc(100% - 32px)">
+      <div class="row" style="margin-bottom: 10px; align-items: center; flex-wrap: wrap">
+        <span class="badge" :class="centerNetBadgeClass">{{ centerNetBadgeText }}</span>
+        <span style="flex: 1"></span>
+        <n-button size="small" :loading="centerModal.loading" :disabled="!!centerModal.pullingId || centerModal.uploading" @click="loadCenterRosters">刷新</n-button>
+      </div>
+      <n-alert v-if="centerModal.error" type="error" :bordered="false" style="margin-bottom: 12px">{{ centerModal.error }}</n-alert>
+
+      <template v-if="centerModal.netState === 'offline'">
+        <div class="muted" style="font-size: 13px; line-height: 1.8; padding: 8px 0 12px">
+          当前未连接外网，无法从数据中心拉取学生名单。可直接上传本地名单文件（<b>.csv</b> 或 <b>.json</b>，≤ 10 MB）导入本机。
+        </div>
+      </template>
+      <template v-else>
+        <div class="muted" style="font-size: 13px; margin-bottom: 10px">
+          名单由数据中心「学生名单库」统一维护，导入后学生不预先指定机房；没有外网时也可上传本地名单文件。
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>名称</th><th>文件名</th><th>大小</th><th>更新时间</th><th style="width: 100px">操作</th></tr></thead>
+            <tbody>
+              <tr v-for="r in centerModal.rosters" :key="r.id">
+                <td><strong>{{ r.title }}</strong></td>
+                <td class="muted break">{{ r.filename }}</td>
+                <td class="muted" style="white-space: nowrap">{{ fmtFileSize(r.size) }}</td>
+                <td class="muted" style="font-size: 12px; white-space: nowrap">{{ fmtDateTime(r.updated_at) }}</td>
+                <td>
+                  <n-button size="small" type="primary" :loading="centerModal.pullingId === r.id" :disabled="!!centerModal.pullingId || centerModal.uploading" @click="pullCenterRoster(r)">拉取</n-button>
+                </td>
+              </tr>
+              <tr v-if="centerModal.loading"><td colspan="5" class="empty">正在检测外网并拉取名单列表…</td></tr>
+              <tr v-else-if="centerModal.netState === 'failed'"><td colspan="5" class="empty">连接数据中心失败，可点击“刷新”重试，或直接上传本地名单文件</td></tr>
+              <tr v-else-if="centerModal.rosters.length === 0"><td colspan="5" class="empty">数据中心学生名单库暂无名单，可上传本地名单文件导入</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+
+      <div class="row" style="margin-top: 12px; align-items: center">
+        <n-checkbox v-model:checked="centerModal.replace" :disabled="!!centerModal.pullingId || centerModal.uploading">清空原有学生后再导入</n-checkbox>
+        <span class="muted" style="font-size: 12px">名单通常不含机房信息，导入后学生不预先指定机房</span>
+      </div>
+      <div class="row" style="justify-content: flex-end; margin-top: 14px; align-items: center">
+        <input ref="centerUploadInput" type="file" accept=".csv,.json,text/csv,application/json" style="display: none" @change="onCenterUploadFile" />
+        <n-button :loading="centerModal.uploading" :disabled="centerModal.loading || !!centerModal.pullingId || centerModal.uploading" @click="triggerCenterUpload">{{ centerModal.uploading ? '上传中…' : '上传本地名单' }}</n-button>
+        <span style="flex: 1"></span>
+        <n-button :disabled="!!centerModal.pullingId || centerModal.uploading" @click="centerModal.show = false">关闭</n-button>
+      </div>
+    </n-modal>
+
     <n-modal v-model:show="showClearStudents" preset="card" title="清空学生数据" style="max-width: 520px; width: calc(100% - 32px)">
       <n-alert type="error" :bordered="false" style="margin-bottom: 12px">
         此操作不可恢复！将清空全部学生名单、班级、机房及学生会话；试卷、提交成绩、上传图片、上报日志与配置会保留。
@@ -185,6 +237,36 @@ const importResult = ref<any>(null)
 const showClearStudents = ref(false)
 const clearStudentsConfirm = ref('')
 const clearStudentsBusy = ref(false)
+
+const centerModal = reactive({
+  show: false,
+  loading: false,
+  error: '',
+  netState: 'checking' as 'checking' | 'online' | 'offline' | 'failed',
+  rosters: [] as any[],
+  pullingId: '',
+  uploading: false,
+  replace: false,
+})
+const centerUploadInput = ref<HTMLInputElement | null>(null)
+const centerNetBadgeClass = computed(() => {
+  if (centerModal.netState === 'online') return 'ok'
+  if (centerModal.netState === 'offline' || centerModal.netState === 'failed') return 'err'
+  return 'info'
+})
+const centerNetBadgeText = computed(() => {
+  switch (centerModal.netState) {
+    case 'checking':
+      return '正在检测外网连接…'
+    case 'online':
+      return `已连接外网，数据中心共有 ${centerModal.rosters.length} 份学生名单可拉取`
+    case 'offline':
+      return '未连接外网，可上传本地名单文件导入'
+    case 'failed':
+      return '外网已连接，但拉取数据中心学生名单失败'
+  }
+  return ''
+})
 
 const showEdit = ref(false)
 const saving = ref(false)
@@ -322,6 +404,102 @@ async function startImport() {
 function openClearStudents() {
   clearStudentsConfirm.value = ''
   showClearStudents.value = true
+}
+
+async function openCenterModal() {
+  centerModal.show = true
+  centerModal.rosters = []
+  centerModal.error = ''
+  await loadCenterRosters()
+}
+
+async function loadCenterRosters() {
+  if (centerModal.loading) return
+  centerModal.loading = true
+  centerModal.error = ''
+  centerModal.netState = 'checking'
+  try {
+    let online = false
+    try {
+      const st = await adminApi<any>('GET', '/api/admin/network/status')
+      online = !!st.online
+    } catch (e: any) {
+      online = false
+    }
+    if (!online) {
+      centerModal.rosters = []
+      centerModal.netState = 'offline'
+      return
+    }
+    try {
+      const list = await adminApi<any[]>('GET', '/api/admin/students/center')
+      centerModal.rosters = Array.isArray(list) ? list : []
+      centerModal.netState = 'online'
+    } catch (e: any) {
+      centerModal.rosters = []
+      centerModal.netState = 'failed'
+      centerModal.error = e.message || '拉取数据中心学生名单失败'
+    }
+  } finally {
+    centerModal.loading = false
+  }
+}
+
+function rosterResultText(res: any) {
+  const n = Number(res && res.imported) || 0
+  const errCount = Array.isArray(res && res.errors) ? res.errors.length : 0
+  return `${n} 条` + (errCount ? `（${errCount} 条被跳过）` : '')
+}
+
+async function pullCenterRoster(r: any) {
+  if (centerModal.pullingId || centerModal.uploading) return
+  centerModal.pullingId = r.id
+  centerModal.error = ''
+  try {
+    const res = await adminApi<any>('POST', '/api/admin/students/import-center', { id: r.id, replace: centerModal.replace })
+    centerModal.show = false
+    await loadAll()
+    fb.ok(`已从数据中心导入「${r.title}」：成功导入 ${rosterResultText(res)}`)
+  } catch (e: any) {
+    centerModal.error = '拉取学生名单失败：' + (e.message || '未知错误')
+  } finally {
+    centerModal.pullingId = ''
+  }
+}
+
+function triggerCenterUpload() {
+  if (centerModal.uploading || centerModal.pullingId) return
+  if (centerUploadInput.value) {
+    centerUploadInput.value.value = ''
+    centerUploadInput.value.click()
+  }
+}
+
+async function onCenterUploadFile(ev: Event) {
+  const input = ev.target as HTMLInputElement
+  const f = input.files && input.files[0]
+  if (!f) return
+  if (!/\.(csv|json)$/i.test(f.name)) {
+    fb.warn('请选择 .csv 或 .json 文件')
+    input.value = ''
+    return
+  }
+  centerModal.uploading = true
+  centerModal.error = ''
+  try {
+    const fd = new FormData()
+    fd.append('file', f, f.name)
+    fd.append('replace', centerModal.replace ? '1' : '0')
+    const res = await adminApi<any>('POST', '/api/admin/students/import', fd)
+    centerModal.show = false
+    await loadAll()
+    fb.ok(`已上传本地名单「${f.name}」：成功导入 ${rosterResultText(res)}`)
+  } catch (e: any) {
+    centerModal.error = '上传本地名单失败：' + (e.message || '未知错误')
+  } finally {
+    centerModal.uploading = false
+    input.value = ''
+  }
 }
 
 async function doClearStudents() {

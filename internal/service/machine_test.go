@@ -34,7 +34,7 @@ func TestLocalMachineOptions(t *testing.T) {
 			t.Fatalf("setup: %v", err)
 		}
 	}
-	if err := svc.UpdateGeneralSettings("r3", "丙校", false, ""); err != nil {
+	if err := svc.UpdateGeneralSettings("r3", "丙校", ""); err != nil {
 		t.Fatal(err)
 	}
 	got := svc.LocalMachineOptions()
@@ -76,7 +76,7 @@ func TestReportInfoDefaultsUsesMachineSchool(t *testing.T) {
 			t.Fatalf("setup: %v", err)
 		}
 	}
-	if err := svc.UpdateGeneralSettings("r1", "本机设置学校", false, ""); err != nil {
+	if err := svc.UpdateGeneralSettings("r1", "本机设置学校", ""); err != nil {
 		t.Fatal(err)
 	}
 	school, room := svc.ReportInfoDefaults()

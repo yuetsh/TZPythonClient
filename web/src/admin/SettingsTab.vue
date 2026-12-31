@@ -32,10 +32,6 @@
         </div>
       </div>
       <div class="form-row">
-        <label>机房归属校验</label>
-        <div class="ctl"><n-checkbox v-model:checked="form.enforce_room">只允许名单中属于“本机房”的学生登录（名单中未填写机房的学生将被拒绝）</n-checkbox></div>
-      </div>
-      <div class="form-row">
         <label>Python 路径</label>
         <div class="ctl">
           <n-input v-model:value="form.python_path" placeholder="留空自动使用内嵌 Python 3.8（推荐）" />
@@ -200,7 +196,7 @@ const admins = ref<any[]>([])
 const batchText = ref('')
 const created = ref<any[]>([])
 const adminErr = ref<string[]>([])
-const form = reactive({ school: '', room_id: '', room_name: '', enforce_room: false, python_path: '' })
+const form = reactive({ school: '', room_id: '', room_name: '', python_path: '' })
 const pw = reactive({ old: '', n1: '', n2: '' })
 const busy = ref(false)
 const msg = ref('')
@@ -239,7 +235,6 @@ async function load() {
     form.school = s.school || ''
     form.room_id = s.room_id || ''
     form.room_name = (inf && inf.room_name) || (opts && opts.room_name) || ''
-    form.enforce_room = !!s.enforce_room
     form.python_path = s.python_path || ''
   } catch (e: any) {
     fb.error(e.message || '加载失败')

@@ -14,12 +14,11 @@ import (
 )
 
 const (
-	settingAI          = "ai_config"
-	settingReport      = "report_config"
-	settingRoomID      = "room_id"
-	settingSchool      = "school"
-	settingEnforceRoom = "enforce_room"
-	settingPythonPath  = "python_path"
+	settingAI         = "ai_config"
+	settingReport     = "report_config"
+	settingRoomID     = "room_id"
+	settingSchool     = "school"
+	settingPythonPath = "python_path"
 )
 
 // 时间统一用 UTC RFC3339 字符串存储，便于字符串比较和跨时区显示。
@@ -174,33 +173,24 @@ var errNotFound = errors.New("记录不存在")
 // ---------- 通用设置 ----------
 
 type GeneralSettings struct {
-	School      string `json:"school"`
-	RoomID      string `json:"room_id"`
-	EnforceRoom bool   `json:"enforce_room"`
-	PythonPath  string `json:"python_path"`
+	School     string `json:"school"`
+	RoomID     string `json:"room_id"`
+	PythonPath string `json:"python_path"`
 }
 
 func (s *Service) GetGeneralSettings() GeneralSettings {
 	var g GeneralSettings
 	g.School = s.getSettingRaw(settingSchool)
 	g.RoomID = s.getSettingRaw(settingRoomID)
-	g.EnforceRoom = s.getSettingRaw(settingEnforceRoom) == "1"
 	g.PythonPath = s.getSettingRaw(settingPythonPath)
 	return g
 }
 
-func (s *Service) UpdateGeneralSettings(roomID, school string, enforceRoom bool, pythonPath string) error {
+func (s *Service) UpdateGeneralSettings(roomID, school, pythonPath string) error {
 	if err := s.setSettingRaw(settingRoomID, strings.TrimSpace(roomID)); err != nil {
 		return err
 	}
 	if err := s.setSettingRaw(settingSchool, strings.TrimSpace(school)); err != nil {
-		return err
-	}
-	v := "0"
-	if enforceRoom {
-		v = "1"
-	}
-	if err := s.setSettingRaw(settingEnforceRoom, v); err != nil {
 		return err
 	}
 	return s.setSettingRaw(settingPythonPath, strings.TrimSpace(pythonPath))

@@ -8,7 +8,7 @@
     @update:show="onShowChange"
   >
     <div class="form-hint" style="margin-bottom: 12px; line-height: 1.7">
-      选择本机所在的学校和机房，用于机房归属校验、数据上报和名单归属。有网络时从数据中心下拉选择；没有网络时直接填写学校与机房名称。
+      选择本机所在的学校和机房，用于数据上报和考试归属。有网络时从数据中心下拉选择；没有网络时直接填写学校与机房名称。
     </div>
 
     <div class="row" style="align-items: center; flex-wrap: wrap; margin-bottom: 14px">
@@ -216,7 +216,6 @@ async function save() {
       school: sch,
       room_id: '',
       room_name: room,
-      enforce_room: !!s.enforce_room,
       python_path: s.python_path || '',
     })
     emit('saved')

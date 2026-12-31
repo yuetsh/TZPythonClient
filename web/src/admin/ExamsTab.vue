@@ -448,7 +448,8 @@ const filteredSessionStudents = computed(() => {
   const q = (sessionFilter.q || '').trim().toLowerCase()
   return schoolScopedStudents.value.filter((st) => {
     if (sessionFilter.class_id && st.class_id !== sessionFilter.class_id) return false
-    if (sessionFilter.room_id && st.room_id !== sessionFilter.room_id) return false
+    // 名单通常不含机房信息：未填写机房的学生不因机房筛选被排除
+    if (sessionFilter.room_id && st.room_id && st.room_id !== sessionFilter.room_id) return false
     if (q) {
       const hay = `${st.name || ''} ${st.exam_no || ''}`.toLowerCase()
       if (!hay.includes(q)) return false

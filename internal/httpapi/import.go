@@ -13,6 +13,16 @@ import (
 	"tzpython/internal/service"
 )
 
+// parseStudentFile 按文件名与内容解析学生名单（CSV / JSON）。
+func parseStudentFile(filename string, data []byte) ([]service.ImportRow, error) {
+	name := strings.ToLower(strings.TrimSpace(filename))
+	trimmed := bytes.TrimSpace(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}))
+	if strings.HasSuffix(name, ".json") || (len(trimmed) > 0 && trimmed[0] == '[') {
+		return service.ParseStudentJSON(data)
+	}
+	return parseCSVStudents(data)
+}
+
 // parseCSVStudents 解析 CSV 名单，自动识别 UTF-8 / GBK(Excel) 编码。
 // 支持按表头列名映射（学校/班级/姓名/准考证号/机房/密码，任意顺序）；
 // 无表头时按旧格式 exam_no,name,class_name,room_id,password 解析。

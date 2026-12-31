@@ -31,7 +31,7 @@ func TestReportInfoDefaults(t *testing.T) {
 			t.Fatalf("setup: %v", err)
 		}
 	}
-	if err := svc.UpdateGeneralSettings("r1", "", false, ""); err != nil {
+	if err := svc.UpdateGeneralSettings("r1", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	school, room := svc.ReportInfoDefaults()
@@ -70,7 +70,7 @@ func TestOrgSchoolIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := New(db, dir, "test", nil)
-	if err := svc.UpdateGeneralSettings("", "本校", false, ""); err != nil {
+	if err := svc.UpdateGeneralSettings("", "本校", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.CreateClass("本校班级"); err != nil {

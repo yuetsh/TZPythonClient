@@ -21,7 +21,7 @@
 
 | 方法 | 路径 | 请求体 | data |
 |---|---|---|---|
-| GET | `/api/student/students` | - | 公开（无需登录）：登录页姓名方块选项卡 `[{exam_no, name, class_name?, room_name?}]`，仅包含启用中的学生；开启机房归属校验时只返回本机房学生 |
+| GET | `/api/student/students` | - | 公开（无需登录）：登录页姓名方块选项卡 `[{exam_no, name, class_name?, room_name?}]`，仅包含启用中的学生；学生所属机房不影响登录选项 |
 | POST | `/api/student/login` | `{"name","exam_no"}`（校验所选姓名与准考证号一致，无需密码） | `{"name"}` |
 | POST | `/api/student/logout` | - | - |
 | GET | `/api/student/exam` | - | 考试状态、题目、本人草稿（见下） |
@@ -81,7 +81,7 @@
 | DELETE | `/api/admin/admins/{username}` | 删除教师账号（不能删除自己或最后一个管理员，删除后其会话失效） |
 | POST | `/api/admin/admins/reset-password` | `{username, password?}` 重置其他教师账号密码（留空自动生成），返回 `{username, password}`，其原有会话失效 |
 | GET | `/api/admin/info` | 服务概览（地址、Python 状态、统计、当前考试） |
-| GET/POST | `/api/admin/settings` | `{school, room_id, room_name?, enforce_room, python_path}`；`room_id` 为空且填了 `room_name` 时按名称查找或自动创建机房 |
+| GET/POST | `/api/admin/settings` | `{school, room_id, room_name?, python_path}`；`room_id` 为空且填了 `room_name` 时按名称查找或自动创建机房 |
 | POST | `/api/admin/settings/backup` | `{"path"}` |
 | GET | `/api/admin/machine/options` | 本机学校机房选项（来自学生名单与机房字典）及当前设置：`{schools, rooms:[{school, room_name}], school, room_id, room_name}`；机房所属学校优先取本机设置，否则按机房学生最多的学校推断 |
 | POST | `/api/admin/clear-data` | `{"confirm":"DELETE_ALL"}` 删除所有业务数据（班级/机房/学生/试卷/提交/成绩/上传图片/上报日志/学生会话，重置本机学校/本机房设置），保留管理员账号、AI/上报配置与 Python 路径；确认文本不符则返回 400 |
@@ -94,6 +94,8 @@
 | POST | `/api/admin/students` | `{exam_no, school, name, class_id, room_id, status}` |
 | DELETE | `/api/admin/students/{examNo}` | 删除学生 |
 | POST | `/api/admin/students/import` | multipart：`file`（CSV/JSON，≤10 MB）、`replace=1`，返回 `{imported, errors}` |
+| GET | `/api/admin/students/center` | 从数据中心拉取学生名单库列表（`GET {中心}/api/rosters`），返回 `[{id, title, filename, size, updated_at, created_at}]` |
+| POST | `/api/admin/students/import-center` | `{"id", "replace"?}`：从数据中心下载该名单（`GET {中心}/api/rosters/{id}/download`，`.csv` 或 `.json`）并走本机名单导入流程，返回 `{imported, errors, filename}` |
 | POST | `/api/admin/uploads` | multipart：`file`（png/jpg/gif/webp，≤5 MB）→ `{"url":"/files/<32hex>.<ext>"}` |
 | GET | `/api/admin/exams` | 考试/试卷列表 |
 | POST | `/api/admin/exams` | 新建/保存试卷 `{id?, title, duration_min, room_id, paper}` |
@@ -168,6 +170,8 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 ```
 
 `school` 直接保存学生所属学校；`class_name` 按名称匹配班级，不存在自动创建；`room_id` 可填机房名称或机房 ID，不存在自动创建；不填时导入后班级、机房为空，可在学生名单中再编辑补填。学生登录使用姓名 + 准考证号校验，不需要密码。
+
+**关于机房信息**：本地导入或从数据中心拉取的名单通常**不含机房信息**，学生导入后 `room_id` 为空，不预先指定机房；学生登录与场次考生筛选均不以机房归属拦截学生（场次按机房筛选时不会排除未填写机房的学生）。学生参加哪一场考试由场次考生名单决定。
 
 ## 4. 数据上报契约（本程序 → 外部中心）
 

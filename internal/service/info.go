@@ -21,7 +21,6 @@ type ServerInfo struct {
 	School          string   `json:"school"`
 	RoomID          string   `json:"room_id"`
 	RoomName        string   `json:"room_name"`
-	EnforceRoom     bool     `json:"enforce_room"`
 	CurrentExam     *Exam    `json:"current_exam"`
 	CurrentSession  *Session `json:"current_session"`
 	StudentCount    int      `json:"student_count"`
@@ -89,15 +88,14 @@ func localIPs() []string {
 func (s *Service) Info(appName string) ServerInfo {
 	gs := s.GetGeneralSettings()
 	info := ServerInfo{
-		AppName:     appName,
-		Version:     s.version,
-		Port:        s.port,
-		DataDir:     s.dataDir,
-		UploadsDir:  filepath.Join(s.dataDir, "uploads"),
-		IPs:         localIPs(),
-		School:      gs.School,
-		RoomID:      gs.RoomID,
-		EnforceRoom: gs.EnforceRoom,
+		AppName:    appName,
+		Version:    s.version,
+		Port:       s.port,
+		DataDir:    s.dataDir,
+		UploadsDir: filepath.Join(s.dataDir, "uploads"),
+		IPs:        localIPs(),
+		School:     gs.School,
+		RoomID:     gs.RoomID,
 	}
 	for _, ip := range info.IPs {
 		info.StudentURLs = append(info.StudentURLs, fmt.Sprintf("http://%s:%d", ip, s.port))

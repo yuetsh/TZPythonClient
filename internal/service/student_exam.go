@@ -53,19 +53,12 @@ type StudentLoginOption struct {
 }
 
 // StudentLoginOptions 返回学生登录页可选的姓名列表（仅启用中的学生）。
-// 若开启了机房归属校验，则只列出本机房学生，避免列出登录会被拒绝的学生。
 func (s *Service) StudentLoginOptions() []StudentLoginOption {
-	gs := s.GetGeneralSettings()
 	q := `SELECT st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,'')
 		FROM students st LEFT JOIN classes c ON c.id=st.class_id LEFT JOIN rooms r ON r.id=st.room_id
 		WHERE st.status='active'`
-	var args []any
-	if gs.EnforceRoom && strings.TrimSpace(gs.RoomID) != "" {
-		q += ` AND st.room_id=?`
-		args = append(args, strings.TrimSpace(gs.RoomID))
-	}
 	q += ` ORDER BY COALESCE(c.name,''), st.name, st.exam_no`
-	rows, err := s.db.Query(q, args...)
+	rows, err := s.db.Query(q)
 	if err != nil {
 		return []StudentLoginOption{}
 	}
@@ -97,11 +90,6 @@ func (s *Service) StudentLogin(examNo, name, ip string) (token, studentName stri
 		s.recordFail(uKey)
 		s.recordFail(iKey)
 		return "", "", errors.New("姓名或准考证号错误")
-	}
-	// 机房归属校验
-	gs := s.GetGeneralSettings()
-	if gs.EnforceRoom && gs.RoomID != "" && st.RoomID != gs.RoomID {
-		return "", "", errors.New("非本考场考生，无法登录")
 	}
 	s.clearFails(uKey)
 	s.clearFails(iKey)

@@ -41,7 +41,7 @@
 2. **程序题 AI 阅卷在教师机完成**：教师机直接调用 DeepSeek API，API Key 由教师在管理台自行填写（默认 `base_url=https://api.deepseek.com`，模型 `deepseek-chat`）；未配置 Key、教师机无法访问 DeepSeek 或调用失败时退回人工阅卷。
 3. **同一准考证号只允许一处在线**：再次登录时踢掉前一个会话，被踢会话的请求返回 401，前端提示“已在其他设备登录”。
 4. **每人每场只有一条提交记录，只能提交一次**：学生提交前需二次确认；提交后答案锁定，服务端拒绝再次提交或修改草稿。
-5. **教师机可编辑机房、班级等基础信息**：管理台提供“基础信息”页维护 `rooms`（机房）和 `classes`（班级）字典；导入名单最少只需准考证号、姓名，班级、机房可在导入后到学生名单补填；若名单中带了班级/机房列，则按名称自动匹配或创建；学生编辑、机房归属校验、考试归属都从这两个字典里选。
+5. **教师机可编辑机房、班级等基础信息**：管理台提供“基础信息”页维护 `rooms`（机房）和 `classes`（班级）字典；导入名单最少只需准考证号、姓名，班级、机房可在导入后到学生名单补填；若名单中带了班级/机房列，则按名称自动匹配或创建；学生编辑、考试归属等从这两个字典里选。
 
 ---
 
@@ -471,7 +471,6 @@ POST /api/student/login  {name, exam_no}
 1. 校验限速（同准考证号/IP 连续失败 5 次锁定 5 分钟）
 2. 查 `students`：不存在 / `disabled` / 姓名与准考证号不一致 → 失败
 3. （已取消密码校验）
-4. 机房归属校验：若配置开启且 `students.room_id != 当前配置 room_id` → 拒绝（提示“非本考场”）
 5. 生成随机会话，写 `sessions` + `Set-Cookie: sid=...; HttpOnly; SameSite=Lax; Path=/`
 6. 返回当前考试状态
 
@@ -565,7 +564,7 @@ draft ──(试卷校验通过)──▶ ready ──(教师点“开考”)─
 | DELETE | `/api/admin/admins/{username}` | 删除教师账号（不能删自己或最后一个管理员） |
 | POST | `/api/admin/admins/reset-password` | 重置教师账号密码 |
 | GET | `/api/admin/info` | 服务概览（访问地址、Python 状态、待阅卷数、当前考试） |
-| GET/POST | `/api/admin/settings` | 读取 / 保存本机学校、本机房、机房归属校验、Python 路径（`room_id` 为空时可传 `room_name` 自动查找/创建机房） |
+| GET/POST | `/api/admin/settings` | 读取 / 保存本机学校、本机房、Python 路径（`room_id` 为空时可传 `room_name` 自动查找/创建机房） |
 | GET | `/api/admin/machine/options` | 本机可选学校机房（学生名单 + 机房字典）及当前设置 |
 | POST | `/api/admin/settings/backup` | 立即备份数据库（`VACUUM INTO`） |
 | GET/POST | `/api/admin/classes` | 班级列表 / 新增班级 |
@@ -576,6 +575,8 @@ draft ──(试卷校验通过)──▶ ready ──(教师点“开考”)─
 | POST | `/api/admin/students` | 单个新增/修改学生 |
 | DELETE | `/api/admin/students/{examNo}` | 删除学生 |
 | POST | `/api/admin/students/import` | CSV/JSON 导入名单（multipart：`file`，`replace=1` 先清空） |
+| GET | `/api/admin/students/center` | 从数据中心拉取学生名单库列表（`GET {中心}/api/rosters`） |
+| POST | `/api/admin/students/import-center` | 从数据中心下载指定学生名单并导入（`{id, replace?}`） |
 | POST | `/api/admin/uploads` | 上传题干图片（multipart，≤5 MB，png/jpg/gif/webp），返回 `/files/<32hex>.<ext>` |
 | GET | `/api/admin/exams` | 试卷/考试列表 |
 | POST | `/api/admin/exams` | 新建或保存试卷（仅 draft/ready 可编辑） |

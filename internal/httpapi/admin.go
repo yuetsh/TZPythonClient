@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -85,11 +84,10 @@ func (s *Server) adminGetSettings(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminSaveSettings(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		School      string `json:"school"`
-		RoomID      string `json:"room_id"`
-		RoomName    string `json:"room_name"`
-		EnforceRoom bool   `json:"enforce_room"`
-		PythonPath  string `json:"python_path"`
+		School     string `json:"school"`
+		RoomID     string `json:"room_id"`
+		RoomName   string `json:"room_name"`
+		PythonPath string `json:"python_path"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
@@ -104,7 +102,7 @@ func (s *Server) adminSaveSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		roomID = id
 	}
-	if err := s.svc.UpdateGeneralSettings(roomID, in.School, in.EnforceRoom, in.PythonPath); err != nil {
+	if err := s.svc.UpdateGeneralSettings(roomID, in.School, in.PythonPath); err != nil {
 		s.internalError(w, err)
 		return
 	}
@@ -326,13 +324,7 @@ func (s *Server) adminImportStudents(w http.ResponseWriter, r *http.Request) {
 	}
 	replace := r.FormValue("replace") == "1" || r.FormValue("replace") == "true"
 	var rows []service.ImportRow
-	name := strings.ToLower(hdr.Filename)
-	trimmed := bytes.TrimSpace(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}))
-	if strings.HasSuffix(name, ".json") || (len(trimmed) > 0 && trimmed[0] == '[') {
-		rows, err = service.ParseStudentJSON(data)
-	} else {
-		rows, err = parseCSVStudents(data)
-	}
+	rows, err = parseStudentFile(hdr.Filename, data)
 	if err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
@@ -344,6 +336,43 @@ func (s *Server) adminImportStudents(w http.ResponseWriter, r *http.Request) {
 	}
 	s.svc.Audit(subjectOf(r), "students_import", "count="+strconv.Itoa(imported))
 	ok(w, map[string]any{"imported": imported, "errors": rowErrs})
+}
+
+func (s *Server) adminCenterRosters(w http.ResponseWriter, r *http.Request) {
+	list, err := s.svc.PullCenterRosters()
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	ok(w, list)
+}
+
+func (s *Server) adminImportCenterRoster(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ID      string `json:"id"`
+		Replace bool   `json:"replace"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	filename, data, err := s.svc.DownloadCenterRoster(in.ID)
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	rows, err := parseStudentFile(filename, data)
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	imported, rowErrs, err := s.svc.ImportStudents(rows, in.Replace)
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, "导入失败："+err.Error())
+		return
+	}
+	s.svc.Audit(subjectOf(r), "students_import_center", "count="+strconv.Itoa(imported))
+	ok(w, map[string]any{"imported": imported, "errors": rowErrs, "filename": filename})
 }
 
 func (s *Server) adminUpload(w http.ResponseWriter, r *http.Request) {

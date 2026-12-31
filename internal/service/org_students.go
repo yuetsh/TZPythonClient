@@ -13,6 +13,7 @@ import (
 // OrgItem 班级/机房字典项。
 type OrgItem struct {
 	ID           string `json:"id"`
+	School       string `json:"school,omitempty"`
 	Name         string `json:"name"`
 	Note         string `json:"note,omitempty"`
 	SortOrder    int    `json:"sort_order"`
@@ -35,14 +36,25 @@ type Student struct {
 
 // ---------- 班级 ----------
 
+func (s *Service) localSchool() string {
+	return strings.TrimSpace(s.GetGeneralSettings().School)
+}
+
+func (s *Service) orgSchoolFilter(school []string) string {
+	if len(school) > 0 && strings.TrimSpace(school[0]) != "" {
+		return strings.TrimSpace(school[0])
+	}
+	return s.localSchool()
+}
+
 func (s *Service) ListClasses(school ...string) ([]OrgItem, error) {
-	sqlStr := `SELECT c.id, c.name, c.sort_order, c.created_at, c.updated_at,
+	sqlStr := `SELECT c.id, c.school, c.name, c.sort_order, c.created_at, c.updated_at,
 		(SELECT COUNT(*) FROM students st WHERE st.class_id = c.id)
 		FROM classes c`
 	var args []any
-	if len(school) > 0 && strings.TrimSpace(school[0]) != "" {
-		sqlStr += ` WHERE EXISTS (SELECT 1 FROM students st WHERE st.class_id = c.id AND st.school = ?)`
-		args = append(args, strings.TrimSpace(school[0]))
+	if sch := s.orgSchoolFilter(school); sch != "" {
+		sqlStr += ` WHERE c.school = ?`
+		args = append(args, sch)
 	}
 	sqlStr += ` ORDER BY c.sort_order, c.name`
 	rows, err := s.db.Query(sqlStr, args...)
@@ -53,7 +65,7 @@ func (s *Service) ListClasses(school ...string) ([]OrgItem, error) {
 	out := []OrgItem{}
 	for rows.Next() {
 		var it OrgItem
-		if err := rows.Scan(&it.ID, &it.Name, &it.SortOrder, &it.CreatedAt, &it.UpdatedAt, &it.StudentCount); err != nil {
+		if err := rows.Scan(&it.ID, &it.School, &it.Name, &it.SortOrder, &it.CreatedAt, &it.UpdatedAt, &it.StudentCount); err != nil {
 			return nil, err
 		}
 		out = append(out, it)
@@ -67,8 +79,8 @@ func (s *Service) CreateClass(name string) (OrgItem, error) {
 		return OrgItem{}, errors.New("班级名称不能为空")
 	}
 	now := nowStr()
-	it := OrgItem{ID: "c_" + auth.RandomToken(6), Name: name, CreatedAt: now, UpdatedAt: now}
-	_, err := s.db.Exec(`INSERT INTO classes(id, name, sort_order, created_at, updated_at) VALUES(?,?,?,?,?)`, it.ID, it.Name, 0, now, now)
+	it := OrgItem{ID: "c_" + auth.RandomToken(6), School: s.localSchool(), Name: name, CreatedAt: now, UpdatedAt: now}
+	_, err := s.db.Exec(`INSERT INTO classes(id, school, name, sort_order, created_at, updated_at) VALUES(?,?,?,?,?,?)`, it.ID, it.School, it.Name, 0, now, now)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			return OrgItem{}, errors.New("班级名称已存在")
@@ -117,13 +129,13 @@ func (s *Service) DeleteClass(id string) error {
 // ---------- 机房 ----------
 
 func (s *Service) ListRooms(school ...string) ([]OrgItem, error) {
-	sqlStr := `SELECT r.id, r.name, r.note, r.sort_order, r.created_at, r.updated_at,
+	sqlStr := `SELECT r.id, r.school, r.name, r.note, r.sort_order, r.created_at, r.updated_at,
 		(SELECT COUNT(*) FROM students st WHERE st.room_id = r.id)
 		FROM rooms r`
 	var args []any
-	if len(school) > 0 && strings.TrimSpace(school[0]) != "" {
-		sqlStr += ` WHERE EXISTS (SELECT 1 FROM students st WHERE st.room_id = r.id AND st.school = ?)`
-		args = append(args, strings.TrimSpace(school[0]))
+	if sch := s.orgSchoolFilter(school); sch != "" {
+		sqlStr += ` WHERE r.school = ?`
+		args = append(args, sch)
 	}
 	sqlStr += ` ORDER BY r.sort_order, r.name`
 	rows, err := s.db.Query(sqlStr, args...)
@@ -134,7 +146,7 @@ func (s *Service) ListRooms(school ...string) ([]OrgItem, error) {
 	out := []OrgItem{}
 	for rows.Next() {
 		var it OrgItem
-		if err := rows.Scan(&it.ID, &it.Name, &it.Note, &it.SortOrder, &it.CreatedAt, &it.UpdatedAt, &it.StudentCount); err != nil {
+		if err := rows.Scan(&it.ID, &it.School, &it.Name, &it.Note, &it.SortOrder, &it.CreatedAt, &it.UpdatedAt, &it.StudentCount); err != nil {
 			return nil, err
 		}
 		out = append(out, it)
@@ -148,9 +160,9 @@ func (s *Service) CreateRoom(name, note string) (OrgItem, error) {
 		return OrgItem{}, errors.New("机房名称不能为空")
 	}
 	now := nowStr()
-	it := OrgItem{ID: "r_" + auth.RandomToken(6), Name: name, Note: strings.TrimSpace(note), CreatedAt: now, UpdatedAt: now}
-	_, err := s.db.Exec(`INSERT INTO rooms(id, name, note, sort_order, created_at, updated_at) VALUES(?,?,?,?,?,?)`,
-		it.ID, it.Name, it.Note, 0, now, now)
+	it := OrgItem{ID: "r_" + auth.RandomToken(6), School: s.localSchool(), Name: name, Note: strings.TrimSpace(note), CreatedAt: now, UpdatedAt: now}
+	_, err := s.db.Exec(`INSERT INTO rooms(id, school, name, note, sort_order, created_at, updated_at) VALUES(?,?,?,?,?,?,?)`,
+		it.ID, it.School, it.Name, it.Note, 0, now, now)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			return OrgItem{}, errors.New("机房名称已存在")
@@ -209,14 +221,15 @@ func (s *Service) resolveClassByName(name string) (id string, err error) {
 	if name == "" {
 		return "", nil
 	}
-	err = s.db.QueryRow(`SELECT id FROM classes WHERE name=?`, name).Scan(&id)
+	sch := s.localSchool()
+	err = s.db.QueryRow(`SELECT id FROM classes WHERE name=? AND school=?`, name, sch).Scan(&id)
 	if err == nil {
 		return id, nil
 	}
 	it, err := s.CreateClass(name)
 	if err != nil {
 		// 并发或已存在则再查一次
-		if e2 := s.db.QueryRow(`SELECT id FROM classes WHERE name=?`, name).Scan(&id); e2 == nil {
+		if e2 := s.db.QueryRow(`SELECT id FROM classes WHERE name=? AND school=?`, name, sch).Scan(&id); e2 == nil {
 			return id, nil
 		}
 		return "", err
@@ -224,24 +237,28 @@ func (s *Service) resolveClassByName(name string) (id string, err error) {
 	return it.ID, nil
 }
 
-// ResolveRoom 按 ID 或名称查找机房，不存在则按名称创建，返回机房 ID。
-func (s *Service) ResolveRoom(v string) (string, error) {
-	return s.resolveRoomByNameOrID(v)
+// ResolveRoom 按 ID 或名称查找机房（默认本机学校），不存在则按名称创建，返回机房 ID。
+func (s *Service) ResolveRoom(v string, school ...string) (string, error) {
+	return s.resolveRoomByNameOrID(v, s.orgSchoolFilter(school))
 }
 
 // resolveRoomByNameOrID 按 ID 或名称查找机房，不存在则按名称创建。
-func (s *Service) resolveRoomByNameOrID(v string) (id string, err error) {
+func (s *Service) resolveRoomByNameOrID(v, sch string) (id string, err error) {
 	v = strings.TrimSpace(v)
 	if v == "" {
 		return "", nil
 	}
-	err = s.db.QueryRow(`SELECT id FROM rooms WHERE id=? OR name=?`, v, v).Scan(&id)
+	if sch != "" {
+		err = s.db.QueryRow(`SELECT id FROM rooms WHERE id=? OR (name=? AND school=?)`, v, v, sch).Scan(&id)
+	} else {
+		err = s.db.QueryRow(`SELECT id FROM rooms WHERE id=? OR name=?`, v, v).Scan(&id)
+	}
 	if err == nil {
 		return id, nil
 	}
 	it, err := s.CreateRoom(v, "")
 	if err != nil {
-		if e2 := s.db.QueryRow(`SELECT id FROM rooms WHERE id=? OR name=?`, v, v).Scan(&id); e2 == nil {
+		if e2 := s.db.QueryRow(`SELECT id FROM rooms WHERE id=? OR (name=? AND school=?)`, v, v, sch).Scan(&id); e2 == nil {
 			return id, nil
 		}
 		return "", err
@@ -329,6 +346,9 @@ func (s *Service) SaveStudent(in StudentInput) error {
 	if in.ExamNo == "" || in.Name == "" {
 		return errors.New("准考证号和姓名不能为空")
 	}
+	if in.School == "" {
+		in.School = s.localSchool()
+	}
 	if in.Status == "" {
 		in.Status = "active"
 	}
@@ -389,6 +409,7 @@ func (s *Service) ImportStudents(rows []ImportRow, replace bool) (imported int, 
 	if len(rows) == 0 {
 		return 0, nil, errors.New("没有可导入的数据")
 	}
+	localSchool := s.localSchool()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, nil, err
@@ -411,16 +432,19 @@ func (s *Service) ImportStudents(rows []ImportRow, replace bool) (imported int, 
 		r.ExamNo = strings.TrimSpace(r.ExamNo)
 		r.School = strings.TrimSpace(r.School)
 		r.Name = strings.TrimSpace(r.Name)
+		if r.School == "" {
+			r.School = localSchool
+		}
 		if r.ExamNo == "" || r.Name == "" {
 			errs = append(errs, fmt.Sprintf("第 %d 行：准考证号或姓名为空，已跳过", i+1))
 			continue
 		}
-		classID, e := s.resolveClassByNameTx(tx, r.ClassName)
+		classID, e := s.resolveClassByNameTx(tx, r.School, r.ClassName)
 		if e != nil {
 			errs = append(errs, fmt.Sprintf("第 %d 行：班级处理失败: %v", i+1, e))
 			continue
 		}
-		roomID, e := s.resolveRoomTx(tx, r.RoomID)
+		roomID, e := s.resolveRoomTx(tx, r.School, r.RoomID)
 		if e != nil {
 			errs = append(errs, fmt.Sprintf("第 %d 行：机房处理失败: %v", i+1, e))
 			continue
@@ -441,35 +465,35 @@ func (s *Service) ImportStudents(rows []ImportRow, replace bool) (imported int, 
 	return
 }
 
-func (s *Service) resolveClassByNameTx(tx *sql.Tx, name string) (string, error) {
+func (s *Service) resolveClassByNameTx(tx *sql.Tx, sch, name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", nil
 	}
 	var id string
-	if err := tx.QueryRow(`SELECT id FROM classes WHERE name=?`, name).Scan(&id); err == nil {
+	if err := tx.QueryRow(`SELECT id FROM classes WHERE school=? AND name=?`, sch, name).Scan(&id); err == nil {
 		return id, nil
 	}
 	id = "c_" + auth.RandomToken(6)
 	now := nowStr()
-	if _, err := tx.Exec(`INSERT INTO classes(id, name, sort_order, created_at, updated_at) VALUES(?,?,0,?,?)`, id, name, now, now); err != nil {
+	if _, err := tx.Exec(`INSERT INTO classes(id, school, name, sort_order, created_at, updated_at) VALUES(?,?,?,0,?,?)`, id, sch, name, now, now); err != nil {
 		return "", err
 	}
 	return id, nil
 }
 
-func (s *Service) resolveRoomTx(tx *sql.Tx, v string) (string, error) {
+func (s *Service) resolveRoomTx(tx *sql.Tx, sch, v string) (string, error) {
 	v = strings.TrimSpace(v)
 	if v == "" {
 		return "", nil
 	}
 	var id string
-	if err := tx.QueryRow(`SELECT id FROM rooms WHERE id=? OR name=?`, v, v).Scan(&id); err == nil {
+	if err := tx.QueryRow(`SELECT id FROM rooms WHERE id=? OR (name=? AND school=?)`, v, v, sch).Scan(&id); err == nil {
 		return id, nil
 	}
 	id = "r_" + auth.RandomToken(6)
 	now := nowStr()
-	if _, err := tx.Exec(`INSERT INTO rooms(id, name, note, sort_order, created_at, updated_at) VALUES(?,?,'',0,?,?)`, id, v, now, now); err != nil {
+	if _, err := tx.Exec(`INSERT INTO rooms(id, school, name, note, sort_order, created_at, updated_at) VALUES(?,?,?,'',0,?,?)`, id, sch, v, now, now); err != nil {
 		return "", err
 	}
 	return id, nil

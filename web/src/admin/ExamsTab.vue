@@ -384,18 +384,8 @@ const sessionRoomFilterOptions = computed(() => [
 const schoolScopedStudents = computed(() =>
   sessionFilter.school ? students.value.filter((st) => (st.school || '').trim() === sessionFilter.school) : students.value,
 )
-const sessionClassFilterOptions = computed(() => {
-  const items = sessionFilter.school
-    ? classes.value.filter((c) => schoolScopedStudents.value.some((st) => st.class_id === c.id))
-    : classes.value
-  return items.map((c) => ({ label: c.name, value: c.id }))
-})
-const sessionRoomOptionsScoped = computed(() => {
-  const items = sessionFilter.school
-    ? rooms.value.filter((r) => schoolScopedStudents.value.some((st) => st.room_id === r.id))
-    : rooms.value
-  return items.map((r) => ({ label: r.name, value: r.id }))
-})
+const sessionClassFilterOptions = computed(() => classes.value.map((c) => ({ label: c.name, value: c.id })))
+const sessionRoomOptionsScoped = computed(() => rooms.value.map((r) => ({ label: r.name, value: r.id })))
 const filteredSessionStudents = computed(() => {
   const q = (sessionFilter.q || '').trim().toLowerCase()
   return schoolScopedStudents.value.filter((st) => {

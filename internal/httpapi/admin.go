@@ -97,7 +97,7 @@ func (s *Server) adminSaveSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	roomID := strings.TrimSpace(in.RoomID)
 	if roomID == "" && strings.TrimSpace(in.RoomName) != "" {
-		id, err := s.svc.ResolveRoom(in.RoomName)
+		id, err := s.svc.ResolveRoom(in.RoomName, in.School)
 		if err != nil {
 			fail(w, http.StatusBadRequest, 40001, "保存本机房失败："+err.Error())
 			return

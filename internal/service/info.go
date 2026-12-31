@@ -110,8 +110,13 @@ func (s *Service) Info(appName string) ServerInfo {
 		info.PythonOK = true
 	}
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM students`).Scan(&info.StudentCount)
-	_ = s.db.QueryRow(`SELECT COUNT(*) FROM classes`).Scan(&info.ClassCount)
-	_ = s.db.QueryRow(`SELECT COUNT(*) FROM rooms`).Scan(&info.RoomCount)
+	if gs.School != "" {
+		_ = s.db.QueryRow(`SELECT COUNT(*) FROM classes WHERE school=?`, gs.School).Scan(&info.ClassCount)
+		_ = s.db.QueryRow(`SELECT COUNT(*) FROM rooms WHERE school=?`, gs.School).Scan(&info.RoomCount)
+	} else {
+		_ = s.db.QueryRow(`SELECT COUNT(*) FROM classes`).Scan(&info.ClassCount)
+		_ = s.db.QueryRow(`SELECT COUNT(*) FROM rooms`).Scan(&info.RoomCount)
+	}
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM exams`).Scan(&info.ExamCount)
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM submissions WHERE status='submitted'`).Scan(&info.SubmissionCount)
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM submission_scores WHERE status IN ('pending_grade','ai_suggested','ai_pending','pending_run')`).Scan(&info.PendingGrade)

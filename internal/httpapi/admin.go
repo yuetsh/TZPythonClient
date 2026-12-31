@@ -624,7 +624,7 @@ func (s *Server) adminReportDirectory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) adminReportPush(w http.ResponseWriter, r *http.Request) {
-	n, err := s.svc.PushNow(true)
+	n, err := s.svc.PushNow()
 	if err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return

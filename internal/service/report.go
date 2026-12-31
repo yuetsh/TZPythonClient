@@ -55,8 +55,8 @@ type ReportBatch struct {
 	School   string         `json:"school,omitempty"`
 	RoomName string         `json:"room_name,omitempty"`
 	ExamID   string         `json:"exam_id"`
-	BatchID     string         `json:"batch_id"`
-	Records     []ReportRecord `json:"records"`
+	BatchID  string         `json:"batch_id"`
+	Records  []ReportRecord `json:"records"`
 }
 
 func (s *Service) reportRoomID(cfg ReportConfig) string {
@@ -154,7 +154,7 @@ func (s *Service) reportScores(subID int64) []ReportScore {
 }
 
 // PushNow 把符合条件且未上报的提交推送到外部中心。返回推送条数。
-func (s *Service) PushNow(manual bool) (int, error) {
+func (s *Service) PushNow() (int, error) {
 	if !pushMu.TryLock() {
 		return 0, errors.New("正在上报中，请稍候")
 	}
@@ -234,16 +234,6 @@ func (s *Service) PushNow(manual bool) (int, error) {
 	return len(ids), nil
 }
 
-func (s *Service) autoReport() {
-	cfg := s.GetReportConfig()
-	if !cfg.Enabled || strings.TrimSpace(cfg.URL) == "" {
-		return
-	}
-	if _, err := s.PushNow(false); err != nil {
-		s.logf("自动上报失败: %v", err)
-	}
-}
-
 // DefaultReportURL 是数据中心默认上报地址。
 const DefaultReportURL = "https://tzpython.xuyue.cc/api/report"
 
@@ -263,4 +253,3 @@ func centerBaseURL(reportURL string) (string, error) {
 	u.Fragment = ""
 	return strings.TrimRight(u.String(), "/"), nil
 }
-

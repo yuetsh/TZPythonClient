@@ -40,7 +40,7 @@ func TestReportInfoDefaults(t *testing.T) {
 	}
 
 	// 配置为空时保存自动补齐
-	cfg := ReportConfig{Enabled: true, URL: "https://example.com/api/report"}
+	cfg := ReportConfig{URL: "https://example.com/api/report"}
 	if err := svc.SaveReportConfig(cfg, "teacher01"); err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestReportInfoDefaults(t *testing.T) {
 		t.Fatalf("saved = %+v", saved)
 	}
 	// 已填写的值不被覆盖
-	cfg2 := ReportConfig{Enabled: true, URL: "https://example.com/api/report", School: "指定学校", RoomName: "指定机房"}
+	cfg2 := ReportConfig{URL: "https://example.com/api/report", School: "指定学校", RoomName: "指定机房"}
 	if err := svc.SaveReportConfig(cfg2, "teacher01"); err != nil {
 		t.Fatal(err)
 	}

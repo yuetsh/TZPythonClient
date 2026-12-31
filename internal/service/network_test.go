@@ -29,7 +29,7 @@ func TestCheckNetwork(t *testing.T) {
 	if err := svc.SaveAIConfig(AIInput{Enabled: true, APIKey: "k", BaseURL: srv.URL}, "admin"); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SaveReportConfig(ReportConfig{Enabled: true, URL: srv.URL + "/api/report", School: "s", RoomName: "r"}, "admin"); err != nil {
+	if err := svc.SaveReportConfig(ReportConfig{URL: srv.URL + "/api/report", School: "s", RoomName: "r"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	st := svc.CheckNetwork()

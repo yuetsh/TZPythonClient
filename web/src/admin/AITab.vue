@@ -42,10 +42,6 @@
     <div class="panel">
       <h3>数据上报（外部中心）</h3>
       <div class="form-row">
-        <label>自动定时上报</label>
-        <div class="ctl"><n-checkbox v-model:checked="reportForm.enabled">启用（每 30 秒尝试上报一次未同步数据）</n-checkbox></div>
-      </div>
-      <div class="form-row">
         <label>学校名称</label>
         <div class="ctl" style="max-width: 420px">
           <n-input v-model:value="reportForm.school" placeholder="例如：台州市第一职业技术学校" />
@@ -133,7 +129,7 @@ const aiMsgOk = ref(true)
 const aiForm = reactive({ enabled: false, api_key: '', base_url: 'https://api.deepseek.com', model: 'deepseek-chat', timeout_ms: 30000, max_concurrency: 2, auto_apply: false })
 
 const defaultReportURL = 'https://tzpython.xuyue.cc/api/report'
-const reportForm = reactive({ enabled: false, url: defaultReportURL, token: '', mode: 'after_grading', room_id: '', school: '', room_name: '' })
+const reportForm = reactive({ url: defaultReportURL, token: '', mode: 'after_grading', room_id: '', school: '', room_name: '' })
 const reportModeOptions = [
   { label: '阅卷完成后上报（推荐，成绩完整）', value: 'after_grading' },
   { label: '提交即上报', value: 'on_submit' },
@@ -226,7 +222,6 @@ async function clearKey() {
 async function loadReport() {
   try {
     const c = await adminApi<any>('GET', '/api/admin/report/config')
-    reportForm.enabled = !!c.enabled
     reportForm.url = defaultReportURL
     reportForm.token = c.token || ''
     reportForm.mode = c.mode || 'after_grading'
@@ -243,7 +238,6 @@ async function saveReport() {
   reportMsg.value = ''
   try {
     const c = await adminApi<any>('POST', '/api/admin/report/config', { ...reportForm, token: '' })
-    reportForm.enabled = !!c.enabled
     reportForm.url = defaultReportURL
     reportForm.token = c.token || ''
     reportForm.mode = c.mode || 'after_grading'

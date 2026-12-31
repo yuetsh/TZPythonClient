@@ -263,10 +263,9 @@ func (s *Service) GetSubmissionDetail(id int64) (*SubmissionDetail, error) {
 // ---------- 上报配置 ----------
 
 type ReportConfig struct {
-	Enabled     bool   `json:"enabled"`
-	URL         string `json:"url"`
-	Token       string `json:"token"`
-	Mode        string `json:"mode"` // after_grading / on_submit
+	URL      string `json:"url"`
+	Token    string `json:"token"`
+	Mode     string `json:"mode"` // after_grading / on_submit
 	RoomID   string `json:"room_id"`
 	School   string `json:"school"`
 	RoomName string `json:"room_name"`
@@ -356,7 +355,7 @@ func (s *Service) SaveReportConfig(c ReportConfig, actor string) error {
 	if err := s.setJSON(settingReport, c); err != nil {
 		return err
 	}
-	s.Audit(actor, "report_config_save", fmt.Sprintf("enabled=%v mode=%s url=%s", c.Enabled, c.Mode, c.URL))
+	s.Audit(actor, "report_config_save", fmt.Sprintf("mode=%s url=%s", c.Mode, c.URL))
 	return nil
 }
 

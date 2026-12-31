@@ -100,7 +100,7 @@ func (s *Service) PythonPath() (string, error) {
 	return s.pyPath, s.pyErr
 }
 
-// Start 启动后台 worker：程序运行队列、AI 阅卷队列、考试超时检查、自动上报。
+// Start 启动后台 worker：程序运行队列、AI 阅卷队列、考试超时检查。
 func (s *Service) Start() {
 	s.wg.Add(4)
 	go s.runWorker()
@@ -127,7 +127,6 @@ func (s *Service) tickLoop() {
 		case <-t1.C:
 			s.checkExamTimeout()
 		case <-t2.C:
-			s.autoReport()
 			_, _ = s.db.Exec(`DELETE FROM sessions WHERE expires_at < ?`, nowStr())
 		}
 	}

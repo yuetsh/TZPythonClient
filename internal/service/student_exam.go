@@ -52,7 +52,7 @@ func (s *Service) StudentLogin(examNo, password, ip string) (token, name string,
 		return "", "", errors.New("登录尝试次数过多，请 5 分钟后再试")
 	}
 	st, hash, gerr := s.getStudent(examNo)
-	if gerr != nil || st.Status != "active" || !auth.CheckPassword(hash, password) {
+	if gerr != nil || st.Status != "active" || !verifyStudentPassword(examNo, hash, password) {
 		s.recordFail(uKey)
 		s.recordFail(iKey)
 		return "", "", errors.New("准考证号或密码错误")

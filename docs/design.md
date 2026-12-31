@@ -211,7 +211,7 @@ CREATE TABLE students (
   name          TEXT NOT NULL,
   class_id      TEXT NOT NULL DEFAULT '', -- 关联 classes.id，可空
   room_id       TEXT NOT NULL DEFAULT '', -- 关联 rooms.id，可空
-  password_hash TEXT NOT NULL,          -- bcrypt
+  password_hash TEXT NOT NULL,          -- bcrypt；空字符串表示默认密码=准考证号
   status        TEXT NOT NULL DEFAULT 'active',  -- active / disabled
   updated_at    TEXT NOT NULL
 );
@@ -457,7 +457,7 @@ CREATE TABLE audit_logs (
   - `class_name` 按名称匹配 `classes`，不存在则自动创建
   - `room_id` 列可填机房名称或机房 ID，按 `rooms` 匹配，不存在则自动创建
   - `password` 留空 → 默认使用准考证号作为初始密码
-  - 数据库只存 bcrypt 哈希；明文密码单只在导入/重置时生成一次并导出 CSV
+  - 自定义密码在数据库只存 bcrypt 哈希；默认密码（等于准考证号）以空 `password_hash` 标记、登录时直接比对准考证号，不计 bcrypt；明文密码单只在导入/重置时生成一次并导出 CSV
 - 支持导入 JSON（字段同上，数组）
 - 导入策略：按 `exam_no` upsert；可勾选“清空后导入”
 - 管理台“基础信息”页可直接新增/重命名/删除班级与机房（被学生引用时禁止删除），学生列表可逐个编辑学校、姓名、班级、机房、状态
@@ -716,7 +716,7 @@ Content-Type: application/json
 ## 9. 安全设计
 
 - 教师机仅监听机房内网；管理台接口需要管理员登录；首次初始化管理员账号仅允许本机回环/本机网卡地址请求，防止局域网内他人抢先设置；`--reset-admin` 重置后的初始密码强制修改
-- 学生密码 bcrypt（cost 10）存储；同步/导出只包含哈希；明文密码单一次性导出
+- 自定义学生密码 bcrypt（cost 10）存储；默认密码（准考证号）以空 `password_hash` 标记，导入/重置免 bcrypt 计算；同步/导出只包含哈希；明文密码单一次性导出
 - 会话 Cookie：`HttpOnly`、`SameSite=Lax`、`Path=/`；随机 256-bit token 存 SQLite，可服务端吊销；过期自动清理
 - 登录失败限速：按准考证号+IP，5 次/5 分钟锁定
 - 管理接口 CSRF 双提交；所有写操作校验 `Origin`

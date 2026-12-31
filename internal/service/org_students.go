@@ -343,7 +343,7 @@ func (s *Service) SaveStudent(in StudentInput) (password string, err error) {
 		} else {
 			password = in.Password
 		}
-		hash, herr := auth.HashPassword(password)
+		hash, herr := studentPasswordHash(in.ExamNo, password)
 		if herr != nil {
 			return "", herr
 		}
@@ -376,7 +376,7 @@ func (s *Service) ResetPassword(examNo string) (string, error) {
 		return "", errNotFound
 	}
 	pw := examNo
-	hash, err := auth.HashPassword(pw)
+	hash, err := studentPasswordHash(examNo, pw)
 	if err != nil {
 		return "", err
 	}
@@ -457,7 +457,7 @@ func (s *Service) ImportStudents(rows []ImportRow, replace bool) (imported int, 
 		if pw == "" {
 			pw = r.ExamNo
 		}
-		hash, e := auth.HashPassword(pw)
+		hash, e := studentPasswordHash(r.ExamNo, pw)
 		if e != nil {
 			errs = append(errs, fmt.Sprintf("第 %d 行：密码处理失败: %v", i+1, e))
 			continue

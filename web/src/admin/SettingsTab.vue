@@ -4,9 +4,6 @@
       <div class="panel-title-row">
         <h3>本机房与运行设置</h3>
         <div class="actions" style="display: flex; align-items: center; gap: 10px">
-          <span v-if="netOnline !== null" class="badge" :class="netOnline ? 'ok' : 'err'">
-            {{ netOnline ? '已连接外网' : '未连接外网' }}
-          </span>
           <n-button size="small" @click="showIdentity = true">从数据中心拉取 / 选择学校机房</n-button>
         </div>
       </div>

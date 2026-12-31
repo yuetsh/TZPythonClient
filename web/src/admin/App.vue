@@ -149,7 +149,7 @@
         <header class="a-top">
           <h2 style="display: flex; align-items: center; gap: 8px">
             {{ currentTabLabel }}
-            <span v-if="tab === 'ai' && netOnline !== null" class="badge" :class="netOnline ? 'ok' : 'err'">{{ netOnline ? '已连接外网' : '未连接外网' }}</span>
+            <span v-if="(tab === 'ai' || tab === 'settings') && netOnline !== null" class="badge" :class="netOnline ? 'ok' : 'err'">{{ netOnline ? '已连接外网' : '未连接外网' }}</span>
           </h2>
           <div class="row" style="gap: 12px; align-items: center; flex-wrap: wrap">
             <span v-if="machine.school || machine.roomName" class="muted">
@@ -202,7 +202,7 @@ const machine = reactive({ school: '', roomName: '' })
 
 const currentTabLabel = computed(() => tabs.find((t) => t.key === tab.value)?.label || '')
 
-// 外网连接状态：显示在「AI阅卷与上报」菜单与标题旁
+// 外网连接状态：显示在「AI阅卷与上报」「系统设置」顶栏标题旁
 const netOnline = ref<boolean | null>(null)
 let netTimer: number | undefined
 function setNetStatus(v: boolean) {
@@ -220,7 +220,7 @@ async function checkNet() {
 watch(
   () => [!!me.value, tab.value] as const,
   ([loggedIn, cur]) => {
-    if (loggedIn && cur === 'ai') checkNet()
+    if (loggedIn && (cur === 'ai' || cur === 'settings')) checkNet()
     if (!loggedIn) netOnline.value = null
   },
 )

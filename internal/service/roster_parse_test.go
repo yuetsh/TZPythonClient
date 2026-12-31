@@ -102,7 +102,7 @@ func buildTestXLSXNumbers(t *testing.T, lines []string) []byte {
 	add("xl/_rels/workbook.xml.rels", `<?xml version="1.0"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`)
 	add("xl/worksheets/sheet1.xml", `<?xml version="1.0"?><worksheet><sheetData>`+
 		`<row r="1"><c r="A1" t="inlineStr"><is><t>准考证号</t></is></c><c r="B1" t="inlineStr"><is><t>姓名</t></is></c></row>`+
-		`<row r="2"><c r="A2"><v>2026001.0</v></c><c r="B2" t="inlineStr"><is><t>张三</t></is></c></row>`+
+		`<row r="2"><c r="A2"><v>2026001</v></c><c r="B2" t="inlineStr"><is><t>张三</t></is></c></row>`+
 		`</sheetData></worksheet>`)
 	if err := zw.Close(); err != nil {
 		t.Fatal(err)

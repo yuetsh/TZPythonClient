@@ -15,6 +15,7 @@ import {
   NSpin,
   NSwitch,
   NTag,
+  NTimePicker,
   NUpload,
   NUploadDragger,
 } from 'naive-ui'
@@ -34,6 +35,7 @@ const components = {
   NSpin,
   NSwitch,
   NTag,
+  NTimePicker,
   NUpload,
   NUploadDragger,
 }

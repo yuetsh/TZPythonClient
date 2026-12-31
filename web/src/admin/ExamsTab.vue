@@ -262,18 +262,33 @@
       </div>
       <div class="start-row">
         <label>开始时间</label>
-        <n-date-picker
-          v-model:value="sessionModal.start"
-          type="datetime"
-          format="yyyy-MM-dd HH:mm"
-          :clearable="false"
-          style="width: 100%"
-          @update:value="onSessionStartChange"
-        />
+        <div class="row" style="align-items: center; gap: 8px; flex: 1">
+          <n-date-picker
+            v-model:value="sessionModal.startDate"
+            type="date"
+            format="yyyy-MM-dd"
+            :clearable="false"
+            style="width: 180px"
+          />
+          <n-time-picker
+            v-model:formatted-value="sessionModal.startTime"
+            format="HH:mm"
+            value-format="HH:mm"
+            :clearable="false"
+            style="width: 120px"
+          />
+        </div>
+      </div>
+      <div class="start-row">
+        <label>考试时长</label>
+        <div class="row" style="align-items: center; gap: 8px">
+          <n-input-number v-model:value="sessionModal.duration" :min="1" :max="600" style="width: 130px" />
+          <span class="muted">分钟（默认取试卷时长，可按场次调整）</span>
+        </div>
       </div>
       <div class="start-row">
         <label>结束时间</label>
-        <n-date-picker v-model:value="sessionModal.end" type="datetime" format="yyyy-MM-dd HH:mm" :clearable="false" style="width: 100%" />
+        <span>{{ sessionEndText }}</span>
       </div>
       <div class="muted" style="margin: 4px 0 10px">
         考生名单（已选 <strong>{{ sessionModal.student_exam_nos.length }}</strong> 人）：只有名单内的学生能看到并参加本场考试
@@ -331,9 +346,23 @@ const form = reactive<any>({ id: '', title: '', duration_min: 60, room_id: '', m
 
 const sessionModal = reactive<any>({
   show: false, saving: false, id: '', exam_id: '', examTitle: '', duration: 60,
-  name: '', room_id: '', start: 0, end: 0, student_exam_nos: [] as string[],
+  name: '', room_id: '', startDate: null as number | null, startTime: '', student_exam_nos: [] as string[],
 })
 const sessionFilter = reactive({ q: '', class_id: '', room_id: '' })
+const sessionStartAt = computed(() => {
+  if (!sessionModal.startDate || !sessionModal.startTime) return 0
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(sessionModal.startTime))
+  if (!m) return 0
+  const d = new Date(Number(sessionModal.startDate))
+  d.setHours(Number(m[1]), Number(m[2]), 0, 0)
+  return d.getTime()
+})
+const sessionEndAt = computed(() => {
+  const start = sessionStartAt.value
+  const dur = Number(sessionModal.duration || 0)
+  return start > 0 && dur > 0 ? start + dur * 60000 : 0
+})
+const sessionEndText = computed(() => (sessionEndAt.value ? fmtShort(new Date(sessionEndAt.value).toISOString()) : '请先选择开始时间'))
 
 const roomOptions = computed(() => [
   { label: '不限机房（所有学生可参加）', value: '' },
@@ -706,8 +735,11 @@ function openSessionModal(exam: any, sess?: any) {
         sessionModal.examTitle = full.exam_title
         sessionModal.name = full.name || ''
         sessionModal.room_id = full.room_id || ''
-        sessionModal.start = new Date(full.start_at).getTime()
-        sessionModal.end = new Date(full.end_at).getTime()
+        const st = new Date(full.start_at)
+        sessionModal.startDate = new Date(st.getFullYear(), st.getMonth(), st.getDate()).getTime()
+        sessionModal.startTime = `${String(st.getHours()).padStart(2, '0')}:${String(st.getMinutes()).padStart(2, '0')}`
+        const ms = new Date(full.end_at).getTime() - st.getTime()
+        sessionModal.duration = Math.max(1, Math.round(ms / 60000) || Number(sessionModal.duration || 60))
         sessionModal.student_exam_nos = (full.student_exam_nos || []).slice()
         sessionFilter.room_id = full.room_id || ''
         sessionModal.show = true
@@ -725,19 +757,13 @@ function openSessionModal(exam: any, sess?: any) {
   sessionModal.duration = duration
   sessionModal.name = ''
   sessionModal.room_id = exam.room_id || ''
-  sessionModal.start = now
-  sessionModal.end = now + duration * 60000
+  const nowDate = new Date(now)
+  sessionModal.startDate = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime()
+  sessionModal.startTime = `${String(nowDate.getHours()).padStart(2, '0')}:${String(nowDate.getMinutes()).padStart(2, '0')}`
+  sessionModal.duration = duration
   sessionModal.student_exam_nos = []
   sessionFilter.room_id = exam.room_id || ''
   sessionModal.show = true
-}
-
-function onSessionStartChange(v: number | null) {
-  if (!v) return
-  sessionModal.start = v
-  if (!sessionModal.id && (!sessionModal.end || sessionModal.end <= v)) {
-    sessionModal.end = v + Number(sessionModal.duration || 60) * 60000
-  }
 }
 
 function selectAllFilteredStudents() {
@@ -748,11 +774,16 @@ function selectAllFilteredStudents() {
 
 async function saveSession() {
   if (sessionModal.saving) return
-  if (!sessionModal.start || !sessionModal.end) {
-    fb.error('请选择开始和结束时间')
+  if (!sessionStartAt.value) {
+    fb.error('请选择开始日期和时间')
     return
   }
-  if (sessionModal.end <= sessionModal.start) {
+  if (!sessionModal.duration || Number(sessionModal.duration) <= 0) {
+    fb.error('请填写考试时长')
+    return
+  }
+  const endAt = sessionEndAt.value
+  if (!endAt || endAt <= sessionStartAt.value) {
     fb.error('结束时间必须晚于开始时间')
     return
   }
@@ -764,8 +795,8 @@ async function saveSession() {
     exam_id: sessionModal.exam_id,
     room_id: sessionModal.room_id,
     name: sessionModal.name || '',
-    start_at: new Date(sessionModal.start).toISOString(),
-    end_at: new Date(sessionModal.end).toISOString(),
+    start_at: new Date(sessionStartAt.value).toISOString(),
+    end_at: new Date(endAt).toISOString(),
     student_exam_nos: sessionModal.student_exam_nos,
   }
   sessionModal.saving = true

@@ -7,6 +7,10 @@ import (
 	"tzpython/internal/service"
 )
 
+func (s *Server) studentListStudents(w http.ResponseWriter, r *http.Request) {
+	ok(w, s.svc.StudentLoginOptions())
+}
+
 func (s *Server) studentLogin(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ExamNo   string `json:"exam_no"`

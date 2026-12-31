@@ -20,10 +20,19 @@
           <p class="sub">学生登录</p>
         </div>
         <form @submit.prevent="doLogin">
-          <label class="form-label">准考证号</label>
-          <n-input v-model:value="login.exam_no" autocomplete="username" placeholder="请输入准考证号" :disabled="loggingIn" />
-          <label class="form-label">密码</label>
-          <n-input v-model:value="login.password" type="password" show-password-on="click" autocomplete="current-password" placeholder="请输入密码" :disabled="loggingIn" @keyup.enter="doLogin" />
+          <label class="form-label">姓名</label>
+          <n-select
+            v-model:value="login.exam_no"
+            :options="studentSelectOptions"
+            :loading="loadingStudents"
+            :filter="filterStudent"
+            filterable
+            placeholder="请选择你的姓名"
+            :disabled="loggingIn"
+          />
+          <label class="form-label">学生证号（准考证号）</label>
+          <n-input v-model:value="login.password" autocomplete="off" placeholder="请输入学生证号（准考证号）" :disabled="loggingIn" @keyup.enter="doLogin" />
+          <div v-if="studentLoadError" class="form-hint" style="color: var(--err); margin-top: 6px">{{ studentLoadError }}</div>
           <n-alert v-if="loginError" type="error" :bordered="false" style="margin-top: 12px">{{ loginError }}</n-alert>
           <n-button type="primary" block attr-type="submit" style="margin-top: 18px" :disabled="loggingIn" :loading="loggingIn">
             {{ loggingIn ? '登录中…' : '登 录' }}
@@ -168,6 +177,37 @@ const answers = reactive<Record<string, any>>({})
 const loggingIn = ref(false)
 const login = reactive({ exam_no: '', password: '' })
 const loginError = ref('')
+const students = ref<any[]>([])
+const loadingStudents = ref(false)
+const studentLoadError = ref('')
+const studentSelectOptions = computed(() => {
+  const counts: Record<string, number> = {}
+  for (const s of students.value) counts[s.name] = (counts[s.name] || 0) + 1
+  return students.value.map((s) => {
+    const dup = (counts[s.name] || 0) > 1
+    const extra = dup ? (s.class_name ? `（${s.class_name}）` : `（${s.exam_no}）`) : ''
+    return { label: `${s.name}${extra}`, value: s.exam_no }
+  })
+})
+function filterStudent(pattern: string, option: any) {
+  const p = (pattern || '').trim().toLowerCase()
+  if (!p) return true
+  const s = students.value.find((x) => x.exam_no === option.value)
+  if (!s) return true
+  return `${s.name} ${s.class_name || ''} ${s.room_name || ''} ${s.exam_no}`.toLowerCase().includes(p)
+}
+async function loadStudents() {
+  loadingStudents.value = true
+  try {
+    students.value = await api<any[]>('GET', '/api/student/students')
+    studentLoadError.value = ''
+  } catch (e: any) {
+    students.value = []
+    studentLoadError.value = '获取学生名单失败，请刷新页面重试'
+  } finally {
+    loadingStudents.value = false
+  }
+}
 const kicked = ref(false)
 const kickedMsg = ref('')
 const remaining = ref(0)
@@ -343,13 +383,14 @@ function backToLogin() {
   loginError.value = ''
   login.password = ''
   for (const k of Object.keys(answers)) delete answers[k]
+  loadStudents()
 }
 
 async function doLogin() {
   if (loggingIn.value) return
   loginError.value = ''
   if (!login.exam_no || !login.password) {
-    loginError.value = '请输入准考证号和密码'
+    loginError.value = '请选择姓名并输入学生证号'
     return
   }
   loggingIn.value = true
@@ -375,6 +416,7 @@ async function logout() {
   }
   exam.value = null
   for (const k of Object.keys(answers)) delete answers[k]
+  loadStudents()
 }
 
 function unansweredList() {
@@ -516,6 +558,7 @@ async function poll() {
 onMounted(async () => {
   tickTimer = setInterval(tick, 300)
   pollTimer = setInterval(poll, 5000)
+  loadStudents()
   try {
     await loadExam()
   } catch (e: any) {

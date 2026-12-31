@@ -21,6 +21,7 @@
 
 | 方法 | 路径 | 请求体 | data |
 |---|---|---|---|
+| GET | `/api/student/students` | - | 公开（无需登录）：登录页姓名下拉选项 `[{exam_no, name, class_name?, room_name?}]`，仅包含启用中的学生；开启机房归属校验时只返回本机房学生 |
 | POST | `/api/student/login` | `{"exam_no","password"}` | `{"name"}` |
 | POST | `/api/student/logout` | - | - |
 | GET | `/api/student/exam` | - | 考试状态、题目、本人草稿（见下） |

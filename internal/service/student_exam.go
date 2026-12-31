@@ -40,6 +40,42 @@ type StudentExam struct {
 	ExamNo           string                     `json:"exam_no,omitempty"`
 }
 
+// StudentLoginOption 是学生登录页姓名下拉的可选项。
+type StudentLoginOption struct {
+	ExamNo    string `json:"exam_no"`
+	Name      string `json:"name"`
+	ClassName string `json:"class_name,omitempty"`
+	RoomName  string `json:"room_name,omitempty"`
+}
+
+// StudentLoginOptions 返回学生登录页可选的姓名列表（仅启用中的学生）。
+// 若开启了机房归属校验，则只列出本机房学生，避免列出登录会被拒绝的学生。
+func (s *Service) StudentLoginOptions() []StudentLoginOption {
+	gs := s.GetGeneralSettings()
+	q := `SELECT st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,'')
+		FROM students st LEFT JOIN classes c ON c.id=st.class_id LEFT JOIN rooms r ON r.id=st.room_id
+		WHERE st.status='active'`
+	var args []any
+	if gs.EnforceRoom && strings.TrimSpace(gs.RoomID) != "" {
+		q += ` AND st.room_id=?`
+		args = append(args, strings.TrimSpace(gs.RoomID))
+	}
+	q += ` ORDER BY COALESCE(c.name,''), st.name, st.exam_no`
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return []StudentLoginOption{}
+	}
+	defer rows.Close()
+	out := []StudentLoginOption{}
+	for rows.Next() {
+		var it StudentLoginOption
+		if rows.Scan(&it.ExamNo, &it.Name, &it.ClassName, &it.RoomName) == nil {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
 // StudentLogin 学生登录：校验准考号密码，同账号踢掉旧会话。返回会话 token 与姓名。
 func (s *Service) StudentLogin(examNo, password, ip string) (token, name string, err error) {
 	examNo = strings.TrimSpace(examNo)

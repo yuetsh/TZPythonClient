@@ -51,6 +51,7 @@ func (s *Server) routes() {
 	r.Use(s.originCheck)
 
 	r.Route("/api/student", func(r chi.Router) {
+		r.Get("/students", s.studentListStudents)
 		r.Post("/login", s.studentLogin)
 		r.Post("/logout", s.studentLogout)
 		r.Group(func(r chi.Router) {

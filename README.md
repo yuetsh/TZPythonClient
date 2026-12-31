@@ -57,7 +57,7 @@ tzpython.exe --version
 ## 构建
 
 ```bash
-# 依赖：Node 18+（仅构建前端）、Go（支持 GOTOOLCHAIN 自动下载 go1.20.14）
+# 依赖：Bun（仅构建前端）、Go（支持 GOTOOLCHAIN 自动下载 go1.20.14）
 ./build.sh
 ```
 

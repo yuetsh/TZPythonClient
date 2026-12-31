@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 构建脚本：先构建前端，再用 Go 1.20.14 交叉编译出 Windows amd64 单文件 exe。
-# 需要：node/npm、Go（支持 GOTOOLCHAIN 自动下载 go1.20.14；Win7 兼容必须 1.20.x）。
+# 需要：bun、Go（支持 GOTOOLCHAIN 自动下载 go1.20.14；Win7 兼容必须 1.20.x）。
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -8,8 +8,15 @@ export GOTOOLCHAIN="${GOTOOLCHAIN:-go1.20.14}"
 export CGO_ENABLED=0
 
 if [ "${SKIP_WEB:-0}" != "1" ]; then
+  if ! command -v bun >/dev/null 2>&1; then
+    echo "缺少 bun，请先安装：https://bun.sh" >&2
+    exit 1
+  fi
   echo "==> 构建前端 (web/dist)"
-  (cd web && npm run build)
+  if [ ! -d web/node_modules ]; then
+    (cd web && bun install)
+  fi
+  (cd web && bun run build)
 fi
 
 mkdir -p dist

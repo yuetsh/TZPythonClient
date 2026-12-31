@@ -440,6 +440,31 @@ func (s *Server) adminImportExam(w http.ResponseWriter, r *http.Request) {
 	ok(w, e)
 }
 
+func (s *Server) adminCenterPapers(w http.ResponseWriter, r *http.Request) {
+	list, err := s.svc.PullCenterPapers()
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	ok(w, list)
+}
+
+func (s *Server) adminImportCenterPaper(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ID string `json:"id"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	e, err := s.svc.ImportCenterPaper(in.ID, subjectOf(r))
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	ok(w, e)
+}
+
 func (s *Server) adminDeleteExam(w http.ResponseWriter, r *http.Request) {
 	if err := s.svc.DeleteExam(chi.URLParam(r, "id"), subjectOf(r)); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())

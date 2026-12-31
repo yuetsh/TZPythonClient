@@ -98,6 +98,8 @@
 | GET | `/api/admin/exams` | 考试/试卷列表 |
 | POST | `/api/admin/exams` | 新建/保存试卷 `{id?, title, duration_min, room_id, paper}` |
 | POST | `/api/admin/exams/import` | 导入试卷：multipart `file`（`.json` 或 `.zip`，≤60 MB；zip 内含 1 个 JSON 试卷与图片），支持题干图片自动入库，返回新建的试卷 |
+| GET | `/api/admin/exams/center` | 从数据中心拉取试卷库列表（`GET {中心}/api/papers`，中心地址由上报配置的 URL 推导），返回 `[{id, title, filename, size, updated_at, created_at}]`；中心不支持或不可达返回 400 |
+| POST | `/api/admin/exams/import-center` | `{"id"}`：从数据中心下载该试卷（`GET {中心}/api/papers/{id}/download`，`.json` 或 `.zip`）并走本机导入流程，返回新建的试卷；找不到（404）或下载/导入失败返回 400 |
 | GET/DELETE | `/api/admin/exams/{id}` | 详情 / 删除（已有提交时拒绝） |
 | GET/POST | `/api/admin/sessions` | 考试场次列表 / 新建场次 `{exam_id, room_id, name, start_at, end_at, student_nos:[...]}`（同机房时间不可重叠，同一考生时间不可重叠，名单不能为空） |
 | GET/PUT/DELETE | `/api/admin/sessions/{id}` | 场次详情 / 修改 / 删除（有提交时拒绝） |
@@ -139,6 +141,7 @@
 
 - `stem` 入库前做白名单清洗：仅保留排版标签；图片只允许 `src` 为 `/files/<32位hex>.(png|jpg|jpeg|gif|webp)`。
 - 导入试卷支持 `.json` 或 `.zip`（仅题干 `stem` 可放图片，选项 `text` 为纯文本）。图片需为 PNG / JPG / GIF / WEBP（单张 ≤ 5 MB；zip 内图片总量 ≤ 50 MB、最多 100 张），导入时由服务端保存到本机 `uploads/` 并替换为 `/files/...` 地址，失败会自动清理已保存图片。
+- **从数据中心拉取**：管理中心「试卷与考试 → 从数据中心拉取」列出数据中心「试卷库」中的试卷，选择后后台下载原始 `.json` / `.zip` 并复用上述导入流程（图片同样入库）。数据中心地址取上报配置的 URL（未填写时用默认数据中心），若配置了上报令牌会随请求携带 `Authorization: Bearer <token>`。
 - **JSON 导入**：`stem` 的 `<img>` 可用以下写法：
   - 直接写 base64 data URI：`<img src="data:image/png;base64,iVBORw0KGgo...">`；
   - 在试卷（`paper.images` 或顶层 `images`）或题目（`q.images`）中定义名称到 data URI 的映射，题干用 `<img src="fig1">` 或 `<img src="{{image:fig1}}">` 引用（同一图片多处引用只保存一份）；

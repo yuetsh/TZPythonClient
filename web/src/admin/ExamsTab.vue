@@ -8,6 +8,7 @@
           <h3>试卷与考试</h3>
           <div class="actions">
             <n-button @click="load">刷新</n-button>
+            <n-button @click="openCenterModal">从数据中心拉取</n-button>
             <n-button :disabled="importing" @click="triggerImport">{{ importing ? '导入中…' : '导入试卷' }}</n-button>
             <input ref="fileInput" type="file" accept=".json,.zip,application/json,application/zip" style="display: none" @change="onImportFile" />
             <n-button type="primary" @click="newExam">新建试卷</n-button>
@@ -250,6 +251,37 @@
       </div>
     </template>
 
+    <!-- 从数据中心拉取试卷 -->
+    <n-modal v-model:show="centerModal.show" preset="card" title="从数据中心拉取试卷" :mask-closable="!centerModal.pullingId" style="max-width: 780px; width: calc(100% - 32px)">
+      <n-alert v-if="centerModal.error" type="error" :bordered="false" style="margin-bottom: 12px">{{ centerModal.error }}</n-alert>
+      <div class="row" style="margin-bottom: 10px; align-items: center">
+        <span class="muted" style="font-size: 13px">试卷由数据中心「试卷库」统一维护，拉取后直接导入本机试卷列表（草稿状态）。</span>
+        <span style="flex: 1"></span>
+        <n-button size="small" :loading="centerModal.loading" :disabled="!!centerModal.pullingId" @click="loadCenterPapers">刷新</n-button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>标题</th><th>文件名</th><th>大小</th><th>更新时间</th><th style="width: 100px">操作</th></tr></thead>
+          <tbody>
+            <tr v-for="p in centerModal.papers" :key="p.id">
+              <td><strong>{{ p.title }}</strong></td>
+              <td class="muted break">{{ p.filename }}</td>
+              <td class="muted" style="white-space: nowrap">{{ fmtSize(p.size) }}</td>
+              <td class="muted" style="font-size: 12px; white-space: nowrap">{{ fmtDateTime(p.updated_at) }}</td>
+              <td>
+                <n-button size="small" type="primary" :loading="centerModal.pullingId === p.id" :disabled="!!centerModal.pullingId && centerModal.pullingId !== p.id" @click="pullCenterPaper(p)">拉取</n-button>
+              </td>
+            </tr>
+            <tr v-if="centerModal.loading"><td colspan="5" class="empty">加载中…</td></tr>
+            <tr v-else-if="centerModal.papers.length === 0"><td colspan="5" class="empty">数据中心试卷库暂无试卷</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="row" style="justify-content: flex-end; margin-top: 16px">
+        <n-button :disabled="!!centerModal.pullingId" @click="centerModal.show = false">关闭</n-button>
+      </div>
+    </n-modal>
+
     <!-- 新建 / 编辑场次 -->
     <n-modal v-model:show="sessionModal.show" preset="card" :title="sessionModal.id ? '编辑场次' : `安排场次：${sessionModal.examTitle}`" :mask-closable="false" style="max-width: 720px; width: calc(100% - 32px)">
       <div class="start-row">
@@ -340,6 +372,13 @@ const saving = ref(false)
 const editError = ref('')
 const importing = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
+const centerModal = reactive({
+  show: false,
+  loading: false,
+  error: '',
+  papers: [] as any[],
+  pullingId: '',
+})
 let keySeq = 0
 
 const form = reactive<any>({ id: '', title: '', duration_min: 60, room_id: '', multiple_partial: false, questions: [] as any[] })
@@ -433,6 +472,12 @@ function sessionStatusLabel(s: string) {
 }
 function sessionStatusType(s: string): 'success' | 'default' | 'warning' | 'error' {
   return s === 'running' ? 'success' : s === 'ended' ? 'default' : 'warning'
+}
+function fmtSize(n: number) {
+  const v = Number(n) || 0
+  if (v < 1024) return `${v} B`
+  if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`
+  return `${(v / 1024 / 1024).toFixed(2)} MB`
 }
 function fmtRemain(sec: number) {
   sec = Math.max(0, Math.floor(sec || 0))
@@ -708,6 +753,41 @@ async function onImportFile(ev: Event) {
   }
 }
 
+async function openCenterModal() {
+  centerModal.show = true
+  await loadCenterPapers()
+}
+
+async function loadCenterPapers() {
+  if (centerModal.loading) return
+  centerModal.loading = true
+  centerModal.error = ''
+  try {
+    const list = await adminApi<any[]>('GET', '/api/admin/exams/center')
+    centerModal.papers = Array.isArray(list) ? list : []
+  } catch (e: any) {
+    centerModal.papers = []
+    centerModal.error = e.message || '拉取数据中心试卷列表失败'
+  } finally {
+    centerModal.loading = false
+  }
+}
+
+async function pullCenterPaper(p: any) {
+  if (centerModal.pullingId) return
+  centerModal.pullingId = p.id
+  try {
+    const created = await adminApi<any>('POST', '/api/admin/exams/import-center', { id: p.id })
+    centerModal.show = false
+    await load()
+    fb.ok(`已从数据中心拉取试卷「${created.title}」：共 ${created.question_count} 题，总分 ${created.total_score} 分。当前为草稿状态，可在列表中点击“编辑”查看，或点击“安排场次”设置考试。`)
+  } catch (e: any) {
+    fb.error('拉取试卷失败：' + (e.message || '未知错误'))
+  } finally {
+    centerModal.pullingId = ''
+  }
+}
+
 function openSessionModal(exam: any, sess?: any) {
   sessionFilter.q = ''
   sessionFilter.school = defaultSessionSchool()
@@ -871,7 +951,7 @@ let refreshTimer: any = null
 onMounted(() => {
   load()
   refreshTimer = setInterval(() => {
-    if (!editing.value && !sessionModal.show) load()
+    if (!editing.value && !sessionModal.show && !centerModal.show) load()
   }, 5000)
 })
 onBeforeUnmount(() => clearInterval(refreshTimer))

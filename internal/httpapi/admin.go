@@ -615,15 +615,6 @@ func (s *Server) adminNetworkStatus(w http.ResponseWriter, r *http.Request) {
 	ok(w, s.svc.CheckNetwork())
 }
 
-func (s *Server) adminReportDirectory(w http.ResponseWriter, r *http.Request) {
-	d, err := s.svc.PullReportDirectory()
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	ok(w, d)
-}
-
 func (s *Server) adminReportPush(w http.ResponseWriter, r *http.Request) {
 	n, err := s.svc.PushNow(true)
 	if err != nil {

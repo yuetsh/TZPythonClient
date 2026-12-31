@@ -68,18 +68,6 @@
         </div>
       </div>
       <div class="form-row">
-        <label>数据中心机房</label>
-        <div class="ctl" style="max-width: 420px">
-          <div class="row">
-            <n-button :disabled="dirBusy" :loading="dirBusy" @click="pullDirectory">{{ dirBusy ? '拉取中…' : '拉取数据中心学校机房' }}</n-button>
-          </div>
-          <div v-if="directory.rooms.length > 0" style="margin-top: 8px">
-            <n-select v-model:value="dirSelected" :options="dirOptions" filterable clearable placeholder="选择学校/机房，自动填入下方学校名称和机房名称" @update:value="onDirSelect" />
-          </div>
-          <div class="form-hint">{{ directoryLoaded ? '已拉取数据中心学校机房，选择后自动填入学校名称和机房名称' : '从数据中心已登记的学校机房中拉取并选择' }}</div>
-        </div>
-      </div>
-      <div class="form-row">
         <label>上报时机</label>
         <div class="ctl" style="max-width: 360px">
           <n-select v-model:value="reportForm.mode" :options="reportModeOptions" />
@@ -116,7 +104,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, onMounted } from 'vue'
+import { reactive, ref, onMounted } from 'vue'
 import { adminApi, fmtDateTime } from '../shared/api'
 import { useFeedback } from '../shared/feedback'
 
@@ -158,51 +146,6 @@ const reportModeOptions = [
   { label: '阅卷完成后上报（推荐，成绩完整）', value: 'after_grading' },
   { label: '提交即上报', value: 'on_submit' },
 ]
-const dirBusy = ref(false)
-const directoryLoaded = ref(false)
-const dirSelected = ref<string | null>(null)
-type DirRoom = { school: string; room_name: string }
-const directory = reactive<{ schools: string[]; rooms: DirRoom[] }>({ schools: [], rooms: [] })
-const dirOptions = computed(() => {
-  const groups = new Map<string, { label: string; value: string }[]>()
-  for (const r of directory.rooms) {
-    const list = groups.get(r.school) || []
-    list.push({ label: r.room_name, value: `${r.school}\u0000${r.room_name}` })
-    groups.set(r.school, list)
-  }
-  return Array.from(groups.entries()).map(([school, children]) => ({ type: 'group', label: school, key: school, children }))
-})
-function onDirSelect(v: string | null) {
-  if (!v) return
-  const i = v.indexOf('\u0000')
-  if (i < 0) return
-  reportForm.school = v.slice(0, i)
-  reportForm.room_name = v.slice(i + 1)
-}
-async function pullDirectory() {
-  if (dirBusy.value) return
-  dirBusy.value = true
-  reportMsg.value = ''
-  try {
-    const d = await adminApi<any>('GET', '/api/admin/report/directory')
-    directory.schools = d.schools || []
-    directory.rooms = d.rooms || []
-    directoryLoaded.value = true
-    dirSelected.value = null
-    if (directory.rooms.length === 0) {
-      reportMsg.value = '数据中心暂无已登记的学校机房'
-      fb.info(reportMsg.value)
-    } else {
-      reportMsg.value = `已从数据中心拉取 ${directory.schools.length} 所学校、${directory.rooms.length} 个机房`
-      fb.ok(reportMsg.value)
-    }
-  } catch (e: any) {
-    reportMsg.value = e.message || '拉取失败'
-    fb.error(reportMsg.value)
-  } finally {
-    dirBusy.value = false
-  }
-}
 const reportBusy = ref(false)
 const reportMsg = ref('')
 const logs = ref<any[]>([])

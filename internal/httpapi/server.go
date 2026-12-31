@@ -122,7 +122,6 @@ func (s *Server) routes() {
 
 			r.Get("/report/config", s.adminGetReportConfig)
 			r.Post("/report/config", s.adminSaveReportConfig)
-			r.Get("/report/directory", s.adminReportDirectory)
 			r.Get("/network/status", s.adminNetworkStatus)
 			r.Post("/report/push", s.adminReportPush)
 			r.Get("/report/logs", s.adminReportLogs)

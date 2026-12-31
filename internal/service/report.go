@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -249,18 +248,6 @@ func (s *Service) autoReport() {
 // DefaultReportURL 是数据中心默认上报地址。
 const DefaultReportURL = "https://tzpython.xuyue.cc/api/report"
 
-// DirectoryRoom 是数据中心公开的学校/机房目录项。
-type DirectoryRoom struct {
-	School   string `json:"school"`
-	RoomName string `json:"room_name"`
-}
-
-// ReportDirectory 是数据中心公开的学校/机房目录。
-type ReportDirectory struct {
-	Schools []string        `json:"schools"`
-	Rooms   []DirectoryRoom `json:"rooms"`
-}
-
 // centerBaseURL 由上报地址推导数据中心根地址，例如
 // https://tzpython.xuyue.cc/api/report -> https://tzpython.xuyue.cc。
 func centerBaseURL(reportURL string) (string, error) {
@@ -278,81 +265,3 @@ func centerBaseURL(reportURL string) (string, error) {
 	return strings.TrimRight(u.String(), "/"), nil
 }
 
-// PullReportDirectory 从数据中心拉取已登记的学校与机房信息（公开只读接口）。
-func (s *Service) PullReportDirectory() (ReportDirectory, error) {
-	cfg := s.GetReportConfig()
-	reportURL := strings.TrimSpace(cfg.URL)
-	if reportURL == "" {
-		reportURL = DefaultReportURL
-	}
-	base, err := centerBaseURL(reportURL)
-	if err != nil {
-		return ReportDirectory{}, err
-	}
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Get(base + "/api/directory")
-	if err != nil {
-		return ReportDirectory{}, fmt.Errorf("无法连接数据中心：%v", err)
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode == http.StatusNotFound {
-		return ReportDirectory{}, errors.New("数据中心不支持拉取学校机房信息，请升级数据中心程序")
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return ReportDirectory{}, fmt.Errorf("数据中心返回 %d：%s", resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	var wrap struct {
-		Code    int             `json:"code"`
-		Message string          `json:"message"`
-		Data    ReportDirectory `json:"data"`
-	}
-	if err := json.Unmarshal(body, &wrap); err != nil {
-		return ReportDirectory{}, errors.New("数据中心不支持拉取学校机房信息，请升级数据中心程序")
-	}
-	if wrap.Code != 0 {
-		msg := wrap.Message
-		if msg == "" {
-			msg = "未知错误"
-		}
-		return ReportDirectory{}, errors.New("拉取数据中心学校机房信息失败：" + msg)
-	}
-	out := ReportDirectory{Schools: []string{}, Rooms: []DirectoryRoom{}}
-	seenSchool := map[string]bool{}
-	seenRoom := map[string]bool{}
-	for _, r := range wrap.Data.Rooms {
-		school := strings.TrimSpace(r.School)
-		roomName := strings.TrimSpace(r.RoomName)
-		if school == "" || roomName == "" {
-			continue
-		}
-		key := school + "\x00" + roomName
-		if seenRoom[key] {
-			continue
-		}
-		seenRoom[key] = true
-		out.Rooms = append(out.Rooms, DirectoryRoom{School: school, RoomName: roomName})
-		if !seenSchool[school] {
-			seenSchool[school] = true
-			out.Schools = append(out.Schools, school)
-		}
-	}
-	// 兼容只返回 schools 列表的数据中心
-	if len(out.Rooms) == 0 {
-		for _, sc := range wrap.Data.Schools {
-			sc = strings.TrimSpace(sc)
-			if sc != "" && !seenSchool[sc] {
-				seenSchool[sc] = true
-				out.Schools = append(out.Schools, sc)
-			}
-		}
-	}
-	sort.Strings(out.Schools)
-	sort.Slice(out.Rooms, func(i, j int) bool {
-		if out.Rooms[i].School != out.Rooms[j].School {
-			return out.Rooms[i].School < out.Rooms[j].School
-		}
-		return out.Rooms[i].RoomName < out.Rooms[j].RoomName
-	})
-	return out, nil
-}

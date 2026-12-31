@@ -137,6 +137,14 @@
             </template>
           </n-upload-dragger>
         </n-upload>
+        <div v-if="centerImportResult" style="margin-top: 10px">
+          <n-alert type="success" :bordered="false" :show-icon="false">
+            成功导入 {{ centerImportResult.imported }} 条
+          </n-alert>
+          <n-alert v-if="centerImportResult.errors && centerImportResult.errors.length" type="warning" :bordered="false" style="margin-top: 8px">
+            <div v-for="(e, i) in centerImportResult.errors" :key="i">{{ e }}</div>
+          </n-alert>
+        </div>
       </template>
       <template v-else>
         <div class="muted" style="font-size: 13px; margin-bottom: 10px">
@@ -291,6 +299,7 @@ const centerModal = reactive({
 const centerUploadInput = ref<HTMLInputElement | null>(null)
 const centerPickedFile = ref<File | null>(null)
 const centerUploadFiles = ref<UploadFileInfo[]>([])
+const centerImportResult = ref<any>(null)
 const centerKindLabel = computed(() => (centerModal.kind === 'teacher' ? '教师名单' : '学生名单'))
 const centerNetBadgeClass = computed(() => {
   if (centerModal.netState === 'online') return 'ok'
@@ -456,6 +465,7 @@ async function openCenterModal(kind: 'student' | 'teacher' = 'student') {
   centerModal.error = ''
   centerPickedFile.value = null
   centerUploadFiles.value = []
+  centerImportResult.value = null
   await loadCenterRosters()
 }
 
@@ -548,19 +558,21 @@ function onCenterPickFile(options: { fileList: UploadFileInfo[] }) {
   }
   centerUploadFiles.value = last ? [last] : []
   centerPickedFile.value = raw
+  centerImportResult.value = null
 }
 
 function clearCenterPickedFile() {
   centerUploadFiles.value = []
   centerPickedFile.value = null
+  centerImportResult.value = null
 }
 
 async function uploadCenterLocal() {
   if (!centerPickedFile.value || centerModal.uploading) return
-  await uploadCenterFile(centerPickedFile.value)
+  await uploadCenterFile(centerPickedFile.value, true)
 }
 
-async function uploadCenterFile(f: File) {
+async function uploadCenterFile(f: File, keepOpen = false) {
   centerModal.uploading = true
   centerModal.error = ''
   try {
@@ -569,15 +581,25 @@ async function uploadCenterFile(f: File) {
     fd.append('kind', centerModal.kind)
     fd.append('replace', centerModal.replace ? '1' : '0')
     const res = await adminApi<any>('POST', '/api/admin/students/import', fd)
-    centerModal.show = false
-    clearCenterPickedFile()
     await loadAll()
-    fb.ok(`已上传本地${centerKindLabel.value}「${f.name}」：成功导入 ${rosterResultText(res)}`)
+    if (keepOpen) {
+      centerImportResult.value = res
+      clearCenterPickedFileKeepResult()
+    } else {
+      centerModal.show = false
+      clearCenterPickedFile()
+      fb.ok(`已上传本地${centerKindLabel.value}「${f.name}」：成功导入 ${rosterResultText(res)}`)
+    }
   } catch (e: any) {
     centerModal.error = `上传本地${centerKindLabel.value}失败：` + (e.message || '未知错误')
   } finally {
     centerModal.uploading = false
   }
+}
+
+function clearCenterPickedFileKeepResult() {
+  centerUploadFiles.value = []
+  centerPickedFile.value = null
 }
 
 async function doClearStudents() {

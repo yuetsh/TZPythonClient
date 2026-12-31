@@ -558,9 +558,9 @@ async function loadCenterCandidates() {
       centerModal.classes = Array.isArray(data?.classes) ? data.classes : []
       centerModal.students = Array.isArray(data?.students) ? data.students : []
       centerModal.teachers = Array.isArray(data?.teachers) ? data.teachers : []
-      // 默认选中全部班级、全部学生，可再取消勾选请假学生
-      centerModal.selectedClasses = centerModal.classes.map((c: any) => c.name)
-      centerModal.selectedStudents = centerModal.students.map((st: any) => st.exam_no)
+      // 班级不预选，由用户先勾选；勾选班级后默认选中该班全部学生，可再取消勾选请假学生
+      centerModal.selectedClasses = []
+      centerModal.selectedStudents = []
       centerModal.selectedTeachers = []
       centerModal.netState = 'online'
     } catch (e: any) {

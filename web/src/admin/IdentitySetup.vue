@@ -5,10 +5,12 @@
     title="设置本机学校与机房"
     style="max-width: 580px; width: calc(100% - 32px)"
     :mask-closable="false"
+    :closable="!required"
+    :close-on-esc="!required"
     @update:show="onShowChange"
   >
     <div class="form-hint" style="margin-bottom: 12px; line-height: 1.7">
-      选择本机所在的学校和机房，用于数据上报和考试归属。有网络时从数据中心下拉选择；没有网络时直接填写学校与机房名称。
+      选择本机所在的学校和机房（必填），用于数据上报和考试归属。有网络时从数据中心下拉选择；没有网络时直接填写学校与机房名称。
     </div>
 
     <div class="row" style="align-items: center; flex-wrap: wrap; margin-bottom: 14px">
@@ -52,7 +54,7 @@
 
     <template #footer>
       <div class="modal-foot">
-        <n-button :disabled="saving" @click="onShowChange(false)">稍后设置</n-button>
+        <n-button v-if="!required" :disabled="saving" @click="onShowChange(false)">稍后设置</n-button>
         <n-button type="primary" :loading="saving" :disabled="saving || loading || !school || !roomName" @click="save">
           {{ saving ? '保存中…' : '保存' }}
         </n-button>
@@ -65,7 +67,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { adminApi } from '../shared/api'
 
-const props = defineProps<{ show: boolean }>()
+const props = defineProps<{ show: boolean; required?: boolean }>()
 const emit = defineEmits<{ (e: 'update:show', v: boolean): void; (e: 'saved'): void }>()
 
 type DirRoom = { school: string; room_name: string }
@@ -139,6 +141,7 @@ const netBadgeText = computed(() => {
 })
 
 function onShowChange(v: boolean) {
+  if (!v && props.required) return
   if (!saving.value) emit('update:show', v)
 }
 

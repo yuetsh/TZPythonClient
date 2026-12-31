@@ -93,21 +93,31 @@ func (s *Server) adminSaveSettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
+	school := strings.TrimSpace(in.School)
+	if school == "" {
+		fail(w, http.StatusBadRequest, 40001, "请填写学校名称")
+		return
+	}
 	roomID := strings.TrimSpace(in.RoomID)
-	if roomID == "" && strings.TrimSpace(in.RoomName) != "" {
-		id, err := s.svc.ResolveRoom(in.RoomName, in.School)
+	roomName := strings.TrimSpace(in.RoomName)
+	if roomID == "" && roomName == "" {
+		fail(w, http.StatusBadRequest, 40001, "请填写机房名称")
+		return
+	}
+	if roomID == "" {
+		id, err := s.svc.ResolveRoom(roomName, school)
 		if err != nil {
 			fail(w, http.StatusBadRequest, 40001, "保存本机房失败："+err.Error())
 			return
 		}
 		roomID = id
 	}
-	if err := s.svc.UpdateGeneralSettings(roomID, in.School, in.PythonPath); err != nil {
+	if err := s.svc.UpdateGeneralSettings(roomID, school, in.PythonPath); err != nil {
 		s.internalError(w, err)
 		return
 	}
 	s.svc.RefreshPython()
-	s.svc.Audit(subjectOf(r), "settings_save", "school="+strings.TrimSpace(in.School)+" room_id="+roomID)
+	s.svc.Audit(subjectOf(r), "settings_save", "school="+school+" room_id="+roomID)
 	ok(w, s.svc.GetGeneralSettings())
 }
 

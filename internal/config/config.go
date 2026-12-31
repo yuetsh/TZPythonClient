@@ -9,7 +9,7 @@ import (
 const AppName = "台州市中职Python技能测试程序"
 
 // Version 由 main 注入（构建时可用 -ldflags 覆盖）。
-var Version = "0.1.0"
+var Version = "0.2.1"
 
 type Config struct {
 	DataDir   string

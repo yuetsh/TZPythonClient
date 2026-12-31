@@ -141,7 +141,7 @@
           </button>
         </nav>
         <div class="a-side-foot">
-          <span class="small-text muted">v0.1.0</span>
+          <span class="small-text muted">v0.2.1</span>
           <n-button size="small" quaternary style="color: #cbd5e1" @click="doLogout">退出登录</n-button>
         </div>
       </aside>
@@ -166,7 +166,7 @@
       </div>
     </template>
 
-    <IdentitySetup v-model:show="showIdentity" @saved="onIdentitySaved" />
+    <IdentitySetup v-model:show="showIdentity" required @saved="onIdentitySaved" />
   </div>
 </template>
 
@@ -257,7 +257,7 @@ async function checkIdentityNeeded() {
   identityChecked = true
   try {
     const s = await adminApi<any>('GET', '/api/admin/settings')
-    if (!s.room_id && !s.school) showIdentity.value = true
+    if (!s.school || !s.room_id) showIdentity.value = true
   } catch (e) {
     /* ignore */
   }

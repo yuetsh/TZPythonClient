@@ -226,7 +226,7 @@ const roomOptions = computed(() => {
   }
   const cur = (form.room_name || '').trim()
   if (cur) set.add(cur)
-  return [{ label: '未设置', value: '' }, ...Array.from(set).map((v) => ({ label: v, value: v }))]
+  return Array.from(set).map((v) => ({ label: v, value: v }))
 })
 const showIdentity = ref(false)
 const transferInput = ref<HTMLInputElement | null>(null)
@@ -293,6 +293,10 @@ async function onIdentitySaved() {
 }
 
 async function save() {
+  if (!form.school.trim() || !form.room_name.trim()) {
+    fb.error('本机学校与机房为必填项，请填写后再保存')
+    return
+  }
   busy.value = true
   msg.value = ''
   try {

@@ -33,15 +33,6 @@ type Student struct {
 	UpdatedAt string `json:"updated_at"`
 }
 
-type Credential struct {
-	ExamNo    string `json:"exam_no"`
-	School    string `json:"school"`
-	Name      string `json:"name"`
-	ClassName string `json:"class_name"`
-	RoomName  string `json:"room_name"`
-	Password  string `json:"password"`
-}
-
 // ---------- 班级 ----------
 
 func (s *Service) ListClasses() ([]OrgItem, error) {
@@ -296,67 +287,54 @@ func (s *Service) getStudent(examNo string) (Student, string, error) {
 	return st, hash, nil
 }
 
-// StudentInput 新增/编辑学生。Password 仅在新增时可为空（默认使用准考证号）；编辑时忽略。
+// StudentInput 新增/编辑学生。
 type StudentInput struct {
-	ExamNo   string `json:"exam_no"`
-	School   string `json:"school"`
-	Name     string `json:"name"`
-	ClassID  string `json:"class_id"`
-	RoomID   string `json:"room_id"`
-	Password string `json:"password"`
-	Status   string `json:"status"`
+	ExamNo  string `json:"exam_no"`
+	School  string `json:"school"`
+	Name    string `json:"name"`
+	ClassID string `json:"class_id"`
+	RoomID  string `json:"room_id"`
+	Status  string `json:"status"`
 }
 
-func (s *Service) SaveStudent(in StudentInput) (password string, err error) {
+func (s *Service) SaveStudent(in StudentInput) error {
 	in.ExamNo = strings.TrimSpace(in.ExamNo)
 	in.School = strings.TrimSpace(in.School)
 	in.Name = strings.TrimSpace(in.Name)
 	if in.ExamNo == "" || in.Name == "" {
-		return "", errors.New("准考证号和姓名不能为空")
+		return errors.New("准考证号和姓名不能为空")
 	}
 	if in.Status == "" {
 		in.Status = "active"
 	}
 	if in.Status != "active" && in.Status != "disabled" {
-		return "", errors.New("状态只能是 active 或 disabled")
+		return errors.New("状态只能是 active 或 disabled")
 	}
 	if in.ClassID != "" {
 		var n int
 		_ = s.db.QueryRow(`SELECT COUNT(*) FROM classes WHERE id=?`, in.ClassID).Scan(&n)
 		if n == 0 {
-			return "", errors.New("所选班级不存在")
+			return errors.New("所选班级不存在")
 		}
 	}
 	if in.RoomID != "" {
 		var n int
 		_ = s.db.QueryRow(`SELECT COUNT(*) FROM rooms WHERE id=?`, in.RoomID).Scan(&n)
 		if n == 0 {
-			return "", errors.New("所选机房不存在")
+			return errors.New("所选机房不存在")
 		}
 	}
 	var exists int
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM students WHERE exam_no=?`, in.ExamNo).Scan(&exists)
 	now := nowStr()
 	if exists == 0 {
-		if strings.TrimSpace(in.Password) == "" {
-			password = in.ExamNo
-		} else {
-			password = in.Password
-		}
-		hash, herr := studentPasswordHash(in.ExamNo, password)
-		if herr != nil {
-			return "", herr
-		}
-		_, err = s.db.Exec(`INSERT INTO students(exam_no, school, name, class_id, room_id, password_hash, status, updated_at) VALUES(?,?,?,?,?,?,?,?)`,
-			in.ExamNo, in.School, in.Name, in.ClassID, in.RoomID, hash, in.Status, now)
-		if err != nil {
-			return "", err
-		}
-		return password, nil
+		_, err := s.db.Exec(`INSERT INTO students(exam_no, school, name, class_id, room_id, password_hash, status, updated_at) VALUES(?,?,?,?,?,?,?,?)`,
+			in.ExamNo, in.School, in.Name, in.ClassID, in.RoomID, "", in.Status, now)
+		return err
 	}
-	_, err = s.db.Exec(`UPDATE students SET school=?, name=?, class_id=?, room_id=?, status=?, updated_at=? WHERE exam_no=?`,
+	_, err := s.db.Exec(`UPDATE students SET school=?, name=?, class_id=?, room_id=?, status=?, updated_at=? WHERE exam_no=?`,
 		in.School, in.Name, in.ClassID, in.RoomID, in.Status, now, in.ExamNo)
-	return "", err
+	return err
 }
 
 func (s *Service) DeleteStudent(examNo string) error {
@@ -370,40 +348,6 @@ func (s *Service) DeleteStudent(examNo string) error {
 	return nil
 }
 
-func (s *Service) ResetPassword(examNo string) (string, error) {
-	examNo = strings.TrimSpace(examNo)
-	if examNo == "" {
-		return "", errNotFound
-	}
-	pw := examNo
-	hash, err := studentPasswordHash(examNo, pw)
-	if err != nil {
-		return "", err
-	}
-	res, err := s.db.Exec(`UPDATE students SET password_hash=?, updated_at=? WHERE exam_no=?`, hash, nowStr(), examNo)
-	if err != nil {
-		return "", err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return "", errNotFound
-	}
-	return pw, nil
-}
-
-func (s *Service) setPasswordSheet(creds []Credential) {
-	s.sheetMu.Lock()
-	s.sheet = creds
-	s.sheetMu.Unlock()
-}
-
-func (s *Service) PasswordSheet() []Credential {
-	s.sheetMu.Lock()
-	defer s.sheetMu.Unlock()
-	out := make([]Credential, len(s.sheet))
-	copy(out, s.sheet)
-	return out
-}
-
 // ImportStudentsJSON 解析 JSON 数组导入。
 type ImportRow struct {
 	ExamNo    string `json:"exam_no"`
@@ -411,18 +355,17 @@ type ImportRow struct {
 	Name      string `json:"name"`
 	ClassName string `json:"class_name"`
 	RoomID    string `json:"room_id"` // 机房名称或 ID
-	Password  string `json:"password"`
 }
 
 // ImportStudents 导入名单（rows 已解析），replace=true 先清空学生表（不删班级/机房）。
-// 返回成功导入数、跳过的无效行说明、以及本次生成的明文密码单。
-func (s *Service) ImportStudents(rows []ImportRow, replace bool) (imported int, errs []string, sheet []Credential, err error) {
+// 返回成功导入数与跳过的无效行说明。
+func (s *Service) ImportStudents(rows []ImportRow, replace bool) (imported int, errs []string, err error) {
 	if len(rows) == 0 {
-		return 0, nil, nil, errors.New("没有可导入的数据")
+		return 0, nil, errors.New("没有可导入的数据")
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
-		return 0, nil, nil, err
+		return 0, nil, err
 	}
 	defer func() {
 		if err != nil {
@@ -453,32 +396,19 @@ func (s *Service) ImportStudents(rows []ImportRow, replace bool) (imported int, 
 			errs = append(errs, fmt.Sprintf("第 %d 行：机房处理失败: %v", i+1, e))
 			continue
 		}
-		pw := strings.TrimSpace(r.Password)
-		if pw == "" {
-			pw = r.ExamNo
-		}
-		hash, e := studentPasswordHash(r.ExamNo, pw)
-		if e != nil {
-			errs = append(errs, fmt.Sprintf("第 %d 行：密码处理失败: %v", i+1, e))
-			continue
-		}
 		if _, e = tx.Exec(`INSERT INTO students(exam_no, school, name, class_id, room_id, password_hash, status, updated_at)
-			VALUES(?,?,?,?,?,?,'active',?)
+			VALUES(?,?,?,?,?,'','active',?)
 			ON CONFLICT(exam_no) DO UPDATE SET school=excluded.school, name=excluded.name, class_id=excluded.class_id, room_id=excluded.room_id,
-			password_hash=excluded.password_hash, status='active', updated_at=excluded.updated_at`,
-			r.ExamNo, r.School, r.Name, classID, roomID, hash, now); e != nil {
+			password_hash='', status='active', updated_at=excluded.updated_at`,
+			r.ExamNo, r.School, r.Name, classID, roomID, now); e != nil {
 			errs = append(errs, fmt.Sprintf("第 %d 行：写入失败: %v", i+1, e))
 			continue
 		}
-		sheet = append(sheet, Credential{
-			ExamNo: r.ExamNo, School: r.School, Name: r.Name, ClassName: r.ClassName, RoomName: r.RoomID, Password: pw,
-		})
 		imported++
 	}
 	if err = tx.Commit(); err != nil {
 		return
 	}
-	s.setPasswordSheet(sheet)
 	return
 }
 

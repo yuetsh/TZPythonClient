@@ -22,7 +22,7 @@
 | 方法 | 路径 | 请求体 | data |
 |---|---|---|---|
 | GET | `/api/student/students` | - | 公开（无需登录）：登录页姓名下拉选项 `[{exam_no, name, class_name?, room_name?}]`，仅包含启用中的学生；开启机房归属校验时只返回本机房学生 |
-| POST | `/api/student/login` | `{"exam_no","password"}` | `{"name"}` |
+| POST | `/api/student/login` | `{"name","exam_no"}`（校验所选姓名与准考证号一致，无需密码） | `{"name"}` |
 | POST | `/api/student/logout` | - | - |
 | GET | `/api/student/exam` | - | 考试状态、题目、本人草稿（见下） |
 | PUT | `/api/student/answers` | `{"answers": {题号: 作答}}` | -（整卷覆盖草稿） |
@@ -91,11 +91,9 @@
 | GET/POST | `/api/admin/rooms` | 列表 / `{"name","note"}` 新增 |
 | PUT/DELETE | `/api/admin/rooms/{id}` | `{"name","note"}` 重命名 / 删除（有学生引用时拒绝） |
 | GET | `/api/admin/students?q=&class_id=&room_id=` | 名单列表 |
-| POST | `/api/admin/students` | `{exam_no, school, name, class_id, room_id, status, password?}`，返回 `{"password"}`（新增时生成） |
+| POST | `/api/admin/students` | `{exam_no, school, name, class_id, room_id, status}` |
 | DELETE | `/api/admin/students/{examNo}` | 删除学生 |
-| POST | `/api/admin/students/reset-password` | `{"exam_no"}` → `{"password"}` |
-| POST | `/api/admin/students/import` | multipart：`file`（CSV/JSON，≤10 MB）、`replace=1`，返回 `{imported, errors, sheet}` |
-| GET | `/api/admin/students/password-sheet` | 最近一次导入/重置的密码单 CSV（BOM） |
+| POST | `/api/admin/students/import` | multipart：`file`（CSV/JSON，≤10 MB）、`replace=1`，返回 `{imported, errors}` |
 | POST | `/api/admin/uploads` | multipart：`file`（png/jpg/gif/webp，≤5 MB）→ `{"url":"/files/<32hex>.<ext>"}` |
 | GET | `/api/admin/exams` | 考试/试卷列表 |
 | POST | `/api/admin/exams` | 新建/保存试卷 `{id?, title, duration_min, room_id, paper}` |
@@ -144,13 +142,13 @@
 
 ### 名单导入格式
 
-CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表头列名自动映射，任意顺序，可包含 `学校,班级,姓名,准考证号,机房,密码`（英文表头也支持：`school,class_name,name,exam_no,room_id,password`）；至少需要准考证号、姓名。无表头时按旧顺序 `exam_no,name,class_name,room_id,password` 解析；密码留空默认使用准考证号。JSON 为对象数组，`exam_no`、`name` 必填，`school`、`class_name`、`room_id`、`password` 可选：
+CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表头列名自动映射，任意顺序，可包含 `学校,班级,姓名,准考证号,机房`（英文表头也支持：`school,class_name,name,exam_no,room_id`）；至少需要准考证号、姓名。无表头时按旧顺序 `exam_no,name,class_name,room_id,password` 解析（多余的密码列会被忽略）。JSON 为对象数组，`exam_no`、`name` 必填，`school`、`class_name`、`room_id` 可选：
 
 ```json
 [{"exam_no":"S001","school":"台州市第一职业技术学校","class_name":"计算机1班","name":"张三"}]
 ```
 
-`school` 直接保存学生所属学校；`class_name` 按名称匹配班级，不存在自动创建；`room_id` 可填机房名称或机房 ID，不存在自动创建；不填时导入后班级、机房为空，可在学生名单中再编辑补填。导入结果 `sheet` 与密码单只包含本次导入的明文密码（未指定时为准考证号）。
+`school` 直接保存学生所属学校；`class_name` 按名称匹配班级，不存在自动创建；`room_id` 可填机房名称或机房 ID，不存在自动创建；不填时导入后班级、机房为空，可在学生名单中再编辑补填。学生登录使用姓名 + 准考证号校验，不需要密码。
 
 ## 4. 数据上报契约（本程序 → 外部中心）
 

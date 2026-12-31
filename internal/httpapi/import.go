@@ -72,7 +72,6 @@ func parseCSVStudents(data []byte) ([]service.ImportRow, error) {
 			Name:      get("name"),
 			ClassName: get("class_name"),
 			RoomID:    get("room_id"),
-			Password:  get("password"),
 		})
 	}
 	if len(rows) == 0 {

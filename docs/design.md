@@ -12,7 +12,7 @@
 
 - 每个机房一台教师机（固定内网 IP），运行本程序
 - 学生机不装客户端、不连外网，在浏览器手填 `http://教师机IP:端口` 访问
-- 学生使用准考证号 + 密码登录（账号由后台导入，不提供注册），在线答题并提交
+- 学生选择姓名并输入准考证号登录（账号由后台导入，不提供注册，无需密码），在线答题并提交
 - 每场考试一小时以内，机房内一般几十名考生
 - 多个机房的数据集中到外部中心服务器，由中心程序另行实现；本程序负责把数据**送出去**、把名单**导进来**
 
@@ -141,7 +141,7 @@ tzpython/
 │   ├── service/
 │   │   ├── service.go          # 会话、限速、设置、审计、后台循环
 │   │   ├── admin.go            # 管理员初始化、登录、改密、重置
-│   │   ├── org_students.go     # 班级/机房、名单导入、生成/重置密码、密码单
+│   │   ├── org_students.go     # 班级/机房、名单导入
 │   │   ├── exams.go            # 试卷 CRUD/校验/清洗、开考/结束/延时/超时
 │   │   ├── student_exam.go     # 学生登录、草稿、提交
 │   │   ├── grading.go          # 客观题判分、人工评分、采纳 AI、总分汇总
@@ -211,7 +211,7 @@ CREATE TABLE students (
   name          TEXT NOT NULL,
   class_id      TEXT NOT NULL DEFAULT '', -- 关联 classes.id，可空
   room_id       TEXT NOT NULL DEFAULT '', -- 关联 rooms.id，可空
-  password_hash TEXT NOT NULL,          -- bcrypt；空字符串表示默认密码=准考证号
+  password_hash TEXT NOT NULL,          -- 保留字段，固定为空（学生登录改为姓名+准考证号）
   status        TEXT NOT NULL DEFAULT 'active',  -- active / disabled
   updated_at    TEXT NOT NULL
 );
@@ -452,12 +452,11 @@ CREATE TABLE audit_logs (
 
 ### 6.2 名单管理
 
-- 管理台导入 CSV：支持按表头映射 `学校,班级,姓名,准考证号,机房,密码`（英文 `school,class_name,name,exam_no,room_id,password`）；无表头按 `exam_no,name,class_name,room_id,password` 解析
+- 管理台导入 CSV：支持按表头映射 `学校,班级,姓名,准考证号,机房`（英文 `school,class_name,name,exam_no,room_id`）；无表头按 `exam_no,name,class_name,room_id,password` 解析（密码列忽略）
   - `school` 保存学生所属学校（上报时随记录上报）
   - `class_name` 按名称匹配 `classes`，不存在则自动创建
   - `room_id` 列可填机房名称或机房 ID，按 `rooms` 匹配，不存在则自动创建
-  - `password` 留空 → 默认使用准考证号作为初始密码
-  - 自定义密码在数据库只存 bcrypt 哈希；默认密码（等于准考证号）以空 `password_hash` 标记、登录时直接比对准考证号，不计 bcrypt；明文密码单只在导入/重置时生成一次并导出 CSV
+  - 学生登录改为姓名 + 准考证号校验，不再设置/重置学生密码；历史 `password_hash` 已清空
 - 支持导入 JSON（字段同上，数组）
 - 导入策略：按 `exam_no` upsert；可勾选“清空后导入”
 - 管理台“基础信息”页可直接新增/重命名/删除班级与机房（被学生引用时禁止删除），学生列表可逐个编辑学校、姓名、班级、机房、状态
@@ -467,11 +466,11 @@ CREATE TABLE audit_logs (
 ### 6.3 学生登录
 
 ```
-POST /api/student/login  {exam_no, password}
+POST /api/student/login  {name, exam_no}
 ```
 1. 校验限速（同准考证号/IP 连续失败 5 次锁定 5 分钟）
-2. 查 `students`：不存在 / `disabled` → 失败
-3. bcrypt 校验
+2. 查 `students`：不存在 / `disabled` / 姓名与准考证号不一致 → 失败
+3. （已取消密码校验）
 4. 机房归属校验：若配置开启且 `students.room_id != 当前配置 room_id` → 拒绝（提示“非本考场”）
 5. 生成随机会话，写 `sessions` + `Set-Cookie: sid=...; HttpOnly; SameSite=Lax; Path=/`
 6. 返回当前考试状态
@@ -577,8 +576,6 @@ draft ──(试卷校验通过)──▶ ready ──(教师点“开考”)─
 | POST | `/api/admin/students` | 单个新增/修改学生 |
 | DELETE | `/api/admin/students/{examNo}` | 删除学生 |
 | POST | `/api/admin/students/import` | CSV/JSON 导入名单（multipart：`file`，`replace=1` 先清空） |
-| POST | `/api/admin/students/reset-password` | 重置密码（返回明文一次） |
-| GET | `/api/admin/students/password-sheet` | 导出最近一次生成/重置的密码单 CSV |
 | POST | `/api/admin/uploads` | 上传题干图片（multipart，≤5 MB，png/jpg/gif/webp），返回 `/files/<32hex>.<ext>` |
 | GET | `/api/admin/exams` | 试卷/考试列表 |
 | POST | `/api/admin/exams` | 新建或保存试卷（仅 draft/ready 可编辑） |
@@ -716,7 +713,7 @@ Content-Type: application/json
 ## 9. 安全设计
 
 - 教师机仅监听机房内网；管理台接口需要管理员登录；首次初始化管理员账号仅允许本机回环/本机网卡地址请求，防止局域网内他人抢先设置；`--reset-admin` 重置后的初始密码强制修改
-- 自定义学生密码 bcrypt（cost 10）存储；默认密码（准考证号）以空 `password_hash` 标记，导入/重置免 bcrypt 计算；同步/导出只包含哈希；明文密码单一次性导出
+- 学生登录采用姓名 + 准考证号校验，不保存/校验密码哈希；历史哈希已清空
 - 会话 Cookie：`HttpOnly`、`SameSite=Lax`、`Path=/`；随机 256-bit token 存 SQLite，可服务端吊销；过期自动清理
 - 登录失败限速：按准考证号+IP，5 次/5 分钟锁定
 - 管理接口 CSRF 双提交；所有写操作校验 `Origin`
@@ -783,7 +780,7 @@ GOTOOLCHAIN=go1.20.14 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
 | 阶段 | 内容 | 验收 |
 |---|---|---|
 | M1 骨架 | 配置、SQLite、迁移、静态资源嵌入、启动/端口/自动打开浏览器 | exe 在 Win7/Win10 可启动，打开管理台 |
-| M2 名单与登录 | 导入 CSV/JSON、生成密码、密码单、管理员登录、学生登录/会话/限速 | 学生用导入账号登录成功 |
+| M2 名单与登录 | 导入 CSV/JSON、管理员登录、学生登录（姓名+准考证号）/会话/限速 | 学生登录成功 |
 | M3 试卷与考试 | 试卷 CRUD（富文本题干 + 图片上传）、开考/结束/延时、学生答题页、草稿自动保存、倒计时、唯一提交（二次确认）、客观题判分 | 完整走通一场考试并导出 CSV |
 | M4 程序题 | 内嵌 Python 解压、代码编辑器、异步运行队列、运行失败 0 分、人工阅卷 | 程序题跑通运行+人工评分 |
 | M5 DeepSeek 与上报 | 教师机直连 DeepSeek AI 阅卷（Key 配置/测试/确认采纳/失败转人工）、HTTP 推送队列、重试、导出 JSON/CSV | 填 Key 后 AI 返回分数可采纳；外部 mock 服务收到数据 |

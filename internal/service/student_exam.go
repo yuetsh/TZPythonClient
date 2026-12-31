@@ -76,22 +76,23 @@ func (s *Service) StudentLoginOptions() []StudentLoginOption {
 	return out
 }
 
-// StudentLogin 学生登录：校验准考号密码，同账号踢掉旧会话。返回会话 token 与姓名。
-func (s *Service) StudentLogin(examNo, password, ip string) (token, name string, err error) {
+// StudentLogin 学生登录：校验姓名与准考证号，同账号踢掉旧会话。返回会话 token 与姓名。
+func (s *Service) StudentLogin(examNo, name, ip string) (token, studentName string, err error) {
 	examNo = strings.TrimSpace(examNo)
-	if examNo == "" || password == "" {
-		return "", "", errors.New("请输入准考证号和密码")
+	name = strings.TrimSpace(name)
+	if examNo == "" || name == "" {
+		return "", "", errors.New("请选择姓名并输入准考证号")
 	}
 	uKey := "su:" + examNo
 	iKey := "si:" + ip
 	if s.isLocked(uKey) || s.isLocked(iKey) {
 		return "", "", errors.New("登录尝试次数过多，请 5 分钟后再试")
 	}
-	st, hash, gerr := s.getStudent(examNo)
-	if gerr != nil || st.Status != "active" || !verifyStudentPassword(examNo, hash, password) {
+	st, _, gerr := s.getStudent(examNo)
+	if gerr != nil || st.Status != "active" || strings.TrimSpace(st.Name) != name {
 		s.recordFail(uKey)
 		s.recordFail(iKey)
-		return "", "", errors.New("准考证号或密码错误")
+		return "", "", errors.New("姓名或准考证号错误")
 	}
 	// 机房归属校验
 	gs := s.GetGeneralSettings()

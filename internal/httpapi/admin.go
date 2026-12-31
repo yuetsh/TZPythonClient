@@ -3,7 +3,6 @@ package httpapi
 import (
 	"bytes"
 	"context"
-	"encoding/csv"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -286,13 +285,12 @@ func (s *Server) adminSaveStudent(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
-	pw, err := s.svc.SaveStudent(in)
-	if err != nil {
+	if err := s.svc.SaveStudent(in); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
 	s.svc.Audit(subjectOf(r), "student_save", in.ExamNo)
-	ok(w, map[string]string{"password": pw})
+	ok(w, nil)
 }
 
 func (s *Server) adminDeleteStudent(w http.ResponseWriter, r *http.Request) {
@@ -303,23 +301,6 @@ func (s *Server) adminDeleteStudent(w http.ResponseWriter, r *http.Request) {
 	}
 	s.svc.Audit(subjectOf(r), "student_delete", examNo)
 	ok(w, nil)
-}
-
-func (s *Server) adminResetPassword(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		ExamNo string `json:"exam_no"`
-	}
-	if err := readJSON(r, &in); err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	pw, err := s.svc.ResetPassword(in.ExamNo)
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, "重置失败：记录不存在")
-		return
-	}
-	s.svc.Audit(subjectOf(r), "student_reset_password", in.ExamNo)
-	ok(w, map[string]string{"password": pw})
 }
 
 func (s *Server) adminImportStudents(w http.ResponseWriter, r *http.Request) {
@@ -356,32 +337,14 @@ func (s *Server) adminImportStudents(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
-	imported, rowErrs, sheet, err := s.svc.ImportStudents(rows, replace)
+	imported, rowErrs, err := s.svc.ImportStudents(rows, replace)
 	if err != nil {
 		fail(w, http.StatusBadRequest, 40001, "导入失败："+err.Error())
 		return
 	}
 	s.svc.Audit(subjectOf(r), "students_import", "count="+strconv.Itoa(imported))
-	ok(w, map[string]any{"imported": imported, "errors": rowErrs, "sheet": sheet})
+	ok(w, map[string]any{"imported": imported, "errors": rowErrs})
 }
-
-func (s *Server) adminPasswordSheet(w http.ResponseWriter, r *http.Request) {
-	sheet := s.svc.PasswordSheet()
-	var buf bytes.Buffer
-	buf.WriteString("\xef\xbb\xbf")
-	cw := csv.NewWriter(&buf)
-	_ = cw.Write([]string{"学校", "班级", "姓名", "准考证号", "机房", "密码"})
-	for _, c := range sheet {
-		_ = cw.Write([]string{c.School, c.ClassName, c.Name, c.ExamNo, c.RoomName, c.Password})
-	}
-	cw.Flush()
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="password-sheet.csv"`)
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(buf.Bytes())
-}
-
-// ---------- 图片上传 ----------
 
 func (s *Server) adminUpload(w http.ResponseWriter, r *http.Request) {
 	const maxImg = 5 << 20

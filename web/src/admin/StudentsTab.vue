@@ -8,7 +8,6 @@
         <div class="actions">
           <n-button size="small" type="primary" @click="openAdd">新增学生</n-button>
           <n-button size="small" @click="showImport = !showImport">导入名单（CSV / JSON）</n-button>
-          <n-button size="small" @click="downloadSheet">下载密码单 CSV</n-button>
           <n-button size="small" type="error" secondary @click="openClearStudents">清空学生数据</n-button>
         </div>
       </div>
@@ -51,7 +50,7 @@
         </div>
         <div v-if="importResult" style="margin-top: 10px">
           <n-alert type="success" :bordered="false" :show-icon="false">
-            成功导入 {{ importResult.imported }} 条<span v-if="sheet.length">，已生成 {{ sheet.length }} 条账号密码，请点击上方“下载密码单 CSV”保存（明文密码只显示这一次）。</span>
+            成功导入 {{ importResult.imported }} 条
           </n-alert>
           <n-alert v-if="importResult.errors && importResult.errors.length" type="warning" :bordered="false" style="margin-top: 8px">
             <div v-for="(e, i) in importResult.errors" :key="i">{{ e }}</div>
@@ -88,30 +87,11 @@
               <td>
                 <div class="actions">
                   <n-button size="small" @click="openEdit(s)">编辑</n-button>
-                  <n-button size="small" @click="resetPw(s)">重置密码</n-button>
                   <n-button size="small" type="error" secondary @click="remove(s)">删除</n-button>
                 </div>
               </td>
             </tr>
             <tr v-if="students.length === 0"><td colspan="8" class="empty">暂无学生，请点击“导入名单”或“新增学生”</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- 最近生成的密码单 -->
-    <div v-if="sheet.length" class="panel">
-      <div class="panel-title-row">
-        <h3>最近生成的初始密码（仅本次保存，请尽快下载）</h3>
-        <n-button size="small" type="primary" @click="downloadSheet">下载密码单 CSV</n-button>
-      </div>
-      <div class="table-wrap" style="max-height: 280px; overflow-y: auto">
-        <table>
-          <thead><tr><th>学校</th><th>班级</th><th>姓名</th><th>准考证号</th><th>机房</th><th>密码</th></tr></thead>
-          <tbody>
-            <tr v-for="c in sheet" :key="c.exam_no + c.password">
-              <td>{{ c.school || '-' }}</td><td>{{ c.class_name || '-' }}</td><td>{{ c.name }}</td><td class="mono">{{ c.exam_no }}</td><td>{{ c.room_name || '-' }}</td><td class="mono"><strong>{{ c.password }}</strong></td>
-            </tr>
           </tbody>
         </table>
       </div>
@@ -160,10 +140,6 @@
         <label>机房</label>
         <div class="ctl"><n-select v-model:value="editForm.room_id" :options="editRoomOptions" /></div>
       </div>
-      <div class="form-row" v-if="editForm.isNew">
-        <label>初始密码</label>
-        <div class="ctl"><n-input v-model:value="editForm.password" placeholder="留空则默认使用准考证号" /></div>
-      </div>
       <div class="form-row" v-if="!editForm.isNew">
         <label>状态</label>
         <div class="ctl"><n-select v-model:value="editForm.status" :options="statusOptions" /></div>
@@ -183,7 +159,6 @@
 import { computed, reactive, ref, onMounted } from 'vue'
 import type { UploadFileInfo } from 'naive-ui'
 import { adminApi, fmtDateTime } from '../shared/api'
-import { downloadCSV } from '../shared/csv'
 import { useFeedback } from '../shared/feedback'
 
 const fb = useFeedback()
@@ -195,7 +170,6 @@ const rooms = ref<any[]>([])
 const q = ref('')
 const filterClass = ref('')
 const filterRoom = ref('')
-const sheet = ref<any[]>([])
 
 const showImport = ref(false)
 const uploadFiles = ref<UploadFileInfo[]>([])
@@ -211,7 +185,7 @@ const clearStudentsBusy = ref(false)
 const showEdit = ref(false)
 const saving = ref(false)
 const editError = ref('')
-const editForm = reactive({ exam_no: '', school: '', name: '', class_id: '', room_id: '', password: '', status: 'active', isNew: true })
+const editForm = reactive({ exam_no: '', school: '', name: '', class_id: '', room_id: '', status: 'active', isNew: true })
 
 const filterClassOptions = computed(() => [
   { label: '全部班级', value: '' },
@@ -305,29 +279,11 @@ async function startImport() {
     fd.append('replace', importReplace.value ? '1' : '0')
     const res = await adminApi<any>('POST', '/api/admin/students/import', fd)
     importResult.value = res
-    if (res.sheet && res.sheet.length) {
-      // 保留已有密码单，追加本次生成的（同一准考证号保留最新的）
-      const map = new Map<string, any>()
-      for (const c of sheet.value) map.set(c.exam_no, c)
-      for (const c of res.sheet) map.set(c.exam_no, c)
-      sheet.value = Array.from(map.values())
-    }
     await loadAll()
   } catch (e: any) {
     fb.error('导入失败：' + (e.message || '未知错误'))
   } finally {
     importing.value = false
-  }
-}
-
-function downloadSheet() {
-  if (sheet.value.length) {
-    downloadCSV(
-      '学生密码单.csv',
-      [['学校', '班级', '姓名', '准考证号', '机房', '密码'], ...sheet.value.map((c) => [c.school || '', c.class_name || '', c.name, c.exam_no, c.room_name || '', c.password])],
-    )
-  } else {
-    window.location.href = '/api/admin/students/password-sheet'
   }
 }
 
@@ -343,7 +299,6 @@ async function doClearStudents() {
     const res = await adminApi<any>('POST', '/api/admin/clear-students', { confirm: 'CLEAR_STUDENTS' })
     showClearStudents.value = false
     clearStudentsConfirm.value = ''
-    sheet.value = []
     q.value = ''
     filterClass.value = ''
     filterRoom.value = ''
@@ -362,13 +317,13 @@ async function doClearStudents() {
 
 function openAdd() {
   editError.value = ''
-  Object.assign(editForm, { exam_no: '', school: '', name: '', class_id: '', room_id: '', password: '', status: 'active', isNew: true })
+  Object.assign(editForm, { exam_no: '', school: '', name: '', class_id: '', room_id: '', status: 'active', isNew: true })
   showEdit.value = true
 }
 
 function openEdit(s: any) {
   editError.value = ''
-  Object.assign(editForm, { exam_no: s.exam_no, school: s.school || '', name: s.name, class_id: s.class_id || '', room_id: s.room_id || '', password: '', status: s.status || 'active', isNew: false })
+  Object.assign(editForm, { exam_no: s.exam_no, school: s.school || '', name: s.name, class_id: s.class_id || '', room_id: s.room_id || '', status: s.status || 'active', isNew: false })
   showEdit.value = true
 }
 
@@ -381,38 +336,20 @@ async function saveStudent() {
   }
   saving.value = true
   try {
-    const res = await adminApi<any>('POST', '/api/admin/students', {
+    await adminApi('POST', '/api/admin/students', {
       exam_no: editForm.exam_no,
       school: editForm.school,
       name: editForm.name,
       class_id: editForm.class_id,
       room_id: editForm.room_id,
-      password: editForm.isNew ? editForm.password : '',
       status: editForm.status,
     })
     showEdit.value = false
-    if (res && res.password) {
-      const cls = classes.value.find((c) => c.id === editForm.class_id)?.name || ''
-      const room = rooms.value.find((r) => r.id === editForm.room_id)?.name || ''
-      sheet.value = [{ exam_no: editForm.exam_no, school: editForm.school, name: editForm.name, class_name: cls, room_name: room, password: res.password }, ...sheet.value.filter((c) => c.exam_no !== editForm.exam_no)]
-      fb.ok(`已新增学生 ${editForm.exam_no}（${editForm.name}），初始密码：${res.password}，请及时下载密码单保存。`)
-    }
     await loadAll()
   } catch (e: any) {
     editError.value = e.message || '保存失败'
   } finally {
     saving.value = false
-  }
-}
-
-async function resetPw(s: any) {
-  if (!(await fb.confirm(`确定重置 ${s.exam_no}（${s.name}）的密码吗？将重置为默认密码（准考证号）。`))) return
-  try {
-    const res = await adminApi<any>('POST', '/api/admin/students/reset-password', { exam_no: s.exam_no })
-    sheet.value = [{ exam_no: s.exam_no, school: s.school, name: s.name, class_name: s.class_name, room_name: s.room_name, password: res.password }, ...sheet.value.filter((c) => c.exam_no !== s.exam_no)]
-    fb.ok(`${s.exam_no}（${s.name}）的密码已重置为：${res.password}，已加入密码单列表，请及时下载保存。`)
-  } catch (e: any) {
-    fb.error(e.message || '重置失败')
   }
 }
 

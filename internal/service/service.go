@@ -52,9 +52,6 @@ type Service struct {
 	stopOnce sync.Once
 	wg       sync.WaitGroup
 
-	sheetMu sync.Mutex
-	sheet   []Credential
-
 	pyMu   sync.RWMutex
 	pyPath string
 	pyErr  error

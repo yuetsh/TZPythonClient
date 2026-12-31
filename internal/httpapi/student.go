@@ -13,14 +13,14 @@ func (s *Server) studentListStudents(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) studentLogin(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		ExamNo   string `json:"exam_no"`
-		Password string `json:"password"`
+		Name   string `json:"name"`
+		ExamNo string `json:"exam_no"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
-	token, name, err := s.svc.StudentLogin(in.ExamNo, in.Password, clientIP(r))
+	token, name, err := s.svc.StudentLogin(in.ExamNo, in.Name, clientIP(r))
 	if err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return

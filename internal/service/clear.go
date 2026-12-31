@@ -93,9 +93,6 @@ func (s *Service) ClearAllData() (ClearResult, error) {
 	for _, rel := range uploadFiles {
 		_ = os.Remove(filepath.Join(s.dataDir, filepath.FromSlash(rel)))
 	}
-	s.sheetMu.Lock()
-	s.sheet = nil
-	s.sheetMu.Unlock()
 	return res, nil
 }
 
@@ -140,8 +137,5 @@ func (s *Service) ClearStudentData() (ClearStudentDataResult, error) {
 	if err := tx.Commit(); err != nil {
 		return ClearStudentDataResult{}, err
 	}
-	s.sheetMu.Lock()
-	s.sheet = nil
-	s.sheetMu.Unlock()
 	return res, nil
 }

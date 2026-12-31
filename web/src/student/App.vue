@@ -22,7 +22,7 @@
         <form @submit.prevent="doLogin">
           <label class="form-label">姓名</label>
           <n-select
-            v-model:value="login.exam_no"
+            v-model:value="login.selectedExamNo"
             :options="studentSelectOptions"
             :loading="loadingStudents"
             :filter="filterStudent"
@@ -30,8 +30,8 @@
             placeholder="请选择你的姓名"
             :disabled="loggingIn"
           />
-          <label class="form-label">学生证号（准考证号）</label>
-          <n-input v-model:value="login.password" autocomplete="off" placeholder="请输入学生证号（准考证号）" :disabled="loggingIn" @keyup.enter="doLogin" />
+          <label class="form-label">准考证号</label>
+          <n-input v-model:value="login.exam_no" autocomplete="off" placeholder="请输入准考证号" :disabled="loggingIn" @keyup.enter="doLogin" />
           <div v-if="studentLoadError" class="form-hint" style="color: var(--err); margin-top: 6px">{{ studentLoadError }}</div>
           <n-alert v-if="loginError" type="error" :bordered="false" style="margin-top: 12px">{{ loginError }}</n-alert>
           <n-button type="primary" block attr-type="submit" style="margin-top: 18px" :disabled="loggingIn" :loading="loggingIn">
@@ -39,7 +39,7 @@
           </n-button>
         </form>
       </div>
-      <p class="foot">请使用 Chrome 浏览器访问｜如忘记密码请联系监考老师</p>
+      <p class="foot">请使用 Chrome 浏览器访问｜如名单中没有你的姓名，请联系监考老师</p>
     </div>
 
     <!-- 已登录 -->
@@ -175,7 +175,7 @@ const loading = ref(false)
 const exam = ref<any>(null)
 const answers = reactive<Record<string, any>>({})
 const loggingIn = ref(false)
-const login = reactive({ exam_no: '', password: '' })
+const login = reactive({ selectedExamNo: '', exam_no: '' })
 const loginError = ref('')
 const students = ref<any[]>([])
 const loadingStudents = ref(false)
@@ -381,7 +381,7 @@ function backToLogin() {
   kicked.value = false
   exam.value = null
   loginError.value = ''
-  login.password = ''
+  login.exam_no = ''
   for (const k of Object.keys(answers)) delete answers[k]
   loadStudents()
 }
@@ -389,15 +389,17 @@ function backToLogin() {
 async function doLogin() {
   if (loggingIn.value) return
   loginError.value = ''
-  if (!login.exam_no || !login.password) {
-    loginError.value = '请选择姓名并输入学生证号'
+  const selected = students.value.find((s) => s.exam_no === login.selectedExamNo)
+  const examNo = (login.exam_no || '').trim()
+  if (!selected || !examNo) {
+    loginError.value = '请选择姓名并输入准考证号'
     return
   }
   loggingIn.value = true
   try {
-    await api('POST', '/api/student/login', { exam_no: login.exam_no, password: login.password })
+    await api('POST', '/api/student/login', { name: selected.name, exam_no: examNo })
     kicked.value = false
-    login.password = ''
+    login.exam_no = ''
     await loadExam()
   } catch (e: any) {
     loginError.value = e.message || '登录失败'
@@ -415,6 +417,7 @@ async function logout() {
     /* ignore */
   }
   exam.value = null
+  login.exam_no = ''
   for (const k of Object.keys(answers)) delete answers[k]
   loadStudents()
 }

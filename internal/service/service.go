@@ -17,6 +17,7 @@ const (
 	settingAI          = "ai_config"
 	settingReport      = "report_config"
 	settingRoomID      = "room_id"
+	settingSchool      = "school"
 	settingEnforceRoom = "enforce_room"
 	settingPythonPath  = "python_path"
 )
@@ -177,6 +178,7 @@ var errNotFound = errors.New("记录不存在")
 // ---------- 通用设置 ----------
 
 type GeneralSettings struct {
+	School      string `json:"school"`
 	RoomID      string `json:"room_id"`
 	EnforceRoom bool   `json:"enforce_room"`
 	PythonPath  string `json:"python_path"`
@@ -184,14 +186,18 @@ type GeneralSettings struct {
 
 func (s *Service) GetGeneralSettings() GeneralSettings {
 	var g GeneralSettings
+	g.School = s.getSettingRaw(settingSchool)
 	g.RoomID = s.getSettingRaw(settingRoomID)
 	g.EnforceRoom = s.getSettingRaw(settingEnforceRoom) == "1"
 	g.PythonPath = s.getSettingRaw(settingPythonPath)
 	return g
 }
 
-func (s *Service) UpdateGeneralSettings(roomID string, enforceRoom bool, pythonPath string) error {
+func (s *Service) UpdateGeneralSettings(roomID, school string, enforceRoom bool, pythonPath string) error {
 	if err := s.setSettingRaw(settingRoomID, strings.TrimSpace(roomID)); err != nil {
+		return err
+	}
+	if err := s.setSettingRaw(settingSchool, strings.TrimSpace(school)); err != nil {
 		return err
 	}
 	v := "0"

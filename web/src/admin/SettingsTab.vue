@@ -1,10 +1,20 @@
 <template>
   <div>
     <div class="panel">
-      <h3>本机房与运行设置</h3>
+      <div class="panel-title-row">
+        <h3>本机房与运行设置</h3>
+        <n-button size="small" @click="showIdentity = true">从数据中心拉取 / 选择学校机房</n-button>
+      </div>
+      <div class="form-row">
+        <label>本机学校</label>
+        <div class="ctl" style="max-width: 380px">
+          <n-select v-model:value="form.school" :options="schoolOptions" filterable tag placeholder="选择或输入学校名称" />
+          <div class="form-hint">用于数据上报默认学校；联网时可通过右上角按钮从数据中心拉取</div>
+        </div>
+      </div>
       <div class="form-row">
         <label>本机房</label>
-        <div class="ctl" style="max-width: 360px">
+        <div class="ctl" style="max-width: 380px">
           <n-select v-model:value="form.room_id" :options="roomOptions" />
         </div>
       </div>
@@ -110,6 +120,8 @@
       </template>
     </n-modal>
 
+    <IdentitySetup v-model:show="showIdentity" @saved="onIdentitySaved" />
+
     <div class="panel" v-if="info">
       <h3>服务器信息</h3>
       <table>
@@ -129,6 +141,7 @@ import { computed, h, reactive, ref, onMounted } from 'vue'
 import { NInput, NInputNumber } from 'naive-ui'
 import { adminApi } from '../shared/api'
 import { useFeedback } from '../shared/feedback'
+import IdentitySetup from './IdentitySetup.vue'
 
 const fb = useFeedback()
 
@@ -137,12 +150,22 @@ const emit = defineEmits<{ (e: 'password-changed'): void }>()
 
 const rooms = ref<any[]>([])
 const roomOptions = computed(() => [{ label: '未设置', value: '' }, ...rooms.value.map((r) => ({ label: r.name, value: r.id }))])
+const localSchools = ref<string[]>([])
+const schoolOptions = computed(() => {
+  const set = new Set<string>()
+  for (const s of [...localSchools.value, form.school]) {
+    const v = (s || '').trim()
+    if (v) set.add(v)
+  }
+  return [...set].map((v) => ({ label: v, value: v }))
+})
+const showIdentity = ref(false)
 const info = ref<any>(null)
 const admins = ref<any[]>([])
 const batchText = ref('')
 const created = ref<any[]>([])
 const adminErr = ref<string[]>([])
-const form = reactive({ room_id: '', enforce_room: false, python_path: '' })
+const form = reactive({ school: '', room_id: '', enforce_room: false, python_path: '' })
 const pw = reactive({ old: '', n1: '', n2: '' })
 const busy = ref(false)
 const msg = ref('')
@@ -154,21 +177,29 @@ const clearBusy = ref(false)
 
 async function load() {
   try {
-    const [s, rs, inf, as] = await Promise.all([
+    const [s, rs, inf, as, opts] = await Promise.all([
       adminApi<any>('GET', '/api/admin/settings'),
       adminApi<any[]>('GET', '/api/admin/rooms'),
       adminApi<any>('GET', '/api/admin/info'),
       adminApi<any[]>('GET', '/api/admin/admins'),
+      adminApi<any>('GET', '/api/admin/machine/options'),
     ])
     rooms.value = rs
     info.value = inf
     admins.value = as
+    localSchools.value = Array.isArray(opts.schools) ? opts.schools : []
+    form.school = s.school || ''
     form.room_id = s.room_id || ''
     form.enforce_room = !!s.enforce_room
     form.python_path = s.python_path || ''
   } catch (e: any) {
     fb.error(e.message || '加载失败')
   }
+}
+
+async function onIdentitySaved() {
+  msg.value = '本机学校与机房已保存'
+  await load()
 }
 
 async function save() {

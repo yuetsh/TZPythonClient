@@ -289,12 +289,15 @@ func (s *Service) GetReportConfig() ReportConfig {
 func (s *Service) ReportInfoDefaults(actor string) (school, roomName, teacherName string) {
 	teacherName = strings.TrimSpace(actor)
 	gs := s.GetGeneralSettings()
+	school = strings.TrimSpace(gs.School)
 	roomID := strings.TrimSpace(gs.RoomID)
 	if roomID != "" {
 		_ = s.db.QueryRow(`SELECT name FROM rooms WHERE id=?`, roomID).Scan(&roomName)
-		var sch string
-		if err := s.db.QueryRow(`SELECT school FROM students WHERE room_id=? AND school<>'' GROUP BY school ORDER BY COUNT(*) DESC LIMIT 1`, roomID).Scan(&sch); err == nil {
-			school = strings.TrimSpace(sch)
+		if school == "" {
+			var sch string
+			if err := s.db.QueryRow(`SELECT school FROM students WHERE room_id=? AND school<>'' GROUP BY school ORDER BY COUNT(*) DESC LIMIT 1`, roomID).Scan(&sch); err == nil {
+				school = strings.TrimSpace(sch)
+			}
 		}
 	}
 	if roomName == "" {

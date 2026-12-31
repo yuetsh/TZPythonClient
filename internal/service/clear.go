@@ -31,7 +31,7 @@ func deleteCount(tx *sql.Tx, query string) (int64, error) {
 }
 
 // ClearAllData 删除所有业务数据：班级、机房、学生、试卷、提交/成绩/运行记录、
-// 上传图片、上报日志、学生会话与登录失败记录，并重置「本机房」设置。
+// 上传图片、上报日志、学生会话与登录失败记录，并重置「本机学校 / 本机房」设置。
 // 保留管理员账号、管理员会话、AI 配置、上报配置、Python 路径与审计日志。
 func (s *Service) ClearAllData() (ClearResult, error) {
 	s.mu.Lock()
@@ -83,7 +83,7 @@ func (s *Service) ClearAllData() (ClearResult, error) {
 	if _, err := tx.Exec(`DELETE FROM sqlite_sequence WHERE name IN ('submissions','report_logs')`); err != nil {
 		return ClearResult{}, err
 	}
-	if _, err := tx.Exec(`DELETE FROM settings WHERE key=?`, settingRoomID); err != nil {
+	if _, err := tx.Exec(`DELETE FROM settings WHERE key IN (?,?)`, settingRoomID, settingSchool); err != nil {
 		return ClearResult{}, err
 	}
 	if err := tx.Commit(); err != nil {

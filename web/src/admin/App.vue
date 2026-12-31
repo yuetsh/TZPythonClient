@@ -160,6 +160,8 @@
         </div>
       </div>
     </template>
+
+    <IdentitySetup v-model:show="showIdentity" @saved="onIdentitySaved" />
   </div>
 </template>
 
@@ -168,6 +170,7 @@ import { reactive, ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { adminApi, ApiError, setCsrfToken } from '../shared/api'
 import { adminTabs } from './router'
+import IdentitySetup from './IdentitySetup.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -188,6 +191,8 @@ const setupError = ref('')
 const loginMode = ref<'login' | 'recover'>('login')
 const recoverForm = reactive({ password: '', confirm: '' })
 const recoverError = ref('')
+const showIdentity = ref(false)
+let identityChecked = false
 
 const currentTabLabel = computed(() => tabs.find((t) => t.key === tab.value)?.label || '')
 
@@ -227,10 +232,28 @@ async function fetchMe() {
     const data = await adminApi<any>('GET', '/api/admin/me')
     setCsrfToken(data.csrf_token || '')
     me.value = data
+    if (!data.must_change) await checkIdentityNeeded()
   } catch (e: any) {
     setCsrfToken('')
     me.value = null
+    identityChecked = false
   }
+}
+
+// 首次登录（本机学校与机房均未设置）时引导选择
+async function checkIdentityNeeded() {
+  if (identityChecked) return
+  identityChecked = true
+  try {
+    const s = await adminApi<any>('GET', '/api/admin/settings')
+    if (!s.room_id && !s.school) showIdentity.value = true
+  } catch (e) {
+    /* ignore */
+  }
+}
+
+function onIdentitySaved() {
+  /* 选择结果已写入本机设置，各页面重新加载时即可读取 */
 }
 
 async function loadSetup() {
@@ -383,6 +406,8 @@ async function doLogout() {
   }
   setCsrfToken('')
   me.value = null
+  identityChecked = false
+  showIdentity.value = false
   netOnline.value = null
   router.push({ name: 'overview' })
   loginMode.value = 'login'

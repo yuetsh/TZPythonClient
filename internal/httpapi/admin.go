@@ -86,7 +86,9 @@ func (s *Server) adminGetSettings(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminSaveSettings(w http.ResponseWriter, r *http.Request) {
 	var in struct {
+		School      string `json:"school"`
 		RoomID      string `json:"room_id"`
+		RoomName    string `json:"room_name"`
 		EnforceRoom bool   `json:"enforce_room"`
 		PythonPath  string `json:"python_path"`
 	}
@@ -94,12 +96,21 @@ func (s *Server) adminSaveSettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
-	if err := s.svc.UpdateGeneralSettings(in.RoomID, in.EnforceRoom, in.PythonPath); err != nil {
+	roomID := strings.TrimSpace(in.RoomID)
+	if roomID == "" && strings.TrimSpace(in.RoomName) != "" {
+		id, err := s.svc.ResolveRoom(in.RoomName)
+		if err != nil {
+			fail(w, http.StatusBadRequest, 40001, "保存本机房失败："+err.Error())
+			return
+		}
+		roomID = id
+	}
+	if err := s.svc.UpdateGeneralSettings(roomID, in.School, in.EnforceRoom, in.PythonPath); err != nil {
 		s.internalError(w, err)
 		return
 	}
 	s.svc.RefreshPython()
-	s.svc.Audit(subjectOf(r), "settings_save", "room_id="+in.RoomID)
+	s.svc.Audit(subjectOf(r), "settings_save", "school="+strings.TrimSpace(in.School)+" room_id="+roomID)
 	ok(w, s.svc.GetGeneralSettings())
 }
 
@@ -613,6 +624,19 @@ func (s *Server) adminSaveReportConfig(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminNetworkStatus(w http.ResponseWriter, r *http.Request) {
 	ok(w, s.svc.CheckNetwork())
+}
+
+func (s *Server) adminMachineOptions(w http.ResponseWriter, r *http.Request) {
+	ok(w, s.svc.LocalMachineOptions())
+}
+
+func (s *Server) adminReportDirectory(w http.ResponseWriter, r *http.Request) {
+	d, err := s.svc.PullReportDirectory()
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	ok(w, d)
 }
 
 func (s *Server) adminReportPush(w http.ResponseWriter, r *http.Request) {

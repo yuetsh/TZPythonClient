@@ -80,6 +80,7 @@ func (s *Server) routes() {
 			r.Get("/settings", s.adminGetSettings)
 			r.Post("/settings", s.adminSaveSettings)
 			r.Post("/settings/backup", s.adminBackup)
+			r.Get("/machine/options", s.adminMachineOptions)
 			r.Post("/clear-data", s.adminClearData)
 
 			r.Get("/classes", s.adminListClasses)
@@ -122,6 +123,7 @@ func (s *Server) routes() {
 
 			r.Get("/report/config", s.adminGetReportConfig)
 			r.Post("/report/config", s.adminSaveReportConfig)
+			r.Get("/report/directory", s.adminReportDirectory)
 			r.Get("/network/status", s.adminNetworkStatus)
 			r.Post("/report/push", s.adminReportPush)
 			r.Get("/report/logs", s.adminReportLogs)

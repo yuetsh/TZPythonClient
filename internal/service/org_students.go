@@ -212,6 +212,11 @@ func (s *Service) resolveClassByName(name string) (id string, err error) {
 	return it.ID, nil
 }
 
+// ResolveRoom 按 ID 或名称查找机房，不存在则按名称创建，返回机房 ID。
+func (s *Service) ResolveRoom(v string) (string, error) {
+	return s.resolveRoomByNameOrID(v)
+}
+
 // resolveRoomByNameOrID 按 ID 或名称查找机房，不存在则按名称创建。
 func (s *Service) resolveRoomByNameOrID(v string) (id string, err error) {
 	v = strings.TrimSpace(v)

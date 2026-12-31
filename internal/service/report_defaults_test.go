@@ -31,7 +31,7 @@ func TestReportInfoDefaults(t *testing.T) {
 			t.Fatalf("setup: %v", err)
 		}
 	}
-	if err := svc.UpdateGeneralSettings("r1", false, ""); err != nil {
+	if err := svc.UpdateGeneralSettings("r1", "", false, ""); err != nil {
 		t.Fatal(err)
 	}
 	school, room, teacher := svc.ReportInfoDefaults("teacher01")

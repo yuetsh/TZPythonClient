@@ -80,9 +80,10 @@
 | DELETE | `/api/admin/admins/{username}` | 删除教师账号（不能删除自己或最后一个管理员，删除后其会话失效） |
 | POST | `/api/admin/admins/reset-password` | `{username, password?}` 重置其他教师账号密码（留空自动生成），返回 `{username, password}`，其原有会话失效 |
 | GET | `/api/admin/info` | 服务概览（地址、Python 状态、统计、当前考试） |
-| GET/POST | `/api/admin/settings` | `{room_id, enforce_room, python_path}` |
+| GET/POST | `/api/admin/settings` | `{school, room_id, room_name?, enforce_room, python_path}`；`room_id` 为空且填了 `room_name` 时按名称查找或自动创建机房 |
 | POST | `/api/admin/settings/backup` | `{"path"}` |
-| POST | `/api/admin/clear-data` | `{"confirm":"DELETE_ALL"}` 删除所有业务数据（班级/机房/学生/试卷/提交/成绩/上传图片/上报日志/学生会话，重置本机房设置），保留管理员账号、AI/上报配置与 Python 路径；确认文本不符返回 400 |
+| GET | `/api/admin/machine/options` | 本机学校机房选项（来自学生名单与机房字典）及当前设置：`{schools, rooms:[{school, room_name}], school, room_id, room_name}`；机房所属学校优先取本机设置，否则按机房学生最多的学校推断 |
+| POST | `/api/admin/clear-data` | `{"confirm":"DELETE_ALL"}` 删除所有业务数据（班级/机房/学生/试卷/提交/成绩/上传图片/上报日志/学生会话，重置本机学校/本机房设置），保留管理员账号、AI/上报配置与 Python 路径；确认文本不符则返回 400 |
 | GET/POST | `/api/admin/classes` | 列表 / `{"name"}` 新增 |
 | PUT/DELETE | `/api/admin/classes/{id}` | `{"name"}` 重命名 / 删除（有学生引用时拒绝） |
 | GET/POST | `/api/admin/rooms` | 列表 / `{"name","note"}` 新增 |
@@ -108,7 +109,8 @@
 | GET | `/api/admin/export/submissions.json?exam_id=` | 导出 JSON（`{"exam_id","records":[...]}`，与上报记录同构） |
 | GET/POST | `/api/admin/ai/config` | `{enabled, api_key, base_url, model, timeout_ms, max_concurrency, auto_apply, clear_key?}`；`GET` 返回 `has_key` 与 `api_key_masked` |
 | POST | `/api/admin/ai/test` | 测试 `GET {base_url}/models` |
-| GET/POST | `/api/admin/report/config` | `{enabled, url, token, mode, room_id, school, room_name, teacher_name}`，`mode`: `after_grading`（默认）/ `on_submit`；不填 `token` 时须填 `school`、`room_name`、`teacher_name`。未填写时会自动补齐：学校取学生名单学校，机房名称取“本机房”设置，教师姓名取当前登录账号 |
+| GET/POST | `/api/admin/report/config` | `{enabled, url, token, mode, room_id, school, room_name, teacher_name}`，`mode`: `after_grading`（默认）/ `on_submit`；不填 `token` 时须填 `school`、`room_name`、`teacher_name`。未填写时会自动补齐：学校优先取“本机学校”设置（未设置时取学生名单学校），机房名称取“本机房”设置，教师姓名取当前登录账号 |
+| GET | `/api/admin/report/directory` | 联网时从数据中心拉取公开的学校机房目录（`GET {中心}/api/directory`），返回 `{schools, rooms:[{school, room_name}]}`，用于首次登录选择本机学校机房；离线或中心不可达返回 400 |
 | GET | `/api/admin/network/status` | 检测外网连通性，并发探测数据中心 `/api/health` 与 AI 服务 `/models`，返回 `{online, checked_at, targets:[{name, url, ok, latency_ms, error?}]}`，任一可达即 `online=true` |
 | POST | `/api/admin/report/push` | 立即上报未同步记录，返回 `{count, message}` |
 | GET | `/api/admin/report/logs` | 最近 50 条上报日志 |

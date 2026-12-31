@@ -59,7 +59,7 @@
         <tbody>
           <tr><td style="width: 150px">数据目录</td><td class="mono">{{ info.data_dir }}</td></tr>
           <tr><td>Python 运行环境</td><td><span v-if="info.python_ok" class="badge ok">正常</span><span v-else class="badge err">不可用：{{ info.python_error }}</span> <span class="mono muted">{{ info.python_path }}</span></td></tr>
-          <tr><td>本机房</td><td>{{ info.room_name || info.room_id || '未设置' }} <span v-if="info.enforce_room" class="tag">已开启机房归属校验</span></td></tr>
+          <tr><td>本机学校 / 机房</td><td><span v-if="info.school">{{ info.school }} / </span>{{ info.room_name || info.room_id || '未设置' }} <span v-if="info.enforce_room" class="tag">已开启机房归属校验</span></td></tr>
           <tr><td>版本</td><td>{{ info.app_name }} v{{ info.version }}</td></tr>
         </tbody>
       </table>

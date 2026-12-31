@@ -18,6 +18,7 @@ type ServerInfo struct {
 	PythonPath      string   `json:"python_path"`
 	PythonOK        bool     `json:"python_ok"`
 	PythonError     string   `json:"python_error"`
+	School          string   `json:"school"`
 	RoomID          string   `json:"room_id"`
 	RoomName        string   `json:"room_name"`
 	EnforceRoom     bool     `json:"enforce_room"`
@@ -93,6 +94,7 @@ func (s *Service) Info(appName string) ServerInfo {
 		DataDir:     s.dataDir,
 		UploadsDir:  filepath.Join(s.dataDir, "uploads"),
 		IPs:         localIPs(),
+		School:      gs.School,
 		RoomID:      gs.RoomID,
 		EnforceRoom: gs.EnforceRoom,
 	}

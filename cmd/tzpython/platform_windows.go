@@ -77,7 +77,7 @@ const (
 	tpmRightButton = 0x0002
 	tpmReturnCmd   = 0x0100
 
-	imageIcon    = 1
+	imageIcon      = 1
 	lrLoadFromFile = 0x0010
 
 	smCxSmIcon = 49
@@ -135,12 +135,11 @@ type notifyIconData struct {
 }
 
 var (
-	trayHwnd  uintptr
-	trayURL   string
-	trayIcon  uintptr
+	trayHwnd   uintptr
+	trayURL    string
+	trayIcon   uintptr
 	taskbarMsg uint32
 )
-
 
 func copyUTF16(dst []uint16, s string) {
 	src := syscall.StringToUTF16(s)

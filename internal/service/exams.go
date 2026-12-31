@@ -282,7 +282,6 @@ func (e *Exam) fillComputed() {
 	}
 }
 
-
 func (s *Service) fillExamCounts(e *Exam) {
 	_ = s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(CASE WHEN status='submitted' THEN 1 ELSE 0 END),0) FROM submissions WHERE exam_id=?`, e.ID).
 		Scan(&e.SubmissionCount, &e.SubmittedCount)

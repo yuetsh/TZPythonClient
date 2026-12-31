@@ -115,11 +115,11 @@ func (s *Service) PullCenterRosters(kind string) ([]CenterRoster, error) {
 	return out, nil
 }
 
-// DownloadCenterRoster 从数据中心下载指定学生名单的原始文件。
+// DownloadCenterRoster 从数据中心下载指定名单（学生/教师）的原始文件。
 func (s *Service) DownloadCenterRoster(id string) (filename string, data []byte, err error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return "", nil, errors.New("请选择要拉取的学生名单")
+		return "", nil, errors.New("请选择要拉取的名单")
 	}
 	resp, err := s.centerRequest(http.MethodGet, "/api/rosters/"+url.PathEscape(id)+"/download", 30*time.Second)
 	if err != nil {
@@ -127,7 +127,7 @@ func (s *Service) DownloadCenterRoster(id string) (filename string, data []byte,
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return "", nil, errors.New("数据中心找不到该学生名单，可能已被删除")
+		return "", nil, errors.New("数据中心找不到该名单，可能已被删除")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -135,7 +135,7 @@ func (s *Service) DownloadCenterRoster(id string) (filename string, data []byte,
 	}
 	data, err = io.ReadAll(io.LimitReader(resp.Body, maxRosterImportSize+1))
 	if err != nil {
-		return "", nil, errors.New("下载学生名单失败")
+		return "", nil, errors.New("下载名单失败")
 	}
 	if len(data) > maxRosterImportSize {
 		return "", nil, fmt.Errorf("名单文件不能超过 %d MB", maxRosterImportSize>>20)

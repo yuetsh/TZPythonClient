@@ -401,22 +401,22 @@ async function loadAll() {
   await loadOrg()
 }
 
-function onUploadChange(options: { fileList: UploadFileInfo[] }) {
+// pickRosterFile 从 n-upload 的 change 事件中取出并校验名单文件（.csv / .json）。
+function pickRosterFile(options: { fileList: UploadFileInfo[] }): { file: File; list: UploadFileInfo[] } | null {
   const last = options.fileList.length ? options.fileList[options.fileList.length - 1] : null
   const raw = last?.file || null
-  if (!raw) {
-    uploadFiles.value = []
-    pickedFile.value = null
-    return
-  }
+  if (!raw) return null
   if (!/\.(csv|json)$/i.test(raw.name)) {
     fb.warn('请选择 .csv 或 .json 文件')
-    uploadFiles.value = []
-    pickedFile.value = null
-    return
+    return null
   }
-  uploadFiles.value = last ? [last] : []
-  pickedFile.value = raw
+  return { file: raw, list: last ? [last] : [] }
+}
+
+function onUploadChange(options: { fileList: UploadFileInfo[] }) {
+  const picked = pickRosterFile(options)
+  uploadFiles.value = picked ? picked.list : []
+  pickedFile.value = picked ? picked.file : null
   importResult.value = null
 }
 
@@ -463,9 +463,7 @@ async function openCenterModal(kind: 'student' | 'teacher' = 'student') {
   centerModal.show = true
   centerModal.rosters = []
   centerModal.error = ''
-  centerPickedFile.value = null
-  centerUploadFiles.value = []
-  centerImportResult.value = null
+  clearCenterPickedFile()
   await loadCenterRosters()
 }
 
@@ -543,28 +541,16 @@ async function onCenterUploadFile(ev: Event) {
 }
 
 function onCenterPickFile(options: { fileList: UploadFileInfo[] }) {
-  const last = options.fileList.length ? options.fileList[options.fileList.length - 1] : null
-  const raw = last?.file || null
-  if (!raw) {
-    centerUploadFiles.value = []
-    centerPickedFile.value = null
-    return
-  }
-  if (!/\.(csv|json)$/i.test(raw.name)) {
-    fb.warn('请选择 .csv 或 .json 文件')
-    centerUploadFiles.value = []
-    centerPickedFile.value = null
-    return
-  }
-  centerUploadFiles.value = last ? [last] : []
-  centerPickedFile.value = raw
+  const picked = pickRosterFile(options)
+  centerUploadFiles.value = picked ? picked.list : []
+  centerPickedFile.value = picked ? picked.file : null
   centerImportResult.value = null
 }
 
-function clearCenterPickedFile() {
+function clearCenterPickedFile(keepResult = false) {
   centerUploadFiles.value = []
   centerPickedFile.value = null
-  centerImportResult.value = null
+  if (!keepResult) centerImportResult.value = null
 }
 
 async function uploadCenterLocal() {
@@ -584,7 +570,7 @@ async function uploadCenterFile(f: File, keepOpen = false) {
     await loadAll()
     if (keepOpen) {
       centerImportResult.value = res
-      clearCenterPickedFileKeepResult()
+      clearCenterPickedFile(true)
     } else {
       centerModal.show = false
       clearCenterPickedFile()
@@ -595,11 +581,6 @@ async function uploadCenterFile(f: File, keepOpen = false) {
   } finally {
     centerModal.uploading = false
   }
-}
-
-function clearCenterPickedFileKeepResult() {
-  centerUploadFiles.value = []
-  centerPickedFile.value = null
 }
 
 async function doClearStudents() {

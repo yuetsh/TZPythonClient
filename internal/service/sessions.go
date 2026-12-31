@@ -20,21 +20,21 @@ type SessionStudent struct {
 
 // Session 场次：一张试卷在一个机房、一个时间窗口内的一场考试，指定考生名单。
 type Session struct {
-	ID               string            `json:"id"`
-	ExamID           string            `json:"exam_id"`
-	ExamTitle        string            `json:"exam_title"`
-	RoomID           string            `json:"room_id"`
-	RoomName         string            `json:"room_name"`
-	Name             string            `json:"name"`
-	StartAt          string            `json:"start_at"`
-	EndAt            string            `json:"end_at"`
-	Status           string            `json:"status"` // scheduled / running / ended
-	RemainingSeconds int64             `json:"remaining_seconds"`
-	StudentCount     int               `json:"student_count"`
-	SubmissionCount  int               `json:"submission_count"`
-	SubmittedCount   int               `json:"submitted_count"`
-	Students         []SessionStudent  `json:"students,omitempty"`
-	StudentExamNos   []string          `json:"student_exam_nos,omitempty"`
+	ID               string           `json:"id"`
+	ExamID           string           `json:"exam_id"`
+	ExamTitle        string           `json:"exam_title"`
+	RoomID           string           `json:"room_id"`
+	RoomName         string           `json:"room_name"`
+	Name             string           `json:"name"`
+	StartAt          string           `json:"start_at"`
+	EndAt            string           `json:"end_at"`
+	Status           string           `json:"status"` // scheduled / running / ended
+	RemainingSeconds int64            `json:"remaining_seconds"`
+	StudentCount     int              `json:"student_count"`
+	SubmissionCount  int              `json:"submission_count"`
+	SubmittedCount   int              `json:"submitted_count"`
+	Students         []SessionStudent `json:"students,omitempty"`
+	StudentExamNos   []string         `json:"student_exam_nos,omitempty"`
 }
 
 // SessionInput 创建/修改场次的入参。
@@ -60,7 +60,6 @@ func parseSessionTime(v string) (time.Time, error) {
 	}
 	return time.Time{}, errors.New("时间格式不正确")
 }
-
 
 // sessionState 返回场次此刻状态：早于开始时间为 scheduled，窗口内为 running，否则 ended。
 func sessionState(storedStatus, startAt, endAt string, now time.Time) string {

@@ -3,19 +3,6 @@
     <n-alert v-if="error" type="error" :bordered="false" style="margin-bottom: 14px">{{ error }}</n-alert>
 
     <div class="panel">
-      <h3>外网连接</h3>
-      <div class="row" style="align-items: center; flex-wrap: wrap">
-        <span class="badge" :class="net.loading ? 'info' : net.online ? 'ok' : 'err'">
-          {{ net.loading ? '检测中…' : net.online ? '已连接外网' : '未连接外网' }}
-        </span>
-        <span v-for="t in net.targets" :key="t.name" class="muted" style="font-size: 13px">
-          {{ t.name }}：<span :style="{ color: t.ok ? 'var(--ok)' : 'var(--err)' }">{{ t.ok ? `可达（${t.latency_ms}ms）` : '不可达' }}</span>
-        </span>
-        <n-button size="small" :loading="net.loading" :disabled="net.loading" @click="checkNetwork">重新检测</n-button>
-      </div>
-    </div>
-
-    <div class="panel">
       <h3>AI 阅卷（DeepSeek）</h3>
       <div class="form-row">
         <label>启用 AI 阅卷</label>

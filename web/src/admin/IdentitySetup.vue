@@ -87,21 +87,14 @@ const roomName = ref<string | null>(null)
 const netState = ref<'checking' | 'online' | 'offline' | 'failed'>('checking')
 const netError = ref('')
 
-const configuredSchool = computed(() => ((settings.value && settings.value.school) || '').trim())
-
 const schoolOptions = computed(() => {
   const set = new Set<string>()
-  // 本机学校已配置后只展示本校，不再列出数据中心的其他学校
-  if (configuredSchool.value) {
-    set.add(configuredSchool.value)
-  } else {
-    for (const s of [...localSchools.value, ...centerSchools.value]) {
-      const v = (s || '').trim()
-      if (v) set.add(v)
-    }
+  for (const s of [...localSchools.value, ...centerSchools.value]) {
+    const v = (s || '').trim()
+    if (v) set.add(v)
   }
   const cur = (school.value || '').trim()
-  if (cur && (!configuredSchool.value || cur === configuredSchool.value)) set.add(cur)
+  if (cur) set.add(cur)
   return [...set].map((v) => ({ label: v, value: v }))
 })
 

@@ -65,7 +65,7 @@
           <span class="muted">尚未安排场次。请到“试卷与考试”中点击“安排场次”。</span>
         </div>
       </template>
-      <div v-else class="empty">还没有试卷，请先到“试卷与考试”中创建试卷。</div>
+      <div v-else class="empty">还没有试卷，请先到“试卷与考试”中从数据中心拉取试卷。</div>
     </div>
 
     <div class="panel" v-if="info">

@@ -111,7 +111,7 @@
 | GET/PUT/DELETE | `/api/admin/sessions/{id}` | 场次详情 / 修改 / 删除（有提交时拒绝）；场次进行中时 PUT 仅允许调整考生名单：可新增考生，不能移除已登录或已有提交/草稿记录的考生，场次名称与时间不变；已结束场次不能修改 |
 | POST | `/api/admin/sessions/{id}/end` | 结束场次（自动提交有草稿的未交卷学生） |
 | POST | `/api/admin/sessions/{id}/extend` | `{"minutes"}` 延时 |
-| GET | `/api/admin/submissions?exam_id=&status=&q=` | 提交列表；`status` 可为 `pending`（待阅卷/运行中/AI 中）、`graded`、`unsubmitted`（未提交的名单学生） |
+| GET | `/api/admin/submissions?exam_id=&status=&q=` | 提交列表；`status` 可为 `pending`（待阅卷/运行中/AI 中）、`graded`、`unsubmitted`（未提交的名单学生）、`all`（全部考生，含已提交/作答中/已登录未作答/未登录未作答状态） |
 | GET | `/api/admin/submissions/{id}` | 提交详情：答案、`paper`、`scores`、`runs` |
 | POST | `/api/admin/submissions/{id}/grade` | `{"question_id","score","comment"}` 人工评分 |
 | POST | `/api/admin/submissions/{id}/adopt-ai` | `{"question_id"}` 采纳 AI 建议 |

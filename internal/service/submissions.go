@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"tzpython/internal/model"
 )
@@ -98,7 +99,9 @@ func (s *Service) ListSubmissions(examID, status, q string) ([]SubmissionListIte
 	case "pending":
 		sqlStr += ` AND s.grading_status IN ('pending_grade','grading')`
 	case "unsubmitted":
-		return s.listDraftStudents(examID, q)
+		return s.listExamStudents(examID, q, false)
+	case "all":
+		return s.listExamStudents(examID, q, true)
 	default:
 		sqlStr += ` AND s.grading_status=?`
 		args = append(args, status)
@@ -137,8 +140,10 @@ func scanSubmissionItem(sc interface{ Scan(...any) error }) (SubmissionListItem,
 	return it, err
 }
 
-// listDraftStudents 未提交学生（草稿或从未作答）。
-func (s *Service) listDraftStudents(examID, q string) ([]SubmissionListItem, error) {
+// listExamStudents 按场次考生名单列出考生及其作答状态。
+// includeSubmitted=false 用于未提交学生筛选；includeSubmitted=true 用于「全部考生」。
+// 状态值：submitted（已提交）、draft（作答中/有草稿）、online（已登录未作答）、unsubmitted（未登录未作答）。
+func (s *Service) listExamStudents(examID, q string, includeSubmitted bool) ([]SubmissionListItem, error) {
 	if examID == "" {
 		if cur := s.CurrentExam(); cur != nil {
 			examID = cur.ID
@@ -147,11 +152,27 @@ func (s *Service) listDraftStudents(examID, q string) ([]SubmissionListItem, err
 	if examID == "" {
 		return []SubmissionListItem{}, nil
 	}
-	// 如果该试卷已有场次，未提交名单按最近一个场次的考生名单统计
+	// 如果该试卷已有场次，名单按最近一个场次的考生名单统计
 	var sessID string
 	_ = s.db.QueryRow(`SELECT id FROM exam_sessions WHERE exam_id=? ORDER BY start_at DESC, id DESC LIMIT 1`, examID).Scan(&sessID)
+	// 当前处于登录态的学生（sessions 表 kind=student，subject 为考号）
+	online := map[string]bool{}
+	nowUTC := fmtTime(time.Now().UTC())
+	if srows, qerr := s.db.Query(`SELECT subject FROM sessions WHERE kind='student' AND expires_at > ?`, nowUTC); qerr == nil {
+		for srows.Next() {
+			var no string
+			if srows.Scan(&no) == nil {
+				online[no] = true
+			}
+		}
+		srows.Close()
+	}
 	var sqlStr string
 	var args []any
+	where := ""
+	if !includeSubmitted {
+		where = ` AND (s.id IS NULL OR s.status='draft')`
+	}
 	if sessID != "" {
 		sqlStr = `SELECT st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,''), s.id, s.status, s.grading_status, s.total_score, s.objective_score, s.program_score, s.revision, s.submitted_at, s.updated_at, s.synced, s.sync_error
 			FROM exam_session_students ss
@@ -159,7 +180,7 @@ func (s *Service) listDraftStudents(examID, q string) ([]SubmissionListItem, err
 			LEFT JOIN classes c ON c.id=st.class_id
 			LEFT JOIN rooms r ON r.id=st.room_id
 			LEFT JOIN submissions s ON s.exam_no=st.exam_no AND s.session_id=?
-			WHERE ss.session_id=? AND (s.id IS NULL OR s.status='draft')`
+			WHERE ss.session_id=?` + where
 		args = append(args, sessID, sessID)
 	} else {
 		sqlStr = `SELECT st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,''), s.id, s.status, s.grading_status, s.total_score, s.objective_score, s.program_score, s.revision, s.submitted_at, s.updated_at, s.synced, s.sync_error
@@ -167,7 +188,7 @@ func (s *Service) listDraftStudents(examID, q string) ([]SubmissionListItem, err
 			LEFT JOIN classes c ON c.id=st.class_id
 			LEFT JOIN rooms r ON r.id=st.room_id
 			LEFT JOIN submissions s ON s.exam_no=st.exam_no AND s.exam_id=?
-			WHERE (s.id IS NULL OR s.status='draft')`
+			WHERE 1=1` + where
 		args = append(args, examID)
 	}
 	if q = strings.TrimSpace(q); q != "" {
@@ -196,7 +217,6 @@ func (s *Service) listDraftStudents(examID, q string) ([]SubmissionListItem, err
 		it.SessionID = sessID
 		it.Name, it.ClassName, it.RoomName = name, cls, room
 		it.ID = id.Int64
-		it.Status = "draft"
 		if status.Valid && status.String != "" {
 			it.Status = status.String
 			it.GradingStatus = gs.String
@@ -208,6 +228,11 @@ func (s *Service) listDraftStudents(examID, q string) ([]SubmissionListItem, err
 			it.SyncError = syncErr.String
 		} else {
 			it.GradingStatus = "none"
+			if online[it.ExamNo] {
+				it.Status = "online"
+			} else {
+				it.Status = "unsubmitted"
+			}
 		}
 		out = append(out, it)
 	}

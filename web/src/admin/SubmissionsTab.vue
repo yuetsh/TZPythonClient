@@ -26,7 +26,7 @@
               <td>{{ s.name || '-' }}</td>
               <td>{{ s.class_name || '-' }}</td>
               <td>
-                <span class="badge" :class="s.status === 'submitted' ? 'ok' : s.status === 'draft' ? 'warn' : ''">{{ s.status === 'submitted' ? '已提交' : s.status === 'draft' ? '草稿' : '未提交' }}</span>
+                <span class="badge" :class="studentStatusClass(s.status)">{{ studentStatusText(s.status) }}</span>
               </td>
               <td><span class="badge" :class="gradeClass(s.grading_status)">{{ gradeLabel(s.grading_status) }}</span></td>
               <td><strong>{{ scoreText(s.total_score) }}</strong></td>
@@ -198,18 +198,20 @@ const examOptions = computed(() => [
   ...exams.value.map((e) => ({ label: `${e.title}（${statusLabel(e.status)}）`, value: e.id })),
 ])
 const statusOptions = [
+  { label: '全部考生', value: 'all' },
   { label: '全部已提交', value: '' },
   { label: '待运行 / 待阅卷', value: 'pending' },
   { label: '已完成阅卷', value: 'graded' },
   { label: '未提交学生', value: 'unsubmitted' },
 ]
 const examId = ref(props.initialExamId || '')
-const statusFilter = ref('')
+const statusFilter = ref('all')
 const q = ref('')
 const list = ref<any[]>([])
 const emptyText = computed(() => {
   if (!examId.value) return '请选择考试'
-  if (!statusFilter.value) return '暂无已提交记录，可在状态下拉选择“未提交学生”查看未提交名单'
+  if (statusFilter.value === 'all') return '所选考试暂无考生名单'
+  if (!statusFilter.value) return '暂无已提交记录，可在状态下拉选择“全部考生”或“未提交学生”'
   if (statusFilter.value === 'unsubmitted') return '所选考试暂无未提交学生'
   return '暂无符合条件的记录'
 })
@@ -228,6 +230,16 @@ function typeLabel(t: string) {
 function statusLabel(s: string) {
   const m: Record<string, string> = { draft: '草稿', ready: '待开考', running: '进行中', ended: '已结束' }
   return m[s] || s
+}
+function studentStatusText(s: string) {
+  const m: Record<string, string> = { submitted: '已提交', draft: '作答中', online: '已登录未作答', unsubmitted: '未登录未作答' }
+  return m[s] || '未提交'
+}
+function studentStatusClass(s: string) {
+  if (s === 'submitted') return 'ok'
+  if (s === 'draft') return 'warn'
+  if (s === 'online') return 'info'
+  return ''
 }
 function gradeLabel(s: string) {
   const m: Record<string, string> = { none: '未提交', grading: '判分中', pending_grade: '待阅卷', graded: '已完成' }

@@ -105,6 +105,10 @@
         <div v-else-if="exam.status === 'ready'" class="center-box card msg-card">
           <h2>考试尚未开始</h2>
           <p class="muted" v-if="exam.session_name">本场：{{ exam.session_name }}</p>
+          <div v-if="exam.start_at" class="start-countdown">
+            <div class="sc-label">距离考试开始还有</div>
+            <div class="sc-value">{{ fmtTime(startRemaining) }}</div>
+          </div>
           <p class="muted" v-if="exam.start_at">考试开始时间：{{ fmtDateTime(exam.start_at) }}</p>
           <p class="muted">请稍候，开始时间到达后页面会自动进入答题。</p>
         </div>
@@ -322,10 +326,12 @@ async function loadStudents() {
 const kicked = ref(false)
 const kickedMsg = ref('')
 const remaining = ref(0)
-// 倒计时使用单调时钟（performance.now）锚定服务端下发的剩余时间，
+const startRemaining = ref(0)
+let startDeadlineMono = 0
+let lastReadyReloadAt = 0
+// 倒计时使用单调时钟（performance.now）锚定服务端下发的剩余时间或服务端时间与开始时间之差，
 // 学生修改本机系统时间不会影响倒计时；最终时限仍以服务端为准。
 const monoNow = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now())
-let deadlineMono = 0
 const submitting = ref(false)
 const saveStatus = ref('') // saving | saved | error | ''
 const submitted = computed(() => !!exam.value?.submitted)
@@ -504,6 +510,23 @@ function codeSegments(q: any): CodeSeg[] {
   return out
 }
 
+function anchorStartCountdown(startAt?: string, serverTime?: string) {
+  if (!startAt || !serverTime) {
+    startRemaining.value = 0
+    startDeadlineMono = 0
+    return
+  }
+  const diff = Date.parse(startAt) - Date.parse(serverTime)
+  if (!isFinite(diff)) {
+    startRemaining.value = 0
+    startDeadlineMono = 0
+    return
+  }
+  const ms = Math.max(0, diff)
+  startDeadlineMono = monoNow() + ms
+  startRemaining.value = Math.ceil(ms / 1000)
+}
+
 function fmtTime(sec: number) {
   sec = Math.max(0, Math.floor(sec))
   const h = Math.floor(sec / 3600)
@@ -583,6 +606,8 @@ async function loadExam(silent = false) {
     if (data.status === 'running') {
       deadlineMono = monoNow() + (data.remaining_seconds || 0) * 1000
       remaining.value = data.remaining_seconds || 0
+    } else if (data.status === 'ready') {
+      anchorStartCountdown(data.start_at, data.server_time)
     }
   } finally {
     if (!silent) loading.value = false
@@ -874,7 +899,20 @@ function showFiveMinReminder() {
 }
 
 function tick() {
-  if (!exam.value || exam.value.status !== 'running') return
+  if (!exam.value) return
+  if (exam.value.status === 'ready') {
+    const sec = Math.max(0, Math.ceil((startDeadlineMono - monoNow()) / 1000))
+    startRemaining.value = sec
+    if (sec <= 0) {
+      const now = Date.now()
+      if (now - lastReadyReloadAt >= 1000) {
+        lastReadyReloadAt = now
+        loadExam(true).catch(() => {})
+      }
+    }
+    return
+  }
+  if (exam.value.status !== 'running') return
   const sec = Math.max(0, Math.ceil((deadlineMono - monoNow()) / 1000))
   remaining.value = sec
   if (sec <= 0 && !autoSubmitted) {
@@ -917,7 +955,11 @@ async function poll() {
         await loadExam(true)
       }
     } else if (st.exam_status === 'ready') {
-      if (prev !== 'ready') await loadExam(true)
+      if (prev !== 'ready') {
+        await loadExam(true)
+      } else if (exam.value.start_at && (st as any).server_time) {
+        anchorStartCountdown(exam.value.start_at, (st as any).server_time)
+      }
     } else if (prev !== 'no_exam') {
       await loadExam(true)
     }
@@ -978,6 +1020,9 @@ onBeforeUnmount(() => {
 .center-box.full { min-height: 100vh; display: flex; align-items: center; justify-content: center; }
 .msg-card { max-width: 520px; margin: 60px auto; padding: 36px 24px; }
 .msg-card h2 { margin: 0 0 8px; color: var(--text); }
+.start-countdown { margin: 22px auto 18px; padding: 16px 20px 18px; max-width: 340px; border-radius: 14px; background: linear-gradient(135deg, #eff6ff 0%, #e0edff 100%); border: 1px solid #bfdbfe; box-shadow: 0 6px 20px rgba(37, 99, 235, .12); }
+.start-countdown .sc-label { font-size: 15px; font-weight: 600; color: #1e40af; letter-spacing: 1px; margin-bottom: 4px; }
+.start-countdown .sc-value { font-family: Consolas, "Courier New", monospace; font-size: 54px; line-height: 1.15; font-weight: 800; color: var(--primary); letter-spacing: 2px; font-variant-numeric: tabular-nums; }
 
 .login-wrap { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; }
 .login-card { width: 100%; max-width: 920px; padding: 24px 30px 22px; box-shadow: 0 8px 30px rgba(15, 23, 42, .06); }

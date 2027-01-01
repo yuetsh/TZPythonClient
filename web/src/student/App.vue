@@ -196,22 +196,21 @@
               <div class="sheet-progress">
                 已答 <b>{{ answeredCount }}</b> / {{ totalQuestions }} 题
               </div>
-              <div class="sheet-grid">
-                <button
-                  v-for="(q, idx) in exam.questions"
-                  :key="q.id"
-                  type="button"
-                  class="sheet-item"
-                  :class="[`t-${q.type}`, { done: isAnswered(q), current: activeQid === q.id }]"
-                  :title="`第 ${idx + 1} 题（${typeLabel(q.type)}）${isAnswered(q) ? '已答' : '未答'}`"
-                  @click="jumpTo(q.id)"
-                >
-                  <span class="si-no">{{ idx + 1 }}</span>
-                  <span class="si-type">{{ shortTypeLabel(q.type) }}</span>
-                </button>
-              </div>
-              <div class="sheet-types">
-                <span v-for="t in sheetTypes" :key="t.key"><i class="lg" :class="`t-${t.key}`"></i>{{ t.label }}</span>
+              <div v-for="grp in sheetGroups" :key="grp.type" class="sheet-group">
+                <div class="sheet-group-title">{{ grp.label }} <span>共 {{ grp.items.length }} 题</span></div>
+                <div class="sheet-grid">
+                  <button
+                    v-for="it in grp.items"
+                    :key="it.q.id"
+                    type="button"
+                    class="sheet-item"
+                    :class="{ done: isAnswered(it.q), current: activeQid === it.q.id }"
+                    :title="`第 ${it.no} 题（${grp.label}）${isAnswered(it.q) ? '已答' : '未答'}`"
+                    @click="jumpTo(it.q.id)"
+                  >
+                    {{ it.no }}
+                  </button>
+                </div>
               </div>
               <div class="sheet-legend">
                 <span><i class="lg done"></i>已答</span>
@@ -323,16 +322,19 @@ let autoSubmitted = false
 let savingEnabled = false
 let pollBusy = false
 
-const TYPE_SHORT: Record<string, string> = { single: '单选', multiple: '多选', judge: '判断', blank: '填空', program: '编程' }
-function shortTypeLabel(t: string) {
-  return TYPE_SHORT[t] || t
-}
-const sheetTypes = computed(() => {
-  const seen: string[] = []
-  for (const q of exam.value?.questions || []) {
-    if (!seen.includes(q.type)) seen.push(q.type)
-  }
-  return seen.map((t) => ({ key: t, label: TYPE_SHORT[t] || t }))
+const sheetGroups = computed(() => {
+  const groups: { type: string; label: string; items: { q: any; no: number }[] }[] = []
+  const byType = new Map<string, { type: string; label: string; items: { q: any; no: number }[] }>()
+  ;(exam.value?.questions || []).forEach((q: any, i: number) => {
+    let g = byType.get(q.type)
+    if (!g) {
+      g = { type: q.type, label: typeLabel(q.type), items: [] }
+      byType.set(q.type, g)
+      groups.push(g)
+    }
+    g.items.push({ q, no: i + 1 })
+  })
+  return groups
 })
 function typeLabel(t: string) {
   const m: Record<string, string> = { single: '单选题', multiple: '多选题', judge: '判断题', blank: '代码填空题', program: '程序题' }
@@ -795,25 +797,17 @@ onBeforeUnmount(() => {
 .sheet-progress { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
 .sheet-progress b { color: var(--primary); font-size: 14px; }
 .sheet-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-.sheet-item { appearance: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-height: 46px; padding: 4px 2px; border: 1px solid var(--line); border-top: 3px solid var(--tc, var(--line)); border-radius: 8px; background: #fff; color: #475569; cursor: pointer; font-family: inherit; transition: border-color .15s, background .15s, color .15s; }
-.sheet-item .si-no { font-size: 14px; font-weight: 700; line-height: 1.15; }
-.sheet-item .si-type { font-size: 10px; font-weight: 500; line-height: 1.1; color: var(--tc, #64748b); }
-.sheet-item.t-single, .lg.t-single { --tc: #2563eb; }
-.sheet-item.t-multiple, .lg.t-multiple { --tc: #7c3aed; }
-.sheet-item.t-judge, .lg.t-judge { --tc: #0891b2; }
-.sheet-item.t-blank, .lg.t-blank { --tc: #d97706; }
-.sheet-item.t-program, .lg.t-program { --tc: #db2777; }
-.sheet-item:hover { border-color: var(--primary); border-top-color: var(--tc, var(--primary)); color: var(--primary); }
-.sheet-item.done { background: #dcfce7; border-color: #86efac; border-top-color: var(--tc, #86efac); color: #166534; }
-.sheet-item.done .si-type { color: #166534; }
-.sheet-item.current { border-color: var(--primary); border-top-color: var(--tc, var(--primary)); box-shadow: 0 0 0 2px rgba(37, 99, 235, .22); color: var(--primary); }
+.sheet-group + .sheet-group { margin-top: 10px; }
+.sheet-group-title { font-size: 12px; font-weight: 600; color: #475569; margin-bottom: 6px; }
+.sheet-group-title span { font-weight: 400; color: var(--muted); }
+.sheet-item { appearance: none; height: 34px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: #475569; font-size: 13px; font-weight: 600; cursor: pointer; font-family: inherit; transition: border-color .15s, background .15s, color .15s; }
+.sheet-item:hover { border-color: var(--primary); color: var(--primary); }
+.sheet-item.done { background: #dcfce7; border-color: #86efac; color: #166534; }
+.sheet-item.current { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(37, 99, 235, .22); color: var(--primary); }
 .sheet-item.done.current { color: #166534; }
-.sheet-types { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 10px; font-size: 12px; color: var(--muted); }
-.sheet-types span { display: inline-flex; align-items: center; gap: 4px; }
-.sheet-legend { display: flex; gap: 12px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+.sheet-legend { display: flex; gap: 12px; margin-top: 12px; font-size: 12px; color: var(--muted); }
 .sheet-legend span { display: inline-flex; align-items: center; gap: 4px; }
 .lg { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--line); background: #fff; }
-.lg.t-single, .lg.t-multiple, .lg.t-judge, .lg.t-blank, .lg.t-program { background: var(--tc); border-color: var(--tc); }
 .lg.done { background: #dcfce7; border-color: #86efac; }
 
 .sheet-mask { display: none; }

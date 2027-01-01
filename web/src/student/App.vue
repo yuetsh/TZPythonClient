@@ -337,6 +337,125 @@ let autoSubmitted = false
 let savingEnabled = false
 let pollBusy = false
 
+// 刷新后恢复滚动位置：以场次/考试+准考证号为键保存在 sessionStorage
+const SCROLL_PREFIX = 'tz_student_scroll:'
+let restoredScrollKey = ''
+let restoreGen = 0
+let restoringScroll = false
+let scrollSaveRaf = 0
+let prevScrollRestoration: ScrollRestoration | null = null
+
+function scrollStorageKey() {
+  const e = exam.value
+  if (!e || e.status !== 'running' || e.submitted) return ''
+  return `${SCROLL_PREFIX}${e.exam_id || ''}:${e.exam_no || ''}`
+}
+function clearAllScrollStates() {
+  try {
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const k = sessionStorage.key(i)
+      if (k && k.startsWith(SCROLL_PREFIX)) sessionStorage.removeItem(k)
+    }
+  } catch (e) {
+    /* ignore */
+  }
+}
+function clearScrollState() {
+  const key = scrollStorageKey()
+  if (!key) return
+  try {
+    sessionStorage.removeItem(key)
+  } catch (e) {
+    /* ignore */
+  }
+}
+function readScrollState(key: string): { y: number; qid?: string } | null {
+  try {
+    const raw = sessionStorage.getItem(key)
+    if (!raw) return null
+    const o = JSON.parse(raw)
+    if (!o || typeof o.y !== 'number' || !isFinite(o.y) || o.y <= 0) return null
+    return { y: o.y, qid: typeof o.qid === 'string' ? o.qid : '' }
+  } catch (e) {
+    return null
+  }
+}
+function writeScrollState() {
+  if (restoringScroll) return
+  const key = scrollStorageKey()
+  if (!key) return
+  try {
+    sessionStorage.setItem(key, JSON.stringify({ y: Math.round(window.scrollY), qid: activeQid.value }))
+  } catch (e) {
+    /* ignore */
+  }
+}
+function onWindowScroll() {
+  if (restoringScroll || scrollSaveRaf) return
+  scrollSaveRaf = requestAnimationFrame(() => {
+    scrollSaveRaf = 0
+    writeScrollState()
+  })
+}
+function onPageHide() {
+  if (scrollSaveRaf) {
+    cancelAnimationFrame(scrollSaveRaf)
+    scrollSaveRaf = 0
+  }
+  writeScrollState()
+}
+function restoreScroll(key: string) {
+  const st = readScrollState(key)
+  const gen = ++restoreGen
+  if (!st) {
+    restoringScroll = false
+    return
+  }
+  if (st.qid && (exam.value?.questions || []).some((q: any) => q.id === st.qid)) activeQid.value = st.qid
+  restoringScroll = true
+  let userInteracted = false
+  const target = st.y
+  const started = Date.now()
+  const onIntent = () => {
+    userInteracted = true
+  }
+  const cleanup = () => {
+    window.removeEventListener('wheel', onIntent)
+    window.removeEventListener('touchstart', onIntent)
+    window.removeEventListener('keydown', onIntent)
+  }
+  window.addEventListener('wheel', onIntent, { passive: true })
+  window.addEventListener('touchstart', onIntent, { passive: true })
+  window.addEventListener('keydown', onIntent)
+  const step = () => {
+    if (gen !== restoreGen) {
+      cleanup()
+      return
+    }
+    if (userInteracted) {
+      cleanup()
+      restoringScroll = false
+      writeScrollState()
+      return
+    }
+    const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
+    const y = Math.min(target, maxY)
+    if (Math.abs(window.scrollY - y) > 1) window.scrollTo(0, y)
+    const reached = maxY >= target - 1 && Math.abs(window.scrollY - target) <= 2
+    // 异步组件（代码编辑器）、图片等仍在撑开页面时持续重试，最多 3 秒
+    if (reached || Date.now() - started > 3000) {
+      cleanup()
+      if (gen === restoreGen) {
+        restoringScroll = false
+        writeScrollState()
+      }
+      return
+    }
+    setTimeout(step, 60)
+  }
+  setTimeout(step, 0)
+}
+
 const sheetGroups = computed(() => {
   const groups: { type: string; label: string; items: { q: any; no: number }[] }[] = []
   const byType = new Map<string, { type: string; label: string; items: { q: any; no: number }[] }>()
@@ -501,6 +620,8 @@ function onKicked(msg: string) {
 
 function backToLogin() {
   kicked.value = false
+  clearAllScrollStates()
+  restoredScrollKey = ''
   exam.value = null
   loginError.value = ''
   login.exam_no = ''
@@ -528,6 +649,8 @@ async function doLogin() {
     await api('POST', '/api/student/login', { name: selected.name, exam_no: examNo })
     kicked.value = false
     login.exam_no = ''
+    clearAllScrollStates()
+    restoredScrollKey = ''
     await loadExam()
   } catch (e: any) {
     loginError.value = e.message || '登录失败'
@@ -544,6 +667,8 @@ async function logout() {
   } catch (e) {
     /* ignore */
   }
+  clearAllScrollStates()
+  restoredScrollKey = ''
   exam.value = null
   login.exam_no = ''
   for (const k of Object.keys(answers)) delete answers[k]
@@ -605,6 +730,15 @@ watch(
   [() => exam.value?.status, () => exam.value?.submitted, () => exam.value?.exam_id, () => (exam.value?.questions || []).length],
   () => {
     sheetOpen.value = false
+    const key = scrollStorageKey()
+    if (key && key !== restoredScrollKey) {
+      restoredScrollKey = key
+      restoreScroll(key)
+    } else if (!key) {
+      restoredScrollKey = ''
+      restoreGen++
+      restoringScroll = false
+    }
     setupQuestionObserver()
   },
 )
@@ -660,6 +794,7 @@ async function submitNow(auto: boolean) {
   savingEnabled = false
   try {
     const res = await api<any>('POST', '/api/student/submit', { answers: collectAnswers() })
+    clearScrollState()
     exam.value.submitted = true
     exam.value.revision = res.revision
     exam.value.submitted_at = res.submitted_at
@@ -763,6 +898,13 @@ async function poll() {
 
 
 onMounted(async () => {
+  if (typeof history !== 'undefined' && 'scrollRestoration' in history) {
+    prevScrollRestoration = history.scrollRestoration
+    history.scrollRestoration = 'manual'
+  }
+  window.addEventListener('scroll', onWindowScroll, { passive: true })
+  window.addEventListener('pagehide', onPageHide)
+  window.addEventListener('beforeunload', onPageHide)
   tickTimer = setInterval(tick, 300)
   pollTimer = setInterval(poll, 5000)
   loadStudents()
@@ -780,6 +922,15 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  onPageHide()
+  if (scrollSaveRaf) cancelAnimationFrame(scrollSaveRaf)
+  restoreGen++
+  window.removeEventListener('scroll', onWindowScroll)
+  window.removeEventListener('pagehide', onPageHide)
+  window.removeEventListener('beforeunload', onPageHide)
+  if (typeof history !== 'undefined' && 'scrollRestoration' in history && prevScrollRestoration) {
+    history.scrollRestoration = prevScrollRestoration
+  }
   clearInterval(tickTimer)
   clearInterval(pollTimer)
   clearTimeout(saveTimer)

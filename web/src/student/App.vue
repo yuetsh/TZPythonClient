@@ -24,7 +24,7 @@
           <div v-if="loadingStudents" class="name-hint">正在加载学生名单…</div>
           <div v-else-if="students.length === 0" class="name-hint">暂无学生名单，请联系监考老师</div>
           <template v-else>
-            <div class="name-grid">
+            <div class="name-grid class-grid">
               <button
                 v-for="cls in loginClassTiles"
                 :key="cls.name"
@@ -733,21 +733,22 @@ onBeforeUnmount(() => {
 .msg-card { max-width: 520px; margin: 60px auto; padding: 36px 24px; }
 .msg-card h2 { margin: 0 0 8px; color: var(--text); }
 
-.login-wrap { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; }
-.login-card { width: 100%; max-width: 420px; padding: 34px 30px 30px; box-shadow: 0 8px 30px rgba(15, 23, 42, .06); }
-.brand { text-align: center; margin-bottom: 22px; }
-.brand .logo { width: 54px; height: 54px; margin: 0 auto 12px; border-radius: 14px; background: var(--primary); color: #fff; font-weight: 800; font-size: 22px; display: flex; align-items: center; justify-content: center; }
-.brand h1 { font-size: 20px; margin: 0 0 6px; line-height: 1.4; }
-.brand .sub { margin: 0; color: var(--muted); font-size: 14px; }
-.form-label { display: block; margin: 12px 0 6px; font-size: 14px; color: #475569; }
-.name-hint { padding: 10px 0; color: var(--muted); font-size: 13px; }
-.name-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; max-height: 250px; overflow-y: auto; padding: 2px; }
-.name-chip { appearance: none; border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 10px 6px; cursor: pointer; text-align: center; color: var(--text); font-size: 15px; line-height: 1.3; font-family: inherit; transition: all .15s; }
+.login-wrap { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; }
+.login-card { width: 100%; max-width: 920px; padding: 24px 30px 22px; box-shadow: 0 8px 30px rgba(15, 23, 42, .06); }
+.brand { text-align: center; margin-bottom: 14px; }
+.brand .logo { width: 46px; height: 46px; margin: 0 auto 8px; border-radius: 12px; background: var(--primary); color: #fff; font-weight: 800; font-size: 20px; display: flex; align-items: center; justify-content: center; }
+.brand h1 { font-size: 19px; margin: 0 0 4px; line-height: 1.4; }
+.brand .sub { margin: 0; color: var(--muted); font-size: 13px; }
+.form-label { display: block; margin: 10px 0 5px; font-size: 14px; color: #475569; }
+.name-hint { padding: 8px 0; color: var(--muted); font-size: 13px; }
+.name-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(82px, 1fr)); gap: 6px; padding: 1px; }
+.class-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+.name-chip { appearance: none; border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 7px 4px; cursor: pointer; text-align: center; color: var(--text); font-size: 14px; line-height: 1.25; font-family: inherit; transition: all .15s; }
 .name-chip:hover:not(:disabled):not(.active) { border-color: var(--primary); background: #eff6ff; color: var(--primary-d); }
 .name-chip.active { border-color: var(--primary); background: var(--primary); color: #fff; box-shadow: 0 0 0 2px rgba(37, 99, 235, .15); }
 .name-chip:disabled { opacity: .6; cursor: not-allowed; }
-.name-chip .name-main { display: block; }
-.name-chip .name-sub { display: block; font-size: 11px; opacity: .75; margin-top: 2px; }
+.name-chip .name-main { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.name-chip .name-sub { display: block; font-size: 11px; opacity: .75; margin-top: 1px; }
 .foot { margin-top: 18px; color: var(--muted); font-size: 13px; text-align: center; }
 
 .overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, .55); z-index: 100; display: flex; align-items: center; justify-content: center; padding: 20px; }

@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -53,15 +54,112 @@ type ReportRecord struct {
 	TotalScore   *float64                   `json:"total_score"`
 }
 
+type ReportOption struct {
+	Key  string `json:"key"`
+	Text string `json:"text"`
+}
+
+type ReportBlank struct {
+	Accept     []string `json:"accept"`
+	IgnoreCase bool     `json:"ignore_case,omitempty"`
+	Trim       *bool    `json:"trim,omitempty"`
+}
+
+// ReportQuestion 是随成绩一起上报的题目快照（仅用于数据中心展示答题详情，不参与判分）。
+type ReportQuestion struct {
+	ID           string          `json:"id"`
+	Type         string          `json:"type"`
+	Stem         string          `json:"stem,omitempty"`
+	Score        float64         `json:"score"`
+	Scoring      string          `json:"scoring,omitempty"`
+	Options      []ReportOption  `json:"options,omitempty"`
+	Answer       json.RawMessage `json:"answer,omitempty"`
+	Blanks       []ReportBlank   `json:"blanks,omitempty"`
+	CodeTemplate string          `json:"code_template,omitempty"`
+	Reference    string          `json:"reference,omitempty"`
+}
+
 type ReportBatch struct {
-	RoomID      string         `json:"room_id"`
-	School      string         `json:"school,omitempty"`
-	RoomName    string         `json:"room_name,omitempty"`
-	SessionID   string         `json:"session_id,omitempty"`
-	SessionName string         `json:"session_name,omitempty"`
-	ExamID      string         `json:"exam_id"`
-	BatchID     string         `json:"batch_id"`
-	Records     []ReportRecord `json:"records"`
+	RoomID          string           `json:"room_id"`
+	School          string           `json:"school,omitempty"`
+	RoomName        string           `json:"room_name,omitempty"`
+	SessionID       string           `json:"session_id,omitempty"`
+	SessionName     string           `json:"session_name,omitempty"`
+	ExamID          string           `json:"exam_id"`
+	BatchID         string           `json:"batch_id"`
+	MultiplePartial bool             `json:"multiple_partial,omitempty"`
+	Questions       []ReportQuestion `json:"questions,omitempty"`
+	Records         []ReportRecord   `json:"records"`
+}
+
+var (
+	reportImgTagRe  = regexp.MustCompile(`(?i)<img\b[^>]*>`)
+	reportLineTagRe = regexp.MustCompile(`(?i)<\s*(?:br|/p|/div|/li|/tr|/h[1-4])\b[^>]*>`)
+)
+
+// reportPlainStem 把富文本题干转为纯文本摘要，图片替换为占位符，供数据中心只读展示。
+func reportPlainStem(stem string) string {
+	s := reportImgTagRe.ReplaceAllString(stem, "[图片]")
+	s = reportLineTagRe.ReplaceAllString(s, "\n")
+	s = StripHTML(s)
+	lines := strings.Split(s, "\n")
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if line = strings.TrimSpace(line); line != "" {
+			out = append(out, line)
+		}
+	}
+	s = strings.Join(out, "\n")
+	if r := []rune(s); len(r) > 2000 {
+		s = string(r[:2000]) + "…"
+	}
+	return s
+}
+
+func reportTruncate(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	if r := []rune(s); len(r) > max {
+		return string(r[:max]) + "…"
+	}
+	return s
+}
+
+// reportPaperMeta 读取试卷题目快照，供数据中心提交详情展示。
+func (s *Service) reportPaperMeta(examID string) (bool, []ReportQuestion) {
+	exam, err := s.loadExam(examID)
+	if err != nil || exam == nil || exam.Paper == nil {
+		return false, nil
+	}
+	paper := exam.Paper
+	out := make([]ReportQuestion, 0, len(paper.Questions))
+	for _, q := range paper.Questions {
+		rq := ReportQuestion{
+			ID:      q.ID,
+			Type:    q.Type,
+			Stem:    reportPlainStem(q.Stem),
+			Score:   q.Score,
+			Scoring: q.Scoring,
+		}
+		for _, opt := range q.Options {
+			rq.Options = append(rq.Options, ReportOption{Key: opt.Key, Text: opt.Text})
+		}
+		if len(q.Answer) > 0 {
+			rq.Answer = append(json.RawMessage(nil), q.Answer...)
+		}
+		for _, b := range q.Blanks {
+			rq.Blanks = append(rq.Blanks, ReportBlank{
+				Accept:     append([]string(nil), b.Accept...),
+				IgnoreCase: b.IgnoreCase,
+				Trim:       b.Trim,
+			})
+		}
+		rq.CodeTemplate = q.CodeTemplate
+		rq.Reference = reportTruncate(q.Reference, 2000)
+		out = append(out, rq)
+	}
+	return paper.MultiplePartial, out
 }
 
 func (s *Service) reportRoomID(cfg ReportConfig) string {
@@ -213,10 +311,11 @@ func (s *Service) PushNow() (int, error) {
 		if len(ids) == 0 {
 			break
 		}
+		multiplePartial, questions := s.reportPaperMeta(examID)
 		batch := ReportBatch{
 			RoomID: s.reportRoomID(cfg), School: cfg.School, RoomName: cfg.RoomName,
 			SessionID: sessionID, SessionName: sessionName,
-			ExamID: examID, BatchID: auth.NewUUID(), Records: records,
+			ExamID: examID, BatchID: auth.NewUUID(), MultiplePartial: multiplePartial, Questions: questions, Records: records,
 		}
 		body, err := json.Marshal(batch)
 		if err != nil {

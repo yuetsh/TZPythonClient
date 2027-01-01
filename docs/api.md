@@ -193,6 +193,14 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
   "session_name": "上午场",
   "exam_id": "e_xxxx",
   "batch_id": "uuid",
+  "multiple_partial": true,
+  "questions": [
+    {"id": "q1", "type": "single", "stem": "纯文本题干（图片以 [图片] 占位）", "score": 5,
+     "options": [{"key": "A", "text": "..."}], "answer": ["B"]},
+    {"id": "q4", "type": "blank", "stem": "...", "score": 10,
+     "code_template": "print({{1}})", "blanks": [{"accept": ["1"], "ignore_case": true, "trim": true}]},
+    {"id": "q5", "type": "program", "stem": "...", "score": 30, "reference": "参考答案/评分要点"}
+  ],
   "records": [
     {
       "client_uuid": "uuid（提交时生成的幂等键）",
@@ -221,6 +229,8 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
   ]
 }
 ```
+
+`multiple_partial` 与 `questions` 是随批次上报的试卷题目快照（仅用于数据中心提交详情展示，不参与判分）：题干转为纯文本，不含图片本体与程序题测试用例；`scoring` 为 `full_credit`/`void` 的争议题也会带上。旧版教师机不传这两个字段时仍可正常上报，中心提交详情退回显示各题得分与原始作答。
 
 请求头：
 

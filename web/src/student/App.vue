@@ -327,6 +327,7 @@ const kicked = ref(false)
 const kickedMsg = ref('')
 const remaining = ref(0)
 const startRemaining = ref(0)
+let deadlineMono = 0
 let startDeadlineMono = 0
 let lastReadyReloadAt = 0
 // 倒计时使用单调时钟（performance.now）锚定服务端下发的剩余时间或服务端时间与开始时间之差，

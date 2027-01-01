@@ -530,9 +530,6 @@ func (s *Service) SaveReportConfig(c ReportConfig, actor string) error {
 			return errors.New("上报地址必须是 http:// 或 https:// 开头的完整 URL")
 		}
 	}
-	if c.Token == "" && (c.School == "" || c.RoomName == "") {
-		return errors.New("请填写学校名称和机房名称")
-	}
 	c.Mode = "after_grading"
 	if err := s.setJSON(settingReport, c); err != nil {
 		return err

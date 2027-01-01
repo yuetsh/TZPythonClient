@@ -689,16 +689,50 @@ func (s *Server) adminGetReportConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) adminSaveReportConfig(w http.ResponseWriter, r *http.Request) {
-	var in service.ReportConfig
+	var in struct {
+		URL string `json:"url"`
+	}
 	if err := readJSON(r, &in); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
-	if err := s.svc.SaveReportConfig(in, subjectOf(r)); err != nil {
+	// 机房令牌/学校/机房由机房绑定流程管理，这里仅允许修改上报地址。
+	cur := s.svc.GetReportConfig()
+	if strings.TrimSpace(in.URL) != "" {
+		cur.URL = strings.TrimSpace(in.URL)
+	}
+	if err := s.svc.SaveReportConfig(cur, subjectOf(r)); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
 	ok(w, s.svc.GetReportConfig())
+}
+
+func (s *Server) adminGetReportBinding(w http.ResponseWriter, r *http.Request) {
+	st, err := s.svc.RoomBindingStatus(subjectOf(r))
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	ok(w, st)
+}
+
+func (s *Server) adminStartReportBinding(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		School   string `json:"school"`
+		RoomName string `json:"room_name"`
+		RoomID   string `json:"room_id"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	st, err := s.svc.StartRoomBinding(in.School, in.RoomName, in.RoomID, subjectOf(r))
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	ok(w, st)
 }
 
 func (s *Server) adminMachineOptions(w http.ResponseWriter, r *http.Request) {

@@ -7,31 +7,27 @@
       <div class="form-row">
         <label>上报地址</label>
         <div class="ctl" style="max-width: 520px">
-          <n-input v-model:value="reportForm.url" placeholder="https://tzpython.xuyue.cc/api/report" />
+          <n-input v-model:value="reportUrl" placeholder="https://tzpython.xuyue.cc/api/report" />
         </div>
       </div>
       <div class="form-row">
-        <label>机房上报码（可选）</label>
-        <div class="ctl" style="max-width: 420px">
-          <n-input v-model:value="reportForm.token" type="password" show-password-on="click" placeholder="留空则使用免上报码方式" autocomplete="off" />
+        <label>机房绑定</label>
+        <div class="ctl" style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+          <span class="badge" :class="bindBadgeClass">{{ bindBadgeText }}</span>
+          <span v-if="bindState" class="bind-room">
+            {{ bindState.school || '—' }} / {{ bindState.room_name || '—' }}
+            <span v-if="bindState.room_id" class="mono muted" style="font-size: 11px">{{ bindState.room_id }}</span>
+          </span>
+          <n-button size="small" :loading="bindLoading" @click="openBindModal">
+            {{ bindState && bindState.status === 'approved' ? '重新绑定' : '绑定机房' }}
+          </n-button>
         </div>
       </div>
-      <div class="form-row">
-        <label>学校名称</label>
-        <div class="ctl" style="max-width: 420px">
-          <n-input v-model:value="reportForm.school" placeholder="例如：台州市第一职业技术学校" />
-        </div>
-      </div>
-      <div class="form-row">
-        <label>机房名称</label>
-        <div class="ctl" style="max-width: 420px">
-          <n-input v-model:value="reportForm.room_name" placeholder="例如：1号机房" />
-        </div>
-      </div>
+      <div v-if="bindHint" class="form-hint" style="margin-bottom: 10px">{{ bindHint }}</div>
       <n-alert v-if="reportMsg" type="success" :bordered="false" :show-icon="false" style="margin-bottom: 12px">{{ reportMsg }}</n-alert>
       <div class="row">
-        <n-button type="primary" :disabled="reportBusy" @click="saveReport">保存上报配置</n-button>
-        <n-button :disabled="reportBusy" @click="pushNow">立即上报</n-button>
+        <n-button :disabled="reportBusy" @click="saveReportUrl">保存上报地址</n-button>
+        <n-button type="primary" :disabled="reportBusy" @click="pushNow">立即上报</n-button>
         <n-button @click="loadLogs">刷新日志</n-button>
       </div>
     </div>
@@ -56,11 +52,39 @@
         </table>
       </div>
     </div>
+
+    <n-modal v-model:show="showBind" preset="card" title="绑定数据中心机房" style="max-width: 560px; width: calc(100% - 32px)">
+      <div class="row" style="align-items: center; flex-wrap: wrap; margin-bottom: 12px">
+        <span class="badge" :class="netBadgeClass">{{ netBadgeText }}</span>
+        <n-button size="small" :loading="pulling" :disabled="pulling" @click="pullDirectory">刷新机房列表</n-button>
+      </div>
+      <div class="form-row">
+        <label>学校名称</label>
+        <div class="ctl" style="max-width: 380px">
+          <n-select v-model:value="pickSchool" :options="schoolOptions" :loading="pulling" filterable placeholder="选择学校" />
+        </div>
+      </div>
+      <div class="form-row">
+        <label>机房名称</label>
+        <div class="ctl" style="max-width: 380px">
+          <n-select v-model:value="pickRoomName" :options="roomOptions" :loading="pulling" :disabled="!pickSchool" filterable placeholder="选择机房" />
+        </div>
+      </div>
+      <div class="form-hint">提交后需数据中心管理员在「学校与机房」中确认，确认后本机自动完成绑定。</div>
+      <template #footer>
+        <div style="display: flex; justify-content: flex-end; gap: 10px">
+          <n-button :disabled="bindSubmitting" @click="showBind = false">取消</n-button>
+          <n-button type="primary" :loading="bindSubmitting" :disabled="bindSubmitting || !pickSchool || !pickRoomName" @click="submitBind">
+            提交绑定申请
+          </n-button>
+        </div>
+      </template>
+    </n-modal>
   </div>
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, onMounted } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { adminApi, fmtDateTime } from '../shared/api'
 import { useFeedback } from '../shared/feedback'
 
@@ -68,45 +92,190 @@ const fb = useFeedback()
 
 const error = ref('')
 const defaultReportURL = 'https://tzpython.xuyue.cc/api/report'
-const reportForm = reactive({ url: defaultReportURL, token: '', room_id: '', school: '', room_name: '' })
+const reportUrl = ref(defaultReportURL)
 const reportBusy = ref(false)
 const reportMsg = ref('')
 const logs = ref<any[]>([])
 
-function fillReport(c: any) {
-  reportForm.url = c.url || defaultReportURL
-  reportForm.token = c.token || ''
-  reportForm.room_id = c.room_id || ''
-  reportForm.school = c.school || ''
-  reportForm.room_name = c.room_name || ''
+const bindState = ref<any>(null)
+const bindLoading = ref(false)
+let pollTimer: number | null = null
+
+const showBind = ref(false)
+const pickSchool = ref<string | null>(null)
+const pickRoomName = ref<string | null>(null)
+const dirSchools = ref<string[]>([])
+const dirRooms = ref<{ room_id: string; school: string; room_name: string }[]>([])
+const pulling = ref(false)
+const dirLoaded = ref(false)
+const bindSubmitting = ref(false)
+
+const bindBadgeClass = computed(() => {
+  switch (bindState.value?.status) {
+    case 'approved':
+      return 'ok'
+    case 'pending':
+      return 'warn'
+    case 'rejected':
+    case 'revoked':
+      return 'err'
+    default:
+      return 'info'
+  }
+})
+
+const bindBadgeText = computed(() => {
+  switch (bindState.value?.status) {
+    case 'approved':
+      return '已绑定'
+    case 'pending':
+      return '等待管理员确认'
+    case 'rejected':
+      return '申请被拒绝'
+    case 'revoked':
+      return '绑定已失效'
+    default:
+      return '未绑定'
+  }
+})
+
+const bindHint = computed(() => {
+  const st = bindState.value
+  if (!st) return ''
+  if (st.message) return st.message
+  if (st.status === 'pending') {
+    return '已向数据中心提交绑定申请，请数据中心管理员在「学校与机房」中确认，本页会自动刷新状态。'
+  }
+  if (st.status === 'unbound') {
+    return '绑定机房后才能上报成绩和获取中心试卷答案，整个过程不需要填写任何码。'
+  }
+  return ''
+})
+
+const netBadgeClass = computed(() => {
+  if (dirLoaded.value) return 'ok'
+  return pulling.value ? 'info' : 'err'
+})
+const netBadgeText = computed(() => {
+  if (dirLoaded.value) return `已拉取 ${dirSchools.value.length} 所学校、${dirRooms.value.length} 个机房`
+  return pulling.value ? '正在从数据中心拉取机房列表…' : '未能从数据中心拉取机房列表'
+})
+
+const schoolOptions = computed(() => {
+  const set = new Set<string>()
+  for (const s of dirSchools.value) if (s) set.add(s)
+  for (const r of dirRooms.value) if (r.school) set.add(r.school)
+  return [...set].map((v) => ({ label: v, value: v }))
+})
+
+const roomOptions = computed(() => {
+  const sch = (pickSchool.value || '').trim()
+  const set = new Set<string>()
+  for (const r of dirRooms.value) {
+    if ((r.school || '').trim() === sch && r.room_name) set.add(r.room_name)
+  }
+  return [...set].map((v) => ({ label: v, value: v }))
+})
+
+function stopPoll() {
+  if (pollTimer !== null) {
+    window.clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
+function startPoll() {
+  stopPoll()
+  pollTimer = window.setInterval(() => {
+    void loadBinding()
+  }, 2000)
+}
+
+async function loadBinding() {
+  try {
+    const st = await adminApi<any>('GET', '/api/admin/report/binding')
+    bindState.value = st
+    if (st?.status === 'pending') {
+      if (pollTimer === null) startPoll()
+    } else {
+      stopPoll()
+    }
+  } catch (e: any) {
+    stopPoll()
+    error.value = e.message || '查询机房绑定状态失败'
+  }
 }
 
 async function loadReport() {
   try {
-    fillReport(await adminApi<any>('GET', '/api/admin/report/config'))
+    const c = await adminApi<any>('GET', '/api/admin/report/config')
+    reportUrl.value = c.url || defaultReportURL
   } catch (e: any) {
     error.value = e.message || '加载失败'
   }
 }
 
-async function saveReport() {
+async function saveReportUrl() {
   if (reportBusy.value) return
   reportBusy.value = true
   reportMsg.value = ''
   try {
     const c = await adminApi<any>('POST', '/api/admin/report/config', {
-      url: reportForm.url.trim() || defaultReportURL,
-      token: reportForm.token.trim(),
-      room_id: reportForm.room_id,
-      school: reportForm.school,
-      room_name: reportForm.room_name,
+      url: reportUrl.value.trim() || defaultReportURL,
     })
-    fillReport(c)
-    reportMsg.value = '上报配置已保存'
+    reportUrl.value = c.url || defaultReportURL
+    reportMsg.value = '上报地址已保存'
   } catch (e: any) {
     fb.error(e.message || '保存失败')
   } finally {
     reportBusy.value = false
+  }
+}
+
+async function pullDirectory() {
+  pulling.value = true
+  try {
+    const d = await adminApi<any>('GET', '/api/admin/report/directory')
+    dirSchools.value = Array.isArray(d.schools) ? d.schools : []
+    dirRooms.value = Array.isArray(d.rooms) ? d.rooms : []
+    dirLoaded.value = true
+  } catch (e: any) {
+    dirLoaded.value = false
+    fb.error(e.message || '拉取机房列表失败')
+  } finally {
+    pulling.value = false
+  }
+}
+
+function openBindModal() {
+  pickSchool.value = null
+  pickRoomName.value = null
+  showBind.value = true
+  dirLoaded.value = false
+  void pullDirectory()
+}
+
+async function submitBind() {
+  const school = (pickSchool.value || '').trim()
+  const roomName = (pickRoomName.value || '').trim()
+  if (!school || !roomName) return
+  const found = dirRooms.value.find((r) => (r.school || '').trim() === school && (r.room_name || '').trim() === roomName)
+  bindSubmitting.value = true
+  try {
+    const st = await adminApi<any>('POST', '/api/admin/report/binding', {
+      school,
+      room_name: roomName,
+      room_id: found?.room_id || '',
+    })
+    bindState.value = st
+    showBind.value = false
+    reportMsg.value = ''
+    if (st?.status === 'pending') startPoll()
+    fb.ok('已提交绑定申请，等待数据中心管理员确认')
+  } catch (e: any) {
+    fb.error(e.message || '提交绑定申请失败')
+  } finally {
+    bindSubmitting.value = false
   }
 }
 
@@ -135,6 +304,15 @@ async function loadLogs() {
 }
 
 onMounted(async () => {
-  await Promise.all([loadReport(), loadLogs()])
+  await Promise.all([loadReport(), loadBinding(), loadLogs()])
 })
+
+onBeforeUnmount(stopPoll)
 </script>
+
+<style scoped>
+.bind-room {
+  font-size: 13px;
+  font-weight: 600;
+}
+</style>

@@ -13,6 +13,7 @@ import (
 
 // DirectoryRoom 是学校/机房目录项。
 type DirectoryRoom struct {
+	RoomID   string `json:"room_id"`
 	School   string `json:"school"`
 	RoomName string `json:"room_name"`
 }
@@ -76,7 +77,7 @@ func (s *Service) PullReportDirectory() (ReportDirectory, error) {
 			continue
 		}
 		seenRoom[key] = true
-		out.Rooms = append(out.Rooms, DirectoryRoom{School: school, RoomName: roomName})
+		out.Rooms = append(out.Rooms, DirectoryRoom{RoomID: strings.TrimSpace(r.RoomID), School: school, RoomName: roomName})
 		if !seenSchool[school] {
 			seenSchool[school] = true
 			out.Schools = append(out.Schools, school)

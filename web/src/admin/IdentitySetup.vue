@@ -61,7 +61,7 @@ import { adminApi } from '../shared/api'
 const props = defineProps<{ show: boolean; required?: boolean }>()
 const emit = defineEmits<{ (e: 'update:show', v: boolean): void; (e: 'saved'): void }>()
 
-type DirRoom = { school: string; room_name: string }
+type DirRoom = { room_id?: string; school: string; room_name: string }
 
 const loading = ref(false)
 const loadingOptions = ref(false)
@@ -189,6 +189,23 @@ async function save() {
       room_name: room,
       python_path: s.python_path || '',
     })
+    // 自动向数据中心申请绑定该机房（管理员确认后生效），老师无需填写任何码。
+    try {
+      const found = centerRooms.value.find((r) => (r.school || '').trim() === sch && (r.room_name || '').trim() === room)
+      const st = await adminApi<any>('GET', '/api/admin/report/binding')
+      const sameApproved =
+        st?.status === 'approved' && st.school === sch && st.room_name === room && (!found?.room_id || !st.room_id || found.room_id === st.room_id)
+      const samePending = st?.status === 'pending' && st.school === sch && st.room_name === room
+      if (!sameApproved && !samePending) {
+        await adminApi('POST', '/api/admin/report/binding', {
+          school: sch,
+          room_name: room,
+          room_id: found?.room_id || '',
+        })
+      }
+    } catch {
+      /* 数据中心暂时不可达时忽略，可在「数据中心上报」页重新绑定 */
+    }
     emit('saved')
     emit('update:show', false)
   } catch (e: any) {

@@ -171,9 +171,13 @@ func (s *Service) PushNow() (int, error) {
 	}
 	defer pushMu.Unlock()
 
+	s.tryCompleteRoomBinding("system")
 	cfg := s.GetReportConfig()
 	if strings.TrimSpace(cfg.URL) == "" {
 		return 0, errors.New("未配置上报地址")
+	}
+	if strings.TrimSpace(cfg.Token) == "" {
+		return 0, errors.New("请先在「数据中心上报」页完成机房绑定")
 	}
 	s.FillReportDefaults(&cfg)
 	var ungraded int

@@ -81,7 +81,7 @@ func TestPushNowBySessionAndExport(t *testing.T) {
 	defer center.Close()
 
 	if err := svc.SaveReportConfig(ReportConfig{
-		URL: center.URL, School: "测试学校", RoomName: "1号机房",
+		URL: center.URL, Token: "tok", School: "测试学校", RoomName: "1号机房",
 	}, "admin"); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestPushNowRequiresAllGraded(t *testing.T) {
 		_, _ = w.Write([]byte(`{"code":0,"message":"ok"}`))
 	}))
 	defer center.Close()
-	if err := svc.SaveReportConfig(ReportConfig{URL: center.URL, School: "测试学校", RoomName: "1号机房"}, "admin"); err != nil {
+	if err := svc.SaveReportConfig(ReportConfig{URL: center.URL, Token: "tok", School: "测试学校", RoomName: "1号机房"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 

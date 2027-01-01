@@ -41,7 +41,7 @@
 2. 同一准考证号只允许一处在线：再次登录踢掉前一个会话，被踢请求返回 401/40101。
 3. 每人每场只有一条提交记录、只能提交一次：提交前二次确认；提交后答案锁定。
 4. 考试通过「场次」组织：一份试卷可按机房/时间/名单安排多场；同机房或同一考生时间不可重叠。
-5. 试卷可来自本地新建或数据中心拉取：中心来源试卷在教师机只读、无答案，考后凭机房上报码从数据中心取回答案再判分。
+5. 试卷可来自本地新建或数据中心拉取：中心来源试卷在教师机只读、无答案，机房绑定后考后凭机房令牌从数据中心取回答案再判分。
 6. 程序题使用 OJ 测试用例自动判分，不再使用 AI 阅卷（原 AI 阅卷代码与界面已移除，历史数据库字段保留兼容）。
 7. 上报为**手动触发**（管理台「数据中心上报 → 立即上报」），不再有后台定时自动上报。
 
@@ -155,7 +155,7 @@ tzpython/
 │   │   ├── blank_run.go        # 代码填空运行判分工具
 │   │   ├── worker.go           # 程序题/填空运行队列（单 worker）
 │   │   ├── submissions.go      # 提交列表/详情、上报配置、上报日志
-│   │   ├── report.go           # HTTP 上报（免码或令牌 + HMAC）、手动推送
+│   │   ├── report.go           # HTTP 上报（机房令牌 + HMAC）、手动推送
 │   │   ├── machine.go          # 本机学校机房设置、上报目录、默认值
 │   │   ├── export.go           # CSV / JSON 导出、数据库备份
 │   │   ├── uploads.go          # 题干图片上传与读取
@@ -305,7 +305,7 @@ PRAGMA busy_timeout=5000;
 
 ### 6.5 数据中心试卷：拉取、只读、同步、取答案
 
-- **地址推导**：上报配置 `report.url` 推导中心根地址（如 `https://tzpython.xuyue.cc/api/report` → `https://tzpython.xuyue.cc`）；未配置时使用 `DefaultReportURL`；配置了 `report.token` 时请求携带 `Authorization: Bearer <token>`
+- **地址推导**：上报配置 `report.url` 推导中心根地址（如 `https://tzpython.xuyue.cc/api/report` → `https://tzpython.xuyue.cc`）；未配置时使用 `DefaultReportURL`；完成机房绑定（`report.token` 非空）时请求携带 `Authorization: Bearer <token>`
 - **拉取**：
   - `GET /api/admin/exams/center` 列出中心 `public=1` 试卷
   - `POST /api/admin/exams/import-center` 下载 `.json/.zip` 并走导入流程，标记 `source=center`、`center_paper_id`、`center_updated_at`、`answers_ready=0`
@@ -319,7 +319,7 @@ PRAGMA busy_timeout=5000;
   - 前端在存在进行中场次时二次确认；学生端通过 `paper_version` 约 5 秒内自动刷新题目
 - **取回答案**：
   - 接口 `POST /api/admin/exams/{id}/fetch-answers`；自动触发：场次结束时若试卷为 `source=center`、`answers_ready=0` 且所有场次已结束，后台尝试调用一次
-  - 前提：必须配置 `report.token`（中心 `/api/papers/{id}/answers` 需有效 Bearer 令牌；纯免上报码模式无法取答案）；至少安排过一个场次且所有场次均已结束
+  - 前提：必须已完成机房绑定（中心 `/api/papers/{id}/answers` 需有效 Bearer 机房令牌）；至少安排过一个场次且所有场次均已结束
   - 取回后按题目 ID/题型/填空数量/答案完整性校验；程序题只取回 `reference`；合并后整卷重新完整校验，失败不落库
   - 成功后写回 `paper_json`、`answers_ready=1`，对已提交记录的非程序题按新答案重新判分（填空可运行判分时重新入队），程序题分数不动，重算总分与阅卷状态
   - 上报门槛：中心来源试卷必须 `answers_ready=1` 才会上报
@@ -403,11 +403,12 @@ PRAGMA busy_timeout=5000;
 - 配置 `report_config`：`{url, token, mode, room_id, school, room_name}`；`mode` 固定 `after_grading`（保留兼容旧配置）
 - 管理台「数据中心上报」页可配置：
   - 上报地址（默认 `https://tzpython.xuyue.cc/api/report`，本地调试可改为 `http://127.0.0.1:9000/api/report`）
-  - 机房上报码（可选）：留空为免上报码模式（按学校 + 机房名称自动登记）；填写后走令牌模式，同时用于考后取答案
-  - 学校名称、机房名称、机房 ID；保存时未填学校/机房名称会由 `FillReportDefaults` 从本机设置/学生名单补齐；`token` 为空时两者必填；URL 若填写须为 http/https 完整地址
-- 鉴权：
-  - 免上报码：批次带 `school`、`room_name`，中心按学校 + 机房名称识别/自动登记
-  - 令牌：`Authorization: Bearer <token>` + `X-Signature: hex(HMAC-SHA256(token, 原始请求体))`
+  - 机房绑定：教师机在「数据中心上报」页（或首次/修改本机学校机房时自动）向中心提交绑定申请，中心管理员在「学校与机房」确认后，教师机自动取得机房令牌并写入 `report_config`（token、room_id、school、room_name），无需人工填写或分发上报码
+  - 绑定接口：`POST /api/rooms/bind`（公开，提交申请，返回 claim_id/poll_token）与 `POST /api/rooms/bind/status`（轮询状态，确认后返回机房令牌）；中心管理端提供待确认列表、通过、拒绝、解除绑定（轮换令牌使原教师机失效）
+  - 学校名称、机房名称、机房 ID 由绑定结果自动写入；URL 若填写须为 http/https 完整地址
+- 鉴权（必须使用机房令牌）：
+  - `Authorization: Bearer <token>`；上报批次另带 `X-Signature: hex(HMAC-SHA256(token, 原始请求体))`
+  - 中心不再支持免令牌按学校+机房名称上报，答案接口同样校验机房令牌
   - 均带 `X-Room-Id`
 - 推送范围与流程（`PushNow`）：
   - 仅 `status=submitted`、`grading_status='graded'`、`synced=0`，且（试卷非 center 或 `answers_ready=1`）的记录
@@ -421,7 +422,7 @@ PRAGMA busy_timeout=5000;
 ### 6.10 数据迁移、清空与备份
 
 - **数据迁移导出** `GET /api/admin/data/export`：ZIP（`tzpython-data-<时间>.zip`）包含
-  - `data.json`：`classes`、`rooms`、`students`、`exams`、`exam_sessions`、`exam_session_students`、`submissions`、`submission_scores`、`program_runs`、`uploads`、`report_logs`、`audit_logs` 以及设置项 `school`、`room_id`、`report_config`（注意：`report_config` 含上报令牌，需妥善保管）
+  - `data.json`：`classes`、`rooms`、`students`、`exams`、`exam_sessions`、`exam_session_students`、`submissions`、`submission_scores`、`program_runs`、`uploads`、`report_logs`、`audit_logs` 以及设置项 `school`、`room_id`、`report_config`、`report_binding`（注意：`report_config` 含机房令牌，需妥善保管）
   - `uploads/` 题干图片
 - **数据迁移导入** `POST /api/admin/data/import`（≤300 MB，`confirm=导入数据`）：
   - 覆盖全部业务表与 `school`/`room_id`/`report_config`；保留管理员账号、管理员会话与 `python_path`
@@ -449,8 +450,8 @@ PRAGMA busy_timeout=5000;
 - 学生登录仅校验姓名 + 考号，绑定名单；管理端接口需要管理员会话
 - 题干 HTML 白名单清洗；图片仅本机 `/files/...`；上传文件按表记录读取
 - 代码执行：黑名单正则 + 临时目录 + 精简环境变量 + 超时 + 输出截断（非强沙箱，受控执行）
-- 上报中心对令牌模式校验 HMAC 签名；中心答案接口需要有效 Bearer 上报令牌
-- 数据迁移包含 `report_config` 中的上报令牌，文件传播时注意保管
+- 上报中心按机房令牌鉴权并校验 HMAC 签名；中心答案接口需要有效 Bearer 机房令牌，令牌由机房绑定确认后下发
+- 数据迁移包含 `report_config` 中的机房令牌，文件传播时注意保管
 
 ---
 
@@ -498,7 +499,7 @@ PRAGMA busy_timeout=5000;
 ## 11. 已知边界与注意事项
 
 1. 场次自动结束任务每 2 秒执行，到点后 `sessionState` 即使尚未落库也会返回 ended；学生端到点后的提交会被拒绝（`graceSeconds=30` 实际无法放宽到点后提交）。
-2. 中心来源试卷未取回答案前，客观题按无答案判 0 分；上报前必须 `answers_ready=1`。纯免上报码模式无令牌，无法取答案。
+2. 中心来源试卷未取回答案前，客观题按无答案判 0 分；上报前必须 `answers_ready=1`。未完成机房绑定则无法取答案，也无法上报。
 3. 同步兼容更新会重置 `answers_ready=0`；若全部场次已结束不会自动重取，需要手动获取。
 4. 程序题黑名单为正则匹配，注释/字符串中出现 `open(`、`os.`、`import os` 等也会被判失败。
 5. `clear-students` 会删除其他机房并清空全部场次考生名单，但保留场次本身与提交成绩。

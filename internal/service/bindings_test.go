@@ -1,0 +1,90 @@
+package service
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+
+	"tzpython"
+	"tzpython/internal/store"
+)
+
+func TestRoomBindingFlow(t *testing.T) {
+	approved := false
+	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/rooms/bind":
+			var in map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			if in["school"] != "测试学校" || in["room_name"] != "1号机房" || in["room_id"] != "room-1" {
+				t.Errorf("bind payload unexpected: %v", in)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0, "message": "ok",
+				"data": map[string]any{"claim_id": "claim-1", "poll_token": "poll-1", "status": "pending"},
+			})
+		case "/api/rooms/bind/status":
+			var in map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			if in["claim_id"] != "claim-1" || in["poll_token"] != "poll-1" {
+				t.Errorf("status payload unexpected: %v", in)
+			}
+			if !approved {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"code": 0, "message": "ok",
+					"data": map[string]any{"status": "pending", "school": "测试学校", "room_name": "1号机房", "room_id": "room-1"},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0, "message": "ok",
+				"data": map[string]any{"status": "approved", "school": "测试学校", "room_name": "1号机房", "room_id": "room-1", "token": "room-token"},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer center.Close()
+
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.Migrate(db, tzpython.MigrationsFS); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(db, dir, "test", nil)
+	if err := svc.SaveReportConfig(ReportConfig{URL: center.URL + "/api/report"}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := svc.RoomBindingStatus("admin")
+	if err != nil || st.Status != "unbound" {
+		t.Fatalf("initial binding state = %+v err=%v", st, err)
+	}
+	st, err = svc.StartRoomBinding("测试学校", "1号机房", "room-1", "admin")
+	if err != nil || st.Status != "pending" {
+		t.Fatalf("start binding = %+v err=%v", st, err)
+	}
+	st, err = svc.RoomBindingStatus("admin")
+	if err != nil || st.Status != "pending" {
+		t.Fatalf("pending binding state = %+v err=%v", st, err)
+	}
+	if cfg := svc.GetReportConfig(); cfg.Token != "" {
+		t.Fatalf("token should not be set before approval: %+v", cfg)
+	}
+
+	approved = true
+	st, err = svc.RoomBindingStatus("admin")
+	if err != nil || st.Status != "approved" {
+		t.Fatalf("approved binding state = %+v err=%v", st, err)
+	}
+	cfg := svc.GetReportConfig()
+	if cfg.Token != "room-token" || cfg.RoomID != "room-1" || cfg.School != "测试学校" || cfg.RoomName != "1号机房" {
+		t.Fatalf("report config after approval = %+v", cfg)
+	}
+}

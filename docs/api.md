@@ -106,7 +106,7 @@
 | POST | `/api/admin/exams/import-center` | `{"id"}`：从数据中心下载该试卷（`GET {中心}/api/papers/{id}/download`，`.json` 或 `.zip`）并走本机导入流程，返回新建的试卷；找不到（404）或下载/导入失败返回 400 |
 | GET/DELETE | `/api/admin/exams/{id}` | 详情 / 删除（已有提交时拒绝） |
 | GET | `/api/admin/exams/{id}/submitted-exam-nos` | 该试卷已有提交记录的考号列表（跨场次），安排场次时已提交考生默认不选中 |
-| POST | `/api/admin/exams/{id}/fetch-answers` | 从数据中心取回该中心来源试卷的答案并重算历史提交（仅 `source=center`、已配置 `report.token`、至少安排过一场且所有场次均已结束）；返回 `{regraded}` |
+| POST | `/api/admin/exams/{id}/fetch-answers` | 从数据中心取回该中心来源试卷的答案并重算历史提交（仅 `source=center`、已完成机房绑定、至少安排过一场且所有场次均已结束）；返回 `{regraded}` |
 | GET/POST | `/api/admin/sessions` | 考试场次列表 / 新建场次 `{exam_id, room_id, name, start_at, end_at, student_nos:[...]}`（同机房时间不可重叠，同一考生时间不可重叠；名单可为空，后续再补；空名称自动生成「第 N 场」） |
 | GET/PUT/DELETE | `/api/admin/sessions/{id}` | 场次详情 / 修改 / 删除（有提交时拒绝）；场次进行中时 PUT 仅允许调整考生名单：可新增考生，不能移除已登录或已有提交/草稿记录的考生，场次名称与时间不变；已结束场次不能修改 |
 | POST | `/api/admin/sessions/{id}/end` | 结束场次（自动提交有草稿的未交卷学生） |
@@ -116,9 +116,11 @@
 | POST | `/api/admin/submissions/{id}/grade` | `{"question_id","score","comment"}` 人工评分 |
 | GET | `/api/admin/export/submissions.csv?exam_id=` | 导出 CSV（UTF-8 BOM） |
 | GET | `/api/admin/export/submissions.json?exam_id=` | 导出 JSON（`{"exam_id","records":[...]}`，与上报记录同构） |
-| GET | `/api/admin/data/export` | 下载整机数据迁移包（`tzpython-data-<时间>.zip`）：含 `data.json`（班级/机房/学生/试卷/场次及考生/提交/判分/运行记录/上传记录/上报日志/审计日志 + 本机学校机房、上报配置）与 `uploads/` 题干图片，用于换机继续阅卷；注意上报配置含上报令牌 |
+| GET | `/api/admin/data/export` | 下载整机数据迁移包（`tzpython-data-<时间>.zip`）：含 `data.json`（班级/机房/学生/试卷/场次及考生/提交/判分/运行记录/上传记录/上报日志/审计日志 + 本机学校机房、上报配置）与 `uploads/` 题干图片，用于换机继续阅卷；注意上报配置与机房绑定含机房令牌 |
 | POST | `/api/admin/data/import` | multipart：`file`（本程序导出的 `.zip`，≤300 MB）、`confirm` 固定为 `导入数据`；覆盖本机全部业务数据与学校机房/上报配置（保留管理员账号、管理员会话与 Python 路径），并重新入队待运行的程序题；返回导入条数摘要 |
-| GET/POST | `/api/admin/report/config` | `{url, token, mode, room_id, school, room_name}`，`mode` 固定为 `after_grading`（保留字段兼容旧配置）；不填 `token` 时须填 `school`、`room_name`。未填写时会自动补齐：学校优先取“本机学校”设置（未设置时取本机房学生最多的学校，或唯一学校），机房名称取“本机房”设置（唯一机房时取该机房）。`url` 为空时下载试卷等使用默认数据中心 `https://tzpython.xuyue.cc`，但手动上报要求先配置上报地址 |
+| GET/POST | `/api/admin/report/config` | 查询 `{url, token, mode, room_id, school, room_name}`；POST 仅更新上报地址 `{url}`，`token`/`room_id`/`school`/`room_name` 由机房绑定流程自动写入。`url` 为空时使用默认数据中心 `https://tzpython.xuyue.cc` |
+| GET | `/api/admin/report/binding` | 查询本机机房绑定状态：`{status, school, room_name, room_id, claimed_at?, message?}`，`status` 为 `unbound`（未绑定）/`pending`（已提交申请等待中心管理员确认）/`approved`（已绑定）/`rejected`（被拒绝）/`revoked`（绑定被解除）。`pending` 时自动向数据中心轮询，确认后把机房令牌写入上报配置 |
+| POST | `/api/admin/report/binding` | `{school, room_name, room_id?}`：向数据中心提交机房绑定申请（`POST {中心}/api/rooms/bind`），返回 `status=pending`；管理员确认后通过 GET 自动完成绑定 |
 | GET | `/api/admin/report/directory` | 从数据中心拉取公开的学校机房目录（`GET {中心}/api/directory`），返回 `{schools, rooms:[{school, room_name}]}`，用于首次登录选择本机学校机房；中心不可达返回 400 |
 | POST | `/api/admin/report/push` | 立即上报未同步记录，返回 `{count, message}` |
 | GET | `/api/admin/report/logs` | 最近 50 条上报日志 |
@@ -146,7 +148,7 @@
 
 - `stem` 入库前做白名单清洗：仅保留排版标签；图片只允许 `src` 为 `/files/<32位hex>.(png|jpg|jpeg|gif|webp)`。
 - 导入试卷支持 `.json` 或 `.zip`（仅题干 `stem` 可放图片，选项 `text` 为纯文本）。图片需为 PNG / JPG / GIF / WEBP（单张 ≤ 5 MB；zip 内图片总量 ≤ 50 MB、最多 100 张），导入时由服务端保存到本机 `uploads/` 并替换为 `/files/...` 地址，失败会自动清理已保存图片。
-- **从数据中心拉取**：管理中心「试卷与考试 → 从数据中心拉取」列出数据中心「试卷库」中开启「允许拉取」的试卷，选择后后台下载原始 `.json` / `.zip` 并复用上述导入流程（图片同样入库）；拉取后的试卷 `source=center`、只读、无答案（`answers_ready=0`）。同一中心试卷不会重复创建，再次拉取会按结构兼容规则原地同步更新（考试进行中或已有作答且结构不兼容时拒绝）。数据中心地址取上报配置的 URL（未填写时用默认数据中心），若配置了上报令牌会随请求携带 `Authorization: Bearer <token>`。
+- **从数据中心拉取**：管理中心「试卷与考试 → 从数据中心拉取」列出数据中心「试卷库」中开启「允许拉取」的试卷，选择后后台下载原始 `.json` / `.zip` 并复用上述导入流程（图片同样入库）；拉取后的试卷 `source=center`、只读、无答案（`answers_ready=0`）。同一中心试卷不会重复创建，再次拉取会按结构兼容规则原地同步更新（考试进行中或已有作答且结构不兼容时拒绝）。数据中心地址取上报配置的 URL（未填写时用默认数据中心），已完成机房绑定时会随请求携带 `Authorization: Bearer <token>`。
 - **JSON 导入**：`stem` 的 `<img>` 可用以下写法：
   - 直接写 base64 data URI：`<img src="data:image/png;base64,iVBORw0KGgo...">`；
   - 在试卷（`paper.images` 或顶层 `images`）或题目（`q.images`）中定义名称到 data URI 的映射，题干用 `<img src="fig1">` 或 `<img src="{{image:fig1}}">` 引用（同一图片多处引用只保存一份）；
@@ -224,8 +226,9 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 
 - `Content-Type: application/json`
 - `X-Room-Id: <room_id>`（优先 `report.room_id`，其次系统设置的本机房 ID，最后 `"room"`）
-- **免上报码方式（推荐）**：`token` 留空时，在 `report.school`、`report.room_name` 填写学校名称、机房名称，程序会随批次发送 `school`、`room_name` 字段。中心按「学校 + 机房名称」识别机房，首次上报自动登记，并记录每次上报批次；学校与机房名称缺一不可（旧版教师机可能仍发送 `teacher_name`，中心兼容记录）。管理台「数据中心上报」页可配置上报地址、机房上报码、学校名称、机房名称与机房 ID。
-- 传统令牌方式（兼容）：`token` 非空时仍发送 `Authorization: Bearer <token>` 与 `X-Signature: hex(HMAC-SHA256(token, 原始请求体))`，中心按令牌绑定的机房识别；令牌可在中心管理台「学校与机房」页面生成。考后从数据中心取回答案（`POST /api/admin/exams/{id}/fetch-answers`）也要求填写机房上报码，纯免上报码模式无法取答案。
+- **机房绑定与令牌（必须）**：上报、拉取试卷/名单与考后取答案统一使用机房绑定得到的令牌，请求携带 `Authorization: Bearer <token>`；上报批次另带 `X-Signature: hex(HMAC-SHA256(token, 原始请求体))`。中心按令牌绑定的机房（学校、机房名称、`room_id`）识别，不再支持免令牌按学校机房名称上报，也不再需要人工分发上报码。
+- **绑定流程**：中心管理台先在「学校与机房」登记学校与机房；教师机首次设置学校机房后自动调用 `POST {中心}/api/rooms/bind` 申请绑定（带上学校、机房名称、`room_id` 与计算机名），中心管理台出现待确认申请；管理员在「学校与机房」点击通过后，中心轮换该机房令牌并作废旧绑定，教师机轮询 `POST {中心}/api/rooms/bind/status` 自动取得令牌并保存到上报配置。解除绑定或重新绑定其他设备后，原教师机令牌立即失效，需要重新申请绑定。
+- 考后从数据中心取回答案（`POST /api/admin/exams/{id}/fetch-answers`）使用同一机房令牌，各机房只在自己场次结束后才取答案，互不影响。
 
 响应约定：
 
@@ -233,6 +236,6 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 - 非 2xx 或网络错误：记录 `sync_error` 与失败日志，提交保持未同步，待下次手动“立即上报”重试（同一时间只允许一个上报任务，重复触发返回“正在上报中，请稍候”）。
 - 中心端按 `(room_id, session_id, exam_no)` 做 upsert，`client_uuid` 用于幂等去重；`session_id` 缺省时回退为 `exam_id`。
 - 失败时不会丢失本地数据；也可随时用“导出成绩 JSON/CSV”导出成绩。
-- **换机阅卷**：考试结束后来不及阅卷时，可在“系统设置 → 数据迁移”下载整机数据包，到另一台电脑安装程序并完成首次设置后导入该数据包，继续阅卷；阅卷完成后按上述上报配置推送到数据中心（数据包内已包含本机学校机房与上报配置，导入后可直接使用）。数据包内含上报令牌，请妥善保管。
+- **换机阅卷**：考试结束后来不及阅卷时，可在“系统设置 → 数据迁移”下载整机数据包，到另一台电脑安装程序并完成首次设置后导入该数据包，继续阅卷；阅卷完成后按上述上报配置推送到数据中心（数据包内已包含本机学校机房、上报配置与机房绑定，导入后可直接使用）。数据包内含机房令牌，请妥善保管。
 
 > 说明：AI 阅卷（DeepSeek）已于当前版本移除，`/api/admin/ai/*`、`/api/admin/submissions/{id}/adopt-ai` 接口不再提供；历史库中 `model`、`ai_error` 字段与 `ai_pending`/`ai_suggested` 状态仅作兼容展示/迁移处理。

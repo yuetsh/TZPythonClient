@@ -47,7 +47,7 @@
       <h3>数据迁移（换机继续阅卷）</h3>
       <n-alert type="info" :bordered="false" style="margin-bottom: 12px">
         考试结束后来不及阅卷时，先在本机点击“导出全部数据”下载数据包，到另一台电脑安装本程序并完成首次设置后，在“导入数据”中导入该数据包即可继续阅卷；阅卷完成后在“数据中心上报”中上报到数据中心。
-        <br />数据包包含全部学生、班级、机房、试卷、场次、提交与成绩、题干图片，以及本机学校机房、上报配置（含上报码），请妥善保管。
+        <br />数据包包含全部学生、班级、机房、试卷、场次、提交与成绩、题干图片，以及本机学校机房、机房绑定与上报配置，请妥善保管。
       </n-alert>
       <div class="row">
         <n-button type="primary" :loading="exportBusy" :disabled="transferBusy" @click="exportData">
@@ -193,7 +193,7 @@ const emit = defineEmits<{ (e: 'password-changed'): void; (e: 'machine-changed')
 
 const localSchools = ref<string[]>([])
 const centerSchools = ref<string[]>([])
-const centerRooms = ref<{ school: string; room_name: string }[]>([])
+const centerRooms = ref<{ room_id?: string; school: string; room_name: string }[]>([])
 const schoolOptions = computed(() => {
   const set = new Set<string>()
   const base = centerSchools.value.length ? centerSchools.value : localSchools.value
@@ -283,6 +283,25 @@ async function save() {
   try {
     const payload: any = { ...form, room_id: '' }
     await adminApi('POST', '/api/admin/settings', payload)
+    // 学校/机房变化后自动向数据中心申请绑定（已绑定同一机房时不重复申请）
+    try {
+      const sch = form.school.trim()
+      const room = form.room_name.trim()
+      const found = centerRooms.value.find((r) => (r.school || '').trim() === sch && (r.room_name || '').trim() === room)
+      const st = await adminApi<any>('GET', '/api/admin/report/binding')
+      const sameApproved =
+        st?.status === 'approved' && st.school === sch && st.room_name === room && (!found?.room_id || !st.room_id || found.room_id === st.room_id)
+      const samePending = st?.status === 'pending' && st.school === sch && st.room_name === room
+      if (!sameApproved && !samePending) {
+        await adminApi('POST', '/api/admin/report/binding', {
+          school: sch,
+          room_name: room,
+          room_id: found?.room_id || '',
+        })
+      }
+    } catch {
+      /* 数据中心不可达时忽略，可在「数据中心上报」页重新绑定 */
+    }
     info.value = await adminApi<any>('GET', '/api/admin/info')
     emit('machine-changed')
     msg.value = '设置已保存'

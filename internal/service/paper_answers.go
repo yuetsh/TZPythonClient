@@ -49,14 +49,15 @@ type centerAnswersDoc struct {
 	Questions []centerAnswerItem `json:"questions"`
 }
 
-// fetchCenterAnswers 向数据中心获取指定试卷的正确答案（需配置机房上报令牌）。
+// fetchCenterAnswers 向数据中心获取指定试卷的正确答案（需已完成机房绑定）。
 func (s *Service) fetchCenterAnswers(paperID string) (*centerAnswersDoc, error) {
 	if strings.TrimSpace(paperID) == "" {
 		return nil, errors.New("该试卷缺少数据中心试卷编号，无法获取答案")
 	}
+	s.tryCompleteRoomBinding("system")
 	cfg := s.GetReportConfig()
 	if strings.TrimSpace(cfg.Token) == "" {
-		return nil, errors.New("请先在「系统设置」中填写数据中心机房上报码，再获取答案")
+		return nil, errors.New("请先在「数据中心上报」页完成机房绑定，再获取答案")
 	}
 	resp, err := s.centerRequest(http.MethodGet, "/api/papers/"+url.PathEscape(paperID)+"/answers", 30*time.Second)
 	if err != nil {
@@ -68,7 +69,7 @@ func (s *Service) fetchCenterAnswers(paperID string) (*centerAnswersDoc, error) 
 		return nil, errors.New("数据中心找不到该试卷，可能已被删除")
 	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, errors.New("数据中心拒绝获取答案，请检查上报配置中的机房上报码")
+		return nil, errors.New("数据中心拒绝获取答案，请检查机房绑定是否有效（可能需要重新绑定）")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("数据中心返回 %d：%s", resp.StatusCode, centerRespMessage(body))

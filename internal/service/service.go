@@ -15,6 +15,7 @@ import (
 
 const (
 	settingReport     = "report_config"
+	settingBinding    = "report_binding"
 	settingRoomID     = "room_id"
 	settingSchool     = "school"
 	settingPythonPath = "python_path"

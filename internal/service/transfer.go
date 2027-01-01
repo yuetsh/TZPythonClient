@@ -42,7 +42,7 @@ var transferTableOrder = []string{
 
 // 迁移的设置项：学校机房身份 + 上报配置（含地址/令牌）。
 // 不迁移 python_path（与具体电脑相关）、管理员账号与登录会话。
-var transferSettingKeys = []string{settingSchool, settingRoomID, settingReport}
+var transferSettingKeys = []string{settingSchool, settingRoomID, settingReport, settingBinding}
 
 type transferTable struct {
 	Columns []string            `json:"columns"`

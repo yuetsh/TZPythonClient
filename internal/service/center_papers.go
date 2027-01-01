@@ -23,6 +23,7 @@ type CenterPaper struct {
 }
 
 func (s *Service) centerRequest(method, path string, timeout time.Duration) (*http.Response, error) {
+	s.tryCompleteRoomBinding("system")
 	cfg := s.GetReportConfig()
 	reportURL := strings.TrimSpace(cfg.URL)
 	if reportURL == "" {

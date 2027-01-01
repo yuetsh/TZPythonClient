@@ -9,10 +9,6 @@
     :close-on-esc="!required"
     @update:show="onShowChange"
   >
-    <div class="form-hint" style="margin-bottom: 12px; line-height: 1.7">
-      选择本机所在的学校和机房（必填），用于数据上报和考试归属。从数据中心下拉选择学校与机房。
-    </div>
-
     <div class="row" style="align-items: center; flex-wrap: wrap; margin-bottom: 14px">
       <span class="badge" :class="netBadgeClass">{{ netBadgeText }}</span>
       <n-button size="small" :loading="pulling" :disabled="pulling" @click="pullCenter">从数据中心拉取</n-button>
@@ -45,9 +41,6 @@
         />
       </div>
     </div>
-    <div class="form-hint" v-if="!hasLocalData" style="margin-bottom: 8px">
-      本机还没有学生名单或机房数据，可从数据中心选择或直接输入学校与机房名称；保存后会同步创建机房。
-    </div>
     <n-alert v-if="error" type="error" :bordered="false" :show-icon="false" style="margin-top: 10px">{{ error }}</n-alert>
 
     <template #footer>
@@ -77,8 +70,6 @@ const saving = ref(false)
 const error = ref('')
 const settings = ref<any>(null)
 
-const localSchools = ref<string[]>([])
-const localRooms = ref<DirRoom[]>([])
 const centerSchools = ref<string[]>([])
 const centerRooms = ref<DirRoom[]>([])
 
@@ -114,8 +105,6 @@ const roomOptions = computed(() => {
   if (cur) set.add(cur)
   return [...set].map((v) => ({ label: v, value: v }))
 })
-
-const hasLocalData = computed(() => localSchools.value.length > 0 || localRooms.value.length > 0)
 
 const netBadgeClass = computed(() => {
   if (netState.value === 'online') return 'ok'
@@ -171,8 +160,6 @@ async function load() {
       adminApi<any>('GET', '/api/admin/machine/options'),
     ])
     settings.value = s
-    localSchools.value = Array.isArray(opts.schools) ? opts.schools : []
-    localRooms.value = Array.isArray(opts.rooms) ? opts.rooms : []
     school.value = (s.school || opts.school || '').trim() || null
     roomName.value = (opts.room_name || '').trim() || null
   } catch (e: any) {

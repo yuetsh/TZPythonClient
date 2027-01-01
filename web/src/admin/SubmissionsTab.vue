@@ -84,7 +84,7 @@
         </n-alert>
 
         <div class="q-toolbar">
-          <span class="muted" style="font-size: 13px">共 {{ (selected.paper?.questions || []).length }} 题，点击题目可展开查看详情与阅卷</span>
+          <span class="muted" style="font-size: 13px">共 {{ (selected.paper?.questions || []).length }} 题</span>
           <span style="flex: 1"></span>
           <n-button size="tiny" @click="expandAllQuestions">展开全部</n-button>
           <n-button size="tiny" @click="collapseAllQuestions">收起全部</n-button>

@@ -66,9 +66,6 @@
       </div>
       <n-alert v-if="centerModal.error" type="error" :bordered="false" style="margin-bottom: 12px">{{ centerModal.error }}</n-alert>
 
-      <div class="muted" style="font-size: 13px; line-height: 1.8; margin-bottom: 10px">
-        先勾选本机房参加考试的班级（可多选，一个机房有多个班级时可同时勾选），获取学生名单后取消勾选请假不在的学生，再选择本机房参加考试的任课老师；确认后导入本机学生名单并统一归入本机机房（不绑定具体考试场次，场次考生请在「试卷与考试 → 安排场次」中勾选）。
-      </div>
       <div class="form-row">
         <label>选择班级</label>
         <div class="ctl">
@@ -89,7 +86,7 @@
       <div class="pick-head">
         学生名单
         <template v-if="centerModal.selectedClasses.length">
-          （已选 <strong>{{ centerModal.selectedStudents.length }}</strong> / {{ centerSelectedStudents.length }} 人，可取消勾选请假不在的学生）
+          （已选 <strong>{{ centerModal.selectedStudents.length }}</strong> / {{ centerSelectedStudents.length }} 人）
         </template>
       </div>
       <div class="pick-box">
@@ -107,7 +104,7 @@
       <div class="pick-head">
         任课老师
         <template v-if="centerModal.teachers.length">
-          （已选 <strong>{{ centerModal.selectedTeachers.length }}</strong> 人，选择本机房参加考试的任课老师）
+          （已选 <strong>{{ centerModal.selectedTeachers.length }}</strong> 人）
         </template>
       </div>
       <div class="pick-box">
@@ -120,13 +117,8 @@
           </div>
         </n-checkbox-group>
       </div>
-      <div class="muted" style="font-size: 12px; margin-top: 8px">
-        确认后学生按所选班级、任课老师归入「教师」班级，并统一归入本机房；任课老师准考证号由数据中心按学校与姓名生成（TA+4位），可在学生名单中查看。
-      </div>
-
       <div class="row" style="margin-top: 12px; align-items: center">
         <n-checkbox v-model:checked="centerModal.replace" :disabled="centerModal.confirming">清空原有学生后再导入</n-checkbox>
-        <span class="muted" style="font-size: 12px">默认追加/覆盖同考号学生；勾选后本机现有未被选中的学生会全部被删除（影响其他场次的名单）</span>
       </div>
       <div class="row" style="justify-content: flex-end; margin-top: 14px; align-items: center">
         <n-button

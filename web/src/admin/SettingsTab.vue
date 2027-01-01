@@ -11,9 +11,6 @@
         <label>本机学校</label>
         <div class="ctl" style="max-width: 380px">
           <n-select v-model:value="form.school" :options="schoolOptions" filterable tag placeholder="选择或输入学校名称" />
-          <div class="form-hint">
-            用于数据上报默认学校；可通过右上角按钮从数据中心下拉选择
-          </div>
         </div>
       </div>
       <div class="form-row">

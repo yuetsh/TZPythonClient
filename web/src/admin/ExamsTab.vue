@@ -51,7 +51,6 @@
       <div class="panel" style="margin-top: 16px">
         <div class="panel-title-row">
           <h3>考试场次</h3>
-          <div class="muted" style="font-size: 13px">同一考生的场次时间不能重叠</div>
         </div>
         <div class="table-wrap">
           <table>
@@ -115,9 +114,6 @@
       </div>
       <n-alert v-if="centerModal.error" type="error" :bordered="false" style="margin-bottom: 12px">{{ centerModal.error }}</n-alert>
 
-      <div class="muted" style="font-size: 13px; margin-bottom: 10px">
-        试卷由数据中心「试卷库」统一维护，拉取后直接导入本机试卷列表（草稿状态）。数据中心修改过的试卷会标记「有更新」，点击「更新」即可同步；考试进行中也可同步仅修改题干/选项文字/分值等不改变题目结构的修正，学生端会自动刷新题目。
-      </div>
       <div class="table-wrap">
         <table>
           <thead><tr><th style="width: 56px">序号</th><th>标题</th><th>文件名</th><th>大小</th><th>更新时间</th><th style="width: 100px">操作</th></tr></thead>
@@ -188,7 +184,7 @@
           <span>现在起</span>
           <n-input-number v-model:value="sessionModal.delayMinutes" :min="1" :max="1440" :step="1" style="width: 110px" />
           <span>分钟后开始</span>
-          <span class="muted">（预计 {{ delayStartText }} 开始，以确认创建时刻为准）</span>
+          <span class="muted">（预计 {{ delayStartText }} 开始）</span>
         </div>
       </div>
       <div class="start-row" v-else>
@@ -214,7 +210,7 @@
         <label>考试时长</label>
         <div class="row" style="align-items: center; gap: 8px">
           <n-input-number v-model:value="sessionModal.duration" :min="1" :max="600" style="width: 130px" />
-          <span class="muted">分钟（默认取试卷时长，可按场次调整）</span>
+          <span class="muted">分钟</span>
         </div>
       </div>
       <div class="start-row">
@@ -228,11 +224,10 @@
           <div><span class="muted">场次：</span>{{ sessionModal.name || '（留空自动命名）' }}</div>
           <div><span class="muted">时间：</span>{{ sessionPreview.startText }} 至 {{ sessionPreview.endText }}</div>
         </div>
-        <div class="muted" style="font-size: 12px; margin-top: 10px">请核对场次信息，确认后创建场次；创建后再在本场次的「考生名单」中选择参加本场的考生。</div>
       </template>
       <template v-if="sessionMode === 'students'">
       <div class="muted" style="margin: 4px 0 10px">
-        考生名单（已选 <strong>{{ sessionModal.student_exam_nos.length }}</strong> 人）：只有名单内的学生能看到并参加本场考试；已提交过本试卷的考生标记“已提交”，默认不选中，如需补考可手动勾选
+        考生名单（已选 <strong>{{ sessionModal.student_exam_nos.length }}</strong> 人）
       </div>
       <div class="row" style="margin-bottom: 8px; flex-wrap: wrap">
         <n-input v-model:value="sessionFilter.q" placeholder="搜索姓名 / 准考证号" clearable style="width: 190px" />
@@ -305,7 +300,6 @@
           </tbody>
         </table>
       </div>
-      <div class="muted" style="font-size: 12px; margin-top: 10px">请核对以上考生名单与考试时间，确认后才会{{ sessionPreviewConfirmText }}。</div>
       <template #footer>
         <div style="display: flex; justify-content: flex-end; gap: 10px">
           <n-button :disabled="sessionModal.saving" @click="sessionPreview.show = false">返回修改</n-button>

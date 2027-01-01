@@ -8,28 +8,24 @@
         <label>上报地址</label>
         <div class="ctl" style="max-width: 520px">
           <n-input v-model:value="reportForm.url" placeholder="https://tzpython.xuyue.cc/api/report" />
-          <div class="form-hint">默认使用线上数据中心地址；本地调试时可改为 http://127.0.0.1:端口/api/report</div>
         </div>
       </div>
       <div class="form-row">
         <label>机房上报码（可选）</label>
         <div class="ctl" style="max-width: 420px">
           <n-input v-model:value="reportForm.token" type="password" show-password-on="click" placeholder="留空则使用免上报码方式" autocomplete="off" />
-          <div class="form-hint">留空时按「学校名称 + 机房名称」免码上报；若需考后从数据中心取回试卷答案，需填写机房上报码</div>
         </div>
       </div>
       <div class="form-row">
         <label>学校名称</label>
         <div class="ctl" style="max-width: 420px">
           <n-input v-model:value="reportForm.school" placeholder="例如：台州市第一职业技术学校" />
-          <div class="form-hint">自动从“本机学校”设置带出（未设置时取学生名单的学校），可修改</div>
         </div>
       </div>
       <div class="form-row">
         <label>机房名称</label>
         <div class="ctl" style="max-width: 420px">
           <n-input v-model:value="reportForm.room_name" placeholder="例如：1号机房" />
-          <div class="form-hint">自动从“本机房”设置带出，可修改</div>
         </div>
       </div>
       <n-alert v-if="reportMsg" type="success" :bordered="false" :show-icon="false" style="margin-bottom: 12px">{{ reportMsg }}</n-alert>

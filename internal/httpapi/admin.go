@@ -678,7 +678,7 @@ func (s *Server) adminExtendSession(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminListSubmissions(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	list, err := s.svc.ListSubmissions(q.Get("exam_id"), q.Get("status"), q.Get("q"))
+	list, err := s.svc.ListSubmissions(q.Get("exam_id"), q.Get("session_id"), q.Get("status"), q.Get("q"))
 	if err != nil {
 		s.internalError(w, err)
 		return

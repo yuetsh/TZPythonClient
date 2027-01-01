@@ -27,7 +27,7 @@ func TestListSubmissionsAcrossMultipleSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	list, err := svc.ListSubmissions(exam.ID, "all", "")
+	list, err := svc.ListSubmissions(exam.ID, "", "all", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,12 +45,36 @@ func TestListSubmissionsAcrossMultipleSessions(t *testing.T) {
 		t.Fatalf("unexpected S002 item: %+v", it)
 	}
 
-	list, err = svc.ListSubmissions(exam.ID, "unsubmitted", "")
+	list, err = svc.ListSubmissions(exam.ID, "", "unsubmitted", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(list) != 2 {
 		t.Fatalf("unsubmitted view should include both sessions, got %+v", list)
+	}
+
+	// 按场次筛选
+	byS1, err := svc.ListSubmissions(exam.ID, s1.ID, "all", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byS1) != 1 || byS1[0].ExamNo != "S001" {
+		t.Fatalf("session filter should return only S001, got %+v", byS1)
+	}
+	byS2, err := svc.ListSubmissions(exam.ID, s2.ID, "unsubmitted", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byS2) != 1 || byS2[0].ExamNo != "S002" {
+		t.Fatalf("session filter should return only S002, got %+v", byS2)
+	}
+	// 只传场次不传考试也能按该场次所属考试筛选
+	bySessionOnly, err := svc.ListSubmissions("", s2.ID, "all", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bySessionOnly) != 1 || bySessionOnly[0].ExamNo != "S002" || bySessionOnly[0].ExamID != exam.ID {
+		t.Fatalf("session-only filter failed, got %+v", bySessionOnly)
 	}
 }
 
@@ -74,14 +98,14 @@ func TestListExamStudentsMultiSessionDedupe(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	all, err := svc.ListSubmissions(exam.ID, "all", "")
+	all, err := svc.ListSubmissions(exam.ID, "", "all", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(all) != 1 || all[0].Status != "submitted" || all[0].SessionID != s1.ID {
 		t.Fatalf("expected S001 submitted in first session, got %+v", all)
 	}
-	unsub, err := svc.ListSubmissions(exam.ID, "unsubmitted", "")
+	unsub, err := svc.ListSubmissions(exam.ID, "", "unsubmitted", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +122,7 @@ func TestListExamStudentsMultiSessionDedupe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	all, err = svc.ListSubmissions(exam.ID, "all", "")
+	all, err = svc.ListSubmissions(exam.ID, "", "all", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +134,7 @@ func TestListExamStudentsMultiSessionDedupe(t *testing.T) {
 			t.Fatalf("expected current (upcoming makeup) session for %s, got %+v", it.ExamNo, it)
 		}
 	}
-	unsub, err = svc.ListSubmissions(exam.ID, "unsubmitted", "")
+	unsub, err = svc.ListSubmissions(exam.ID, "", "unsubmitted", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +143,7 @@ func TestListExamStudentsMultiSessionDedupe(t *testing.T) {
 	}
 
 	// 选择「全部考试」时名单视图应返回空列表
-	if list, err := svc.ListSubmissions("", "all", ""); err != nil || len(list) != 0 {
+	if list, err := svc.ListSubmissions("", "", "all", ""); err != nil || len(list) != 0 {
 		t.Fatalf("all exams roster view should be empty, got %+v err=%v", list, err)
 	}
 }
@@ -147,7 +171,7 @@ func TestListExamStudentsOnlineScopedToExam(t *testing.T) {
 	if _, _, err := svc.StudentLogin("S003", "王五", "10.0.0.9"); err != nil {
 		t.Fatal(err)
 	}
-	list, err := svc.ListSubmissions(targetExam.ID, "all", "")
+	list, err := svc.ListSubmissions(targetExam.ID, "", "all", "")
 	if err != nil {
 		t.Fatal(err)
 	}

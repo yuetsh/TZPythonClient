@@ -78,7 +78,7 @@ func nullFloat(n sql.NullFloat64) *float64 {
 	return &v
 }
 
-func (s *Service) ListSubmissions(examID, status, q string) ([]SubmissionListItem, error) {
+func (s *Service) ListSubmissions(examID, sessionID, status, q string) ([]SubmissionListItem, error) {
 	sqlStr := `SELECT s.id, s.exam_id, s.session_id, COALESCE(es.name,''), e.title, s.exam_no, COALESCE(st.name,''), COALESCE(c.name,''), COALESCE(r.name,''),
 		s.status, s.grading_status, s.total_score, s.objective_score, s.program_score, s.revision,
 		COALESCE(s.submitted_at,''), s.updated_at, s.synced, s.sync_error
@@ -94,14 +94,18 @@ func (s *Service) ListSubmissions(examID, status, q string) ([]SubmissionListIte
 		sqlStr += ` AND s.exam_id=?`
 		args = append(args, examID)
 	}
+	if sessionID != "" {
+		sqlStr += ` AND s.session_id=?`
+		args = append(args, sessionID)
+	}
 	switch status {
 	case "":
 	case "pending":
 		sqlStr += ` AND s.grading_status IN ('pending_grade','grading')`
 	case "unsubmitted":
-		return s.listExamStudents(examID, q, false)
+		return s.listExamStudents(examID, sessionID, q, false)
 	case "all":
-		return s.listExamStudents(examID, q, true)
+		return s.listExamStudents(examID, sessionID, q, true)
 	default:
 		sqlStr += ` AND s.grading_status=?`
 		args = append(args, status)
@@ -146,7 +150,10 @@ func scanSubmissionItem(sc interface{ Scan(...any) error }) (SubmissionListItem,
 // 同一试卷可能安排了多个场次（不同机房/时间段），这里汇总该考试所有场次的考生名单；
 // 同一考生出现在多个场次时只保留一条，优先级与「学生当前场次」一致：
 // 进行中的场次 > 最近的未开始场次 > 最近结束的场次；同一优先级下优先已提交/有作答记录。
-func (s *Service) listExamStudents(examID, q string, includeSubmitted bool) ([]SubmissionListItem, error) {
+func (s *Service) listExamStudents(examID, sessionID, q string, includeSubmitted bool) ([]SubmissionListItem, error) {
+	if examID == "" && sessionID != "" {
+		_ = s.db.QueryRow(`SELECT exam_id FROM exam_sessions WHERE id=?`, sessionID).Scan(&examID)
+	}
 	if examID == "" {
 		// 名单视图需要指定具体考试；选择「全部考试」时由前端提示选择考试
 		return []SubmissionListItem{}, nil
@@ -183,6 +190,9 @@ func (s *Service) listExamStudents(examID, q string, includeSubmitted bool) ([]S
 
 	var sqlStr string
 	var args []any
+	if sessionCount == 0 && sessionID != "" {
+		return []SubmissionListItem{}, nil
+	}
 	if sessionCount > 0 {
 		sqlStr = `SELECT ss.session_id, COALESCE(es.name,''), COALESCE(es.start_at,''), COALESCE(es.end_at,''), COALESCE(es.status,''),
 			st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,''),
@@ -195,6 +205,10 @@ func (s *Service) listExamStudents(examID, q string, includeSubmitted bool) ([]S
 			LEFT JOIN submissions s ON s.exam_no=st.exam_no AND s.session_id=ss.session_id
 			WHERE es.exam_id=?`
 		args = append(args, examID)
+		if sessionID != "" {
+			sqlStr += ` AND ss.session_id=?`
+			args = append(args, sessionID)
+		}
 	} else {
 		// 兼容未安排场次的旧数据：直接按学生名单列出
 		sqlStr = `SELECT '', '', '', '', '',

@@ -5,6 +5,7 @@
     <div class="panel">
       <div class="toolbar">
         <n-select :value="examId" :options="examOptions" style="width: 300px" @update:value="onExamChange" />
+        <n-select :value="sessionId" :options="sessionOptions" style="width: 180px" @update:value="onSessionChange" />
         <n-select :value="statusFilter" :options="statusOptions" style="width: 170px" @update:value="onStatusFilterChange" />
         <n-input v-model:value="q" placeholder="搜索准考证号 / 姓名" clearable style="width: 200px" @keyup.enter="onSearchEnter" />
         <span class="grow"></span>
@@ -198,6 +199,20 @@ const examOptions = computed(() => [
   { label: '全部考试', value: '' },
   ...exams.value.map((e) => ({ label: `${e.title}（${statusLabel(e.status)}）`, value: e.id })),
 ])
+const sessions = ref<any[]>([])
+const sessionId = ref('')
+const sessionOptions = computed(() => {
+  const opts = [{ label: '全部场次', value: '' }]
+  const list = examId.value ? sessions.value.filter((s) => s.exam_id === examId.value) : sessions.value
+  for (const s of list) {
+    const name = s.name || s.id
+    opts.push({
+      label: examId.value ? name : `${s.exam_title || ''} · ${name}`,
+      value: s.id,
+    })
+  }
+  return opts
+})
 const statusOptions = [
   { label: '全部考生', value: 'all' },
   { label: '全部已提交', value: '' },
@@ -362,8 +377,13 @@ function objClass(q: any): string {
 
 async function loadExams() {
   try {
-    const [es, info] = await Promise.all([adminApi<any[]>('GET', '/api/admin/exams'), adminApi<any>('GET', '/api/admin/info')])
+    const [es, info, ss] = await Promise.all([
+      adminApi<any[]>('GET', '/api/admin/exams'),
+      adminApi<any>('GET', '/api/admin/info'),
+      adminApi<any[]>('GET', '/api/admin/sessions').catch(() => []),
+    ])
     exams.value = es
+    sessions.value = Array.isArray(ss) ? ss : []
     if (!examId.value) {
       examId.value = info.current_exam?.id || es[0]?.id || ''
     }
@@ -379,6 +399,7 @@ async function loadList() {
   try {
     const params = new URLSearchParams()
     if (examId.value) params.set('exam_id', examId.value)
+    if (sessionId.value) params.set('session_id', sessionId.value)
     if (statusFilter.value) params.set('status', statusFilter.value)
     const kw = (q.value || '').trim()
     if (kw) params.set('q', kw)
@@ -508,8 +529,14 @@ function onStatusFilterChange(val: string) {
   loadList()
 }
 
+function onSessionChange(val: string) {
+  sessionId.value = val || ''
+  loadList()
+}
+
 function onExamChange(val: string) {
   examId.value = val
+  sessionId.value = ''
   const q = { ...route.query }
   if (val) q.exam_id = val
   else delete q.exam_id
@@ -523,6 +550,7 @@ watch(
     const next = v || ''
     if (next !== examId.value) {
       examId.value = next
+      sessionId.value = ''
       loadList()
     }
   },

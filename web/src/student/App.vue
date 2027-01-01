@@ -823,7 +823,7 @@ onBeforeUnmount(() => {
 .q-stem { word-break: break-word; margin-bottom: 12px; font-size: 17px; line-height: 1.75; }
 .q-stem p { margin: .4em 0; }
 .q-stem img { max-width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--line); }
-.q-stem pre { background: #f8fafc; padding: 10px; border-radius: 8px; overflow-x: auto; font-family: Consolas, "Courier New", monospace; line-height: 1.65; }
+.q-stem pre { background: #f8fafc; padding: 10px 12px; border-radius: 8px; overflow-x: auto; font-family: Consolas, "Courier New", monospace; font-size: 17px; line-height: 1.7; }
 .q-stem pre code { font-family: inherit; font-size: inherit; background: none; padding: 0; color: inherit; white-space: inherit; }
 .q-stem .tok-kw, .code-template .tok-kw { color: #7c3aed; }
 .q-stem .tok-str, .code-template .tok-str { color: #15803d; }
@@ -881,7 +881,8 @@ onBeforeUnmount(() => {
   .q-stem pre { max-width: 100%; }
   .opts.row .opt { min-width: 0; flex: 1 1 100%; }
   .opt { padding: 9px 10px; }
-  .code-template { padding: 10px; font-size: 15px; line-height: 1.75; }
+  .code-template { padding: 10px; font-size: 16px; line-height: 1.75; }
+  .q-stem pre { font-size: 16px; }
   .blank-row { flex-direction: column; align-items: stretch; gap: 4px; }
   .blank-label { width: auto; }
   .login-wrap { padding: 14px; }

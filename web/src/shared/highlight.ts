@@ -123,3 +123,34 @@ export function highlightPython(code: string): string {
   }
   return out
 }
+
+const stemCache = new Map<string, string>()
+
+/**
+ * 对题干富文本中的代码块（pre/code）做 Python 语法高亮，返回可直接用于 v-html 的 HTML。
+ * 题干本身由富文本编辑器生成；这里只替换代码块内部文本，其余 HTML 保持不变。
+ */
+export function highlightStemHtml(html: string): string {
+  const src = html || ''
+  if (!src.includes('<pre')) return src
+  const hit = stemCache.get(src)
+  if (hit !== undefined) return hit
+  let out = src
+  try {
+    const doc = new DOMParser().parseFromString(`<div id="__stem_root">${src}</div>`, 'text/html')
+    const root = doc.getElementById('__stem_root')
+    if (root) {
+      root.querySelectorAll('pre').forEach((pre) => {
+        const code = pre.querySelector('code')
+        const target = code || pre
+        target.innerHTML = highlightPython(target.textContent || '')
+      })
+      out = root.innerHTML
+    }
+  } catch {
+    out = src
+  }
+  if (stemCache.size > 500) stemCache.clear()
+  stemCache.set(src, out)
+  return out
+}

@@ -94,7 +94,7 @@
               <strong style="font-size: 16px">{{ scoreOf(q.id).score === null || scoreOf(q.id).score === undefined ? '—' : scoreOf(q.id).score }} / {{ scoreOf(q.id).max_score }}</strong>
             </template>
           </div>
-          <div class="qstem-view" v-html="q.stem"></div>
+          <div class="qstem-view" v-html="highlightStemHtml(q.stem)"></div>
 
           <!-- 客观题作答 -->
           <template v-if="q.type !== 'program'">
@@ -185,7 +185,7 @@ import { computed, reactive, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { adminApi, fmtDateTime } from '../shared/api'
 import { scoreText } from '../shared/csv'
-import { highlightPython } from '../shared/highlight'
+import { highlightPython, highlightStemHtml } from '../shared/highlight'
 import { useFeedback } from '../shared/feedback'
 
 const fb = useFeedback()

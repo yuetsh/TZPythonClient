@@ -130,7 +130,7 @@
               <span class="q-type">{{ typeLabel(q.type) }}</span>
               <span class="q-score">{{ q.score }} 分</span>
             </div>
-            <div class="q-stem" v-html="q.stem"></div>
+            <div class="q-stem" v-html="highlightStemHtml(q.stem)"></div>
 
             <!-- 单选 -->
             <div v-if="q.type === 'single'" class="opts">
@@ -236,6 +236,7 @@
 <script setup lang="ts">
 import { h, reactive, ref, computed, onMounted, onBeforeUnmount, watch, nextTick, defineAsyncComponent } from 'vue'
 import { api, ApiError, fmtDateTime } from '../shared/api'
+import { highlightStemHtml } from '../shared/highlight'
 import { useFeedback } from '../shared/feedback'
 const CodeEditor = defineAsyncComponent(() => import('../shared/CodeEditor.vue'))
 
@@ -802,7 +803,16 @@ onBeforeUnmount(() => {
 .q-stem { word-break: break-word; margin-bottom: 12px; }
 .q-stem p { margin: .4em 0; }
 .q-stem img { max-width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--line); }
-.q-stem pre { background: #f8fafc; padding: 10px; border-radius: 8px; overflow-x: auto; }
+.q-stem pre { background: #f8fafc; padding: 10px; border-radius: 8px; overflow-x: auto; font-family: Consolas, "Courier New", monospace; line-height: 1.65; }
+.q-stem pre code { font-family: inherit; font-size: inherit; background: none; padding: 0; color: inherit; white-space: inherit; }
+.q-stem .tok-kw { color: #7c3aed; }
+.q-stem .tok-str { color: #15803d; }
+.q-stem .tok-com { color: #64748b; font-style: italic; }
+.q-stem .tok-num { color: #b91c1c; }
+.q-stem .tok-def { color: #b45309; font-weight: 600; }
+.q-stem .tok-fn { color: #1d4ed8; }
+.q-stem .tok-bi { color: #0f766e; }
+.q-stem .tok-op { color: #475569; }
 .q-stem table { width: auto; }
 
 .opts { display: flex; flex-direction: column; gap: 8px; }

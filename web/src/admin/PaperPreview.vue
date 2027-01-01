@@ -16,7 +16,7 @@
         <span class="muted">{{ q.score }} 分</span>
       </div>
 
-      <div class="qstem-view" v-html="q.stem"></div>
+      <div class="qstem-view" v-html="highlightStemHtml(q.stem)"></div>
 
       <!-- 单选 / 多选 -->
       <template v-if="q.type === 'single' || q.type === 'multiple'">
@@ -58,7 +58,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { highlightPython } from '../shared/highlight'
+import { highlightPython, highlightStemHtml } from '../shared/highlight'
 
 const props = defineProps<{ paper: any }>()
 

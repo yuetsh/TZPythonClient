@@ -110,6 +110,15 @@ pre.out-block { background: #f8fafc; color: #1f2937; padding: 10px 12px; border-
 .qstem-view p { margin: .35em 0; }
 .qstem-view img { max-width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--line); }
 .qstem-view pre { background: #f8fafc; padding: 8px 10px; border-radius: 6px; overflow-x: auto; font-family: Consolas, "Courier New", monospace; font-size: 15px; line-height: 1.6; }
+.qstem-view pre code { font-family: inherit; font-size: inherit; background: none; padding: 0; color: inherit; white-space: inherit; }
+.qstem-view .tok-kw { color: #7c3aed; }
+.qstem-view .tok-str { color: #15803d; }
+.qstem-view .tok-com { color: #64748b; font-style: italic; }
+.qstem-view .tok-num { color: #b91c1c; }
+.qstem-view .tok-def { color: #b45309; font-weight: 600; }
+.qstem-view .tok-fn { color: #1d4ed8; }
+.qstem-view .tok-bi { color: #0f766e; }
+.qstem-view .tok-op { color: #475569; }
 
 /* 窄屏适配 */
 @media (max-width: 900px) {

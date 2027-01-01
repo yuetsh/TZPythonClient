@@ -171,7 +171,7 @@ func (s *Service) sessionRoster(id string) []string {
 	return out
 }
 
-// normalizeRoster 去重并校验学生是否存在。
+// normalizeRoster 去重并校验学生存在、未删除且为启用状态。
 func (s *Service) normalizeRoster(in []string) ([]string, error) {
 	seen := map[string]bool{}
 	out := make([]string, 0, len(in))
@@ -186,15 +186,23 @@ func (s *Service) normalizeRoster(in []string) ([]string, error) {
 	if len(out) == 0 {
 		return out, nil
 	}
-	var missing []string
+	var missing, disabled []string
 	for _, no := range out {
-		var n int
-		if err := s.db.QueryRow(`SELECT COUNT(*) FROM students WHERE exam_no=? AND deleted_at=''`, no).Scan(&n); err != nil || n == 0 {
+		var status, deletedAt string
+		err := s.db.QueryRow(`SELECT status, deleted_at FROM students WHERE exam_no=?`, no).Scan(&status, &deletedAt)
+		if err != nil || deletedAt != "" {
 			missing = append(missing, no)
+			continue
+		}
+		if status != "active" {
+			disabled = append(disabled, no)
 		}
 	}
 	if len(missing) > 0 {
-		return nil, fmt.Errorf("学生不存在：%s", strings.Join(missing, "、"))
+		return nil, fmt.Errorf("学生不存在或已删除：%s", strings.Join(missing, "、"))
+	}
+	if len(disabled) > 0 {
+		return nil, fmt.Errorf("学生已禁用，不能加入场次：%s", strings.Join(disabled, "、"))
 	}
 	return out, nil
 }

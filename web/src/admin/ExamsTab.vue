@@ -342,16 +342,28 @@
         <n-input v-model:value="sessionFilter.q" placeholder="搜索姓名 / 准考证号" clearable style="width: 190px" />
         <n-select v-model:value="sessionFilter.class_id" :options="classFilterOptions" style="width: 150px" />
         <span style="flex: 1"></span>
-        <n-button size="small" @click="selectAllFilteredStudents">全选未提交</n-button>
+        <n-button size="small" @click="selectAllFilteredStudents">全选当前筛选未提交</n-button>
         <n-button size="small" @click="sessionModal.student_exam_nos = []">清空已选</n-button>
+      </div>
+      <n-alert v-if="extraSessionStudents.length" type="warning" :bordered="false" style="margin-bottom: 8px">
+        本场名单中有 {{ extraSessionStudents.length }} 名已删除学生，无法保存；请取消勾选后保存，或先在学生名单中恢复。
+      </n-alert>
+      <div v-if="hiddenSelectedCount > 0" class="row" style="margin-bottom: 8px; align-items: center; flex-wrap: wrap">
+        <span class="muted" style="font-size: 12px">另有 {{ hiddenSelectedCount }} 名已选考生不在当前筛选范围内</span>
+        <n-button size="tiny" @click="removeHiddenSelected">移除筛选外已选</n-button>
       </div>
       <div class="student-pick">
         <n-checkbox-group v-model:value="sessionModal.student_exam_nos">
+          <div v-for="st in extraSessionStudents" :key="'extra-' + st.exam_no" class="pick-row">
+            <n-checkbox :value="st.exam_no" :label="`${st.name || '未知'}（${st.exam_no}）${st.class_name || '无班级'}`" />
+            <span class="muted" style="font-size: 12px; color: #c2410c">已删除</span>
+          </div>
           <div v-for="st in filteredSessionStudents" :key="st.exam_no" class="pick-row">
             <n-checkbox :value="st.exam_no" :label="`${st.name}（${st.exam_no}）${st.class_name || '无班级'}`" />
-            <span v-if="submittedExamNoSet.has(st.exam_no)" class="muted" style="font-size: 12px; color: #c2410c">已提交</span>
+            <span v-if="st.status !== 'active'" class="muted" style="font-size: 12px; color: #c2410c">已禁用，不可加入</span>
+            <span v-else-if="submittedExamNoSet.has(st.exam_no)" class="muted" style="font-size: 12px; color: #c2410c">已提交</span>
           </div>
-          <div v-if="filteredSessionStudents.length === 0" class="muted" style="padding: 12px">没有符合条件的学生</div>
+          <div v-if="extraSessionStudents.length === 0 && filteredSessionStudents.length === 0" class="muted" style="padding: 12px">没有符合条件的学生</div>
         </n-checkbox-group>
       </div>
       <div class="row" style="justify-content: flex-end; margin-top: 16px">
@@ -407,6 +419,7 @@ const form = reactive<any>({ id: '', title: '', duration_min: 60, multiple_parti
 const sessionModal = reactive<any>({
   show: false, saving: false, id: '', exam_id: '', examTitle: '', duration: 60,
   name: '', room_id: '', startDate: null as number | null, startTime: '', student_exam_nos: [] as string[],
+  extraStudents: [] as any[],
 })
 const sessionFilter = reactive({ q: '', school: '', class_id: '' })
 const machineSchool = ref('')
@@ -433,9 +446,17 @@ const schoolScopedStudents = computed(() =>
   sessionFilter.school ? students.value.filter((st) => (st.school || '').trim() === sessionFilter.school) : students.value,
 )
 const sessionClassFilterOptions = computed(() => classes.value.map((c) => ({ label: c.name, value: c.id })))
+const sessionSelectedSet = computed(() => new Set<string>(sessionModal.student_exam_nos || []))
+const extraSessionStudents = computed(() => {
+  const known = new Set(students.value.map((st: any) => st.exam_no))
+  return (sessionModal.extraStudents || []).filter((st: any) => !known.has(st.exam_no))
+})
 const filteredSessionStudents = computed(() => {
   const q = (sessionFilter.q || '').trim().toLowerCase()
+  const selected = sessionSelectedSet.value
   return schoolScopedStudents.value.filter((st) => {
+    // 只显示启用学生；被禁用的学生若已在名单中则保留显示，便于取消勾选
+    if (st.status !== 'active' && !selected.has(st.exam_no)) return false
     if (sessionFilter.class_id && st.class_id !== sessionFilter.class_id) return false
     if (q) {
       const hay = `${st.name || ''} ${st.exam_no || ''}`.toLowerCase()
@@ -443,6 +464,16 @@ const filteredSessionStudents = computed(() => {
     }
     return true
   })
+})
+const visibleSessionExamNoSet = computed(() => {
+  const set = new Set<string>()
+  for (const st of extraSessionStudents.value) set.add(st.exam_no)
+  for (const st of filteredSessionStudents.value) set.add(st.exam_no)
+  return set
+})
+const hiddenSelectedCount = computed(() => {
+  const visible = visibleSessionExamNoSet.value
+  return (sessionModal.student_exam_nos || []).filter((no: string) => !visible.has(no)).length
 })
 const typeOptions = [
   { label: '单选题', value: 'single' },
@@ -853,6 +884,10 @@ async function openSessionModal(exam: any, sess?: any) {
       const ms = new Date(full.end_at).getTime() - st.getTime()
       sessionModal.duration = Math.max(1, Math.round(ms / 60000) || Number(sessionModal.duration || 60))
       sessionModal.student_exam_nos = (full.student_exam_nos || []).slice()
+      // 保留已删除学生的姓名等信息，使其在名单中可见、可取消勾选
+      sessionModal.extraStudents = Array.isArray(full.students)
+        ? full.students.map((x: any) => ({ exam_no: x.exam_no, name: x.name, class_name: x.class_name }))
+        : []
       sessionModal.show = true
     } catch (err: any) {
       fb.error(err.message || '加载场次失败')
@@ -867,14 +902,15 @@ async function openSessionModal(exam: any, sess?: any) {
   sessionModal.duration = duration
   sessionModal.name = ''
   sessionModal.room_id = exam.room_id || ''
+  sessionModal.extraStudents = []
   const nowDate = new Date(now)
   sessionModal.startDate = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime()
   sessionModal.startTime = `${String(nowDate.getHours()).padStart(2, '0')}:${String(nowDate.getMinutes()).padStart(2, '0')}`
   await loadSubmittedExamNos(exam.id)
-  // 默认选中当前学校范围内、本试卷尚未提交过的考生，可按需取消请假/不参加的学生
+  // 默认选中当前学校范围内、本试卷尚未提交过的启用学生，可按需取消请假/不参加的学生
   const submitted = submittedExamNoSet.value
   sessionModal.student_exam_nos = filteredSessionStudents.value
-    .filter((st) => !submitted.has(st.exam_no))
+    .filter((st) => st.status === 'active' && !submitted.has(st.exam_no))
     .map((st) => st.exam_no)
   sessionModal.show = true
 }
@@ -885,13 +921,15 @@ function defaultSessionSchool() {
 }
 
 function selectAllFilteredStudents() {
-  const merged = new Set<string>(sessionModal.student_exam_nos || [])
   const submitted = submittedExamNoSet.value
-  for (const st of filteredSessionStudents.value) {
-    if (submitted.has(st.exam_no)) continue
-    merged.add(st.exam_no)
-  }
-  sessionModal.student_exam_nos = Array.from(merged)
+  sessionModal.student_exam_nos = filteredSessionStudents.value
+    .filter((st) => st.status === 'active' && !submitted.has(st.exam_no))
+    .map((st) => st.exam_no)
+}
+
+function removeHiddenSelected() {
+  const visible = visibleSessionExamNoSet.value
+  sessionModal.student_exam_nos = (sessionModal.student_exam_nos || []).filter((no: string) => visible.has(no))
 }
 
 async function saveSession() {
@@ -911,6 +949,17 @@ async function saveSession() {
   }
   if (!sessionModal.student_exam_nos || sessionModal.student_exam_nos.length === 0) {
     fb.error('请至少选择一名考生')
+    return
+  }
+  const selectedSet = new Set<string>(sessionModal.student_exam_nos)
+  const deletedSelected = extraSessionStudents.value.filter((st: any) => selectedSet.has(st.exam_no))
+  if (deletedSelected.length) {
+    fb.error(`本场名单中有已删除学生（${deletedSelected.map((st: any) => st.name || st.exam_no).join('、')}），请取消勾选后再保存，或先在学生名单中恢复`)
+    return
+  }
+  const disabledSelected = students.value.filter((st: any) => st.status !== 'active' && selectedSet.has(st.exam_no))
+  if (disabledSelected.length) {
+    fb.error(`本场名单中有已禁用学生（${disabledSelected.map((st: any) => st.name || st.exam_no).join('、')}），请取消勾选后再保存`)
     return
   }
   const payload = {

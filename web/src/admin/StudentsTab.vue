@@ -68,7 +68,7 @@
       <n-alert v-if="centerModal.error" type="error" :bordered="false" style="margin-bottom: 12px">{{ centerModal.error }}</n-alert>
 
       <div class="muted" style="font-size: 13px; line-height: 1.8; margin-bottom: 10px">
-        先勾选本机房参加考试的班级（可多选，一个机房有多个班级时可同时勾选），获取学生名单后取消勾选请假不在的学生，再选择本机房参加考试的任课老师；确认后即为本场考试的全部考生。
+        先勾选本机房参加考试的班级（可多选，一个机房有多个班级时可同时勾选），获取学生名单后取消勾选请假不在的学生，再选择本机房参加考试的任课老师；确认后导入本机学生名单并统一归入本机机房（不绑定具体考试场次，场次考生请在「试卷与考试 → 安排场次」中勾选）。
       </div>
       <div class="form-row">
         <label>选择班级</label>
@@ -127,7 +127,7 @@
 
       <div class="row" style="margin-top: 12px; align-items: center">
         <n-checkbox v-model:checked="centerModal.replace" :disabled="centerModal.confirming">清空原有学生后再导入</n-checkbox>
-        <span class="muted" style="font-size: 12px">确认后覆盖/追加到本机学生名单，作为本场考试考生</span>
+        <span class="muted" style="font-size: 12px">默认追加/覆盖同考号学生；勾选后本机现有未被选中的学生会全部被删除（影响其他场次的名单）</span>
       </div>
       <div class="row" style="justify-content: flex-end; margin-top: 14px; align-items: center">
         <n-button
@@ -136,7 +136,7 @@
           :disabled="centerModal.loading || centerModal.confirming || !centerHasSelection"
           @click="confirmCenterSelection"
         >
-          {{ centerModal.confirming ? '确认中…' : `确认本场考试考生（${centerSelectedTotal} 人）` }}
+          {{ centerModal.confirming ? '确认中…' : `确认导入学生名单（${centerSelectedTotal} 人）` }}
         </n-button>
         <span style="flex: 1"></span>
         <n-button :disabled="centerModal.confirming" @click="centerModal.show = false">关闭</n-button>
@@ -347,6 +347,7 @@ function openCenterModal() {
   centerModal.selectedClasses = []
   centerModal.selectedStudents = []
   centerModal.selectedTeachers = []
+  centerModal.replace = false
   centerModal.error = ''
   loadCenterCandidates()
 }
@@ -409,6 +410,10 @@ async function confirmCenterSelection() {
     fb.warn('请至少选择一名学生或任课老师')
     return
   }
+  if (centerModal.replace) {
+    const ok = await fb.confirm('已勾选「清空原有学生后再导入」：确认后本机现有但未被本次选中的学生会被删除（标记为已删除，可在「已删除」中恢复），其他考试场次的名单也会受影响。确定继续吗？')
+    if (!ok) return
+  }
   centerModal.confirming = true
   centerModal.error = ''
   try {
@@ -419,9 +424,9 @@ async function confirmCenterSelection() {
     })
     centerModal.show = false
     await loadAll()
-    fb.ok(`已确认本场考试考生：学生 ${students.length} 人、任课老师 ${teachers.length} 人，成功导入 ${res.imported} 人`)
+    fb.ok(`已导入学生名单：学生 ${students.length} 人、任课老师 ${teachers.length} 人，成功导入 ${res.imported} 人`)
   } catch (e: any) {
-    centerModal.error = '确认考生失败：' + (e.message || '未知错误')
+    centerModal.error = '导入学生名单失败：' + (e.message || '未知错误')
   } finally {
     centerModal.confirming = false
   }

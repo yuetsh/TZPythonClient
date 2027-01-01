@@ -210,3 +210,33 @@ func TestLegacyMigrationToSessions(t *testing.T) {
 		t.Fatalf("legacy student exam: %+v err=%v", got, err)
 	}
 }
+
+func TestSessionRosterRejectsDisabledAndDeleted(t *testing.T) {
+	svc, roomID := newSessionTestService(t)
+	exam := newTestExam(t, svc, "名单校验")
+	now := time.Now().UTC()
+	start := fmtTime(now.Add(-time.Minute))
+	end := fmtTime(now.Add(30 * time.Minute))
+
+	// 禁用学生不能加入场次
+	if _, err := svc.db.Exec(`UPDATE students SET status='disabled' WHERE exam_no='S002'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CreateExamSession(SessionInput{
+		ExamID: exam.ID, RoomID: roomID("303"), Name: "禁用校验",
+		StartAt: start, EndAt: end, StudentExamNos: []string{"S002"},
+	}, "admin"); err == nil {
+		t.Fatal("expected disabled student to be rejected")
+	}
+
+	// 已删除学生不能加入场次
+	if err := svc.DeleteStudent("S001"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CreateExamSession(SessionInput{
+		ExamID: exam.ID, RoomID: roomID("303"), Name: "删除校验",
+		StartAt: start, EndAt: end, StudentExamNos: []string{"S001"},
+	}, "admin"); err == nil {
+		t.Fatal("expected deleted student to be rejected")
+	}
+}

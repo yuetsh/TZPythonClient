@@ -147,7 +147,8 @@ func scanSubmissionItem(sc interface{ Scan(...any) error }) (SubmissionListItem,
 // listExamStudents 按考生名单列出考生及其作答状态。
 // includeSubmitted=false 用于未提交学生筛选；includeSubmitted=true 用于「全部考生」。
 // 状态值：submitted（已提交）、draft（作答中：在线且有草稿）、draft_offline（已退出但有草稿）、
-// online（已登录未作答）、unsubmitted（未登录未作答）。
+// online（已登录未作答）、unsubmitted（未登录未作答）、absent（场次已结束未提交/缺考）、
+// disabled（学生已禁用）、deleted（学生已删除）。
 // 同一试卷可能安排了多个场次（不同机房/时间段），这里汇总该考试所有场次的考生名单；
 // 同一考生出现在多个场次时只保留一条，优先级与「学生当前场次」一致：
 // 进行中的场次 > 最近的未开始场次 > 最近结束的场次；同一优先级下优先已提交/有作答记录。
@@ -196,7 +197,7 @@ func (s *Service) listExamStudents(examID, sessionID, q string, includeSubmitted
 	}
 	if sessionCount > 0 {
 		sqlStr = `SELECT ss.session_id, COALESCE(es.name,''), COALESCE(es.start_at,''), COALESCE(es.end_at,''), COALESCE(es.status,''),
-			st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,''),
+			st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,''), st.status, st.deleted_at,
 			s.id, s.status, s.grading_status, s.total_score, s.objective_score, s.program_score, s.revision, s.submitted_at, s.updated_at, s.synced, s.sync_error
 			FROM exam_session_students ss
 			JOIN exam_sessions es ON es.id=ss.session_id
@@ -213,7 +214,7 @@ func (s *Service) listExamStudents(examID, sessionID, q string, includeSubmitted
 	} else {
 		// 兼容未安排场次的旧数据：直接按学生名单列出
 		sqlStr = `SELECT '', '', '', '', '',
-			st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,''),
+			st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,''), st.status, st.deleted_at,
 			s.id, s.status, s.grading_status, s.total_score, s.objective_score, s.program_score, s.revision, s.submitted_at, s.updated_at, s.synced, s.sync_error
 			FROM students st
 			LEFT JOIN classes c ON c.id=st.class_id
@@ -291,13 +292,13 @@ func (s *Service) listExamStudents(examID, sessionID, q string, includeSubmitted
 	for rows.Next() {
 		var it SubmissionListItem
 		var sessionID, sessionName, startAt, endAt, sessStatus string
-		var name, cls, room string
+		var name, cls, room, studentStatus, deletedAt string
 		var id sql.NullInt64
 		var status, gs, subAt, updAt, syncErr sql.NullString
 		var total, obj, prog sql.NullFloat64
 		var rev, synced sql.NullInt64
 		if err := rows.Scan(&sessionID, &sessionName, &startAt, &endAt, &sessStatus,
-			&it.ExamNo, &name, &cls, &room,
+			&it.ExamNo, &name, &cls, &room, &studentStatus, &deletedAt,
 			&id, &status, &gs, &total, &obj, &prog, &rev, &subAt, &updAt, &synced, &syncErr); err != nil {
 			return nil, err
 		}
@@ -306,6 +307,25 @@ func (s *Service) listExamStudents(examID, sessionID, q string, includeSubmitted
 		it.SessionName = sessionName
 		it.Name, it.ClassName, it.RoomName = name, cls, room
 		it.ID = id.Int64
+		ended := sessStatus == "ended" || (endAt != "" && endAt <= nowUTC)
+		studentDeleted := strings.TrimSpace(deletedAt) != ""
+		studentDisabled := studentStatus != "" && studentStatus != "active"
+		// 非提交状态下的基础状态：已删除 / 已禁用优先于考试过程状态
+		baseStatus := func() string {
+			if studentDeleted {
+				return "deleted"
+			}
+			if studentDisabled {
+				return "disabled"
+			}
+			if ended {
+				return "absent"
+			}
+			if online[it.ExamNo] {
+				return "online"
+			}
+			return "unsubmitted"
+		}
 		subRank := 1
 		if status.Valid && status.String != "" {
 			it.Status = status.String
@@ -320,18 +340,16 @@ func (s *Service) listExamStudents(examID, sessionID, q string, includeSubmitted
 				subRank = 3
 			} else {
 				subRank = 2
-				// 有草稿但当前不在登录态（已退出或会话过期）时不再显示作答中
-				if !online[it.ExamNo] {
+				// 草稿学生按当前状态细分：已删除/已禁用/缺考/作答中/已退出但有草稿
+				if base := baseStatus(); base != "unsubmitted" && base != "online" {
+					it.Status = base
+				} else if !online[it.ExamNo] {
 					it.Status = "draft_offline"
 				}
 			}
 		} else {
 			it.GradingStatus = "none"
-			if online[it.ExamNo] {
-				it.Status = "online"
-			} else {
-				it.Status = "unsubmitted"
-			}
+			it.Status = baseStatus()
 		}
 		cand := &studentCandidate{it: it, sessionID: sessionID, subRank: subRank, startAt: startAt, endAt: endAt, sessStatus: sessStatus}
 		prev, ok := byNo[it.ExamNo]

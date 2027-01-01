@@ -230,6 +230,69 @@ func TestListExamStudentsStatusMatrix(t *testing.T) {
 	if st := statusOf(); st["S002"] != "unsubmitted" {
 		t.Fatalf("S002 after logout = %v", st)
 	}
+	// 学生被禁用显示已禁用
+	if _, err := svc.db.Exec(`UPDATE students SET status='disabled' WHERE exam_no='S003'`); err != nil {
+		t.Fatal(err)
+	}
+	if st := statusOf(); st["S003"] != "disabled" {
+		t.Fatalf("disabled student status = %v", st)
+	}
+	// 学生被删除显示已删除
+	if err := svc.DeleteStudent("S003"); err != nil {
+		t.Fatal(err)
+	}
+	if st := statusOf(); st["S003"] != "deleted" {
+		t.Fatalf("deleted student status = %v", st)
+	}
+}
+
+func TestListExamStudentsEndedSessionStatus(t *testing.T) {
+	svc, roomID := newSessionTestService(t)
+	exam := newTestExam(t, svc, "结束状态检查")
+	now := time.Now().UTC()
+	s, err := svc.CreateExamSession(SessionInput{
+		ExamID: exam.ID, RoomID: roomID("303"), Name: "进行中",
+		StartAt: fmtTime(now.Add(-1 * time.Minute)), EndAt: fmtTime(now.Add(30 * time.Minute)),
+		StudentExamNos: []string{"S001", "S002"},
+	}, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	statusOf := func() map[string]string {
+		list, err := svc.ListSubmissions(exam.ID, "", "all", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, it := range list {
+			out[it.ExamNo] = it.Status
+		}
+		return out
+	}
+	if _, _, err := svc.StudentLogin("S001", "张三", "10.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	if st := statusOf(); st["S001"] != "online" || st["S002"] != "unsubmitted" {
+		t.Fatalf("running statuses = %v", st)
+	}
+	if _, _, err := svc.StudentSubmit("S002", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}, "10.0.0.2", "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.EndExamSession(s.ID, "admin", false); err != nil {
+		t.Fatal(err)
+	}
+	// 场次结束后：已提交仍为已提交，未提交（即使仍在线）显示缺考
+	if st := statusOf(); st["S001"] != "absent" || st["S002"] != "submitted" {
+		t.Fatalf("ended statuses = %v", st)
+	}
+	// 缺考仍在“未提交学生”视图中
+	unsub, err := svc.ListSubmissions(exam.ID, "", "unsubmitted", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unsub) != 1 || unsub[0].ExamNo != "S001" || unsub[0].Status != "absent" {
+		t.Fatalf("unsubmitted after end = %+v", unsub)
+	}
 }
 
 func TestListExamStudentsOnlineScopedToExam(t *testing.T) {

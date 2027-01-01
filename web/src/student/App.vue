@@ -20,23 +20,42 @@
           <p class="sub">学生登录</p>
         </div>
         <form @submit.prevent="doLogin">
-          <label class="form-label">姓名</label>
+          <label class="form-label">班级</label>
           <div v-if="loadingStudents" class="name-hint">正在加载学生名单…</div>
-          <div v-else-if="studentTiles.length === 0" class="name-hint">暂无学生名单，请联系监考老师</div>
-          <div v-else class="name-grid">
-            <button
-              v-for="st in studentTiles"
-              :key="st.exam_no"
-              type="button"
-              class="name-chip"
-              :class="{ active: login.selectedExamNo === st.exam_no }"
-              :disabled="loggingIn"
-              @click="login.selectedExamNo = st.exam_no"
-            >
-              <span class="name-main">{{ st.name }}</span>
-              <span v-if="st.extra" class="name-sub">{{ st.extra }}</span>
-            </button>
-          </div>
+          <div v-else-if="students.length === 0" class="name-hint">暂无学生名单，请联系监考老师</div>
+          <template v-else>
+            <div class="name-grid">
+              <button
+                v-for="cls in loginClassTiles"
+                :key="cls.name"
+                type="button"
+                class="name-chip"
+                :class="{ active: login.selectedClass === cls.name }"
+                :disabled="loggingIn"
+                @click="selectLoginClass(cls.name)"
+              >
+                <span class="name-main">{{ cls.name }}</span>
+                <span class="name-sub">{{ cls.count }} 人</span>
+              </button>
+            </div>
+            <label class="form-label">姓名</label>
+            <div v-if="!login.selectedClass" class="name-hint">请先选择班级</div>
+            <div v-else-if="studentTiles.length === 0" class="name-hint">该班级暂无学生</div>
+            <div v-else class="name-grid">
+              <button
+                v-for="st in studentTiles"
+                :key="st.exam_no"
+                type="button"
+                class="name-chip"
+                :class="{ active: login.selectedExamNo === st.exam_no }"
+                :disabled="loggingIn"
+                @click="login.selectedExamNo = st.exam_no"
+              >
+                <span class="name-main">{{ st.name }}</span>
+                <span v-if="st.extra" class="name-sub">{{ st.extra }}</span>
+              </button>
+            </div>
+          </template>
           <label class="form-label">准考证号</label>
           <n-input v-model:value="login.exam_no" autocomplete="off" placeholder="请输入准考证号" :disabled="loggingIn" @keyup.enter="doLogin" />
           <div v-if="studentLoadError" class="form-hint" style="color: var(--err); margin-top: 6px">{{ studentLoadError }}</div>
@@ -227,25 +246,46 @@ const loading = ref(false)
 const exam = ref<any>(null)
 const answers = reactive<Record<string, any>>({})
 const loggingIn = ref(false)
-const login = reactive({ selectedExamNo: '', exam_no: '' })
+const login = reactive({ selectedClass: '', selectedExamNo: '', exam_no: '' })
 const loginError = ref('')
 const students = ref<any[]>([])
 const loadingStudents = ref(false)
 const studentLoadError = ref('')
+function loginClassKey(s: any) {
+  return (s.class_name || '').trim() || '未分班'
+}
+const loginClassTiles = computed(() => {
+  const counts = new Map<string, number>()
+  for (const s of students.value) {
+    const cls = loginClassKey(s)
+    counts.set(cls, (counts.get(cls) || 0) + 1)
+  }
+  return Array.from(counts, ([name, count]) => ({ name, count }))
+})
+const selectedClassStudents = computed(() =>
+  students.value.filter((s: any) => loginClassKey(s) === login.selectedClass),
+)
 const studentTiles = computed(() => {
   const counts: Record<string, number> = {}
-  for (const s of students.value) counts[s.name] = (counts[s.name] || 0) + 1
-  return students.value.map((s) => {
+  for (const s of selectedClassStudents.value) counts[s.name] = (counts[s.name] || 0) + 1
+  return selectedClassStudents.value.map((s: any) => {
     const dup = (counts[s.name] || 0) > 1
-    const extra = dup ? (s.class_name || s.room_name || s.exam_no) : ''
-    return { exam_no: s.exam_no, name: s.name, extra }
+    return { exam_no: s.exam_no, name: s.name, extra: dup ? s.exam_no : '' }
   })
 })
+function selectLoginClass(name: string) {
+  if (login.selectedClass === name) return
+  login.selectedClass = name
+  login.selectedExamNo = ''
+}
 async function loadStudents() {
   loadingStudents.value = true
+  login.selectedClass = ''
+  login.selectedExamNo = ''
   try {
     students.value = await api<any[]>('GET', '/api/student/students')
     studentLoadError.value = ''
+    if (loginClassTiles.value.length === 1) login.selectedClass = loginClassTiles.value[0].name
   } catch (e: any) {
     students.value = []
     studentLoadError.value = '获取学生名单失败，请刷新页面重试'
@@ -440,6 +480,10 @@ async function doLogin() {
   loginError.value = ''
   const selected = students.value.find((s) => s.exam_no === login.selectedExamNo)
   const examNo = (login.exam_no || '').trim()
+  if (!login.selectedClass) {
+    loginError.value = '请先选择班级'
+    return
+  }
   if (!selected || !examNo) {
     loginError.value = '请选择姓名并输入准考证号'
     return

@@ -46,7 +46,7 @@
       </div>
     </div>
     <div class="form-hint" v-if="!hasLocalData" style="margin-bottom: 8px">
-      本机还没有学生名单或机房数据，可从数据中心选择或直接输入学校与机房名称；保存后会同步创建机房。
+      本机还没有考生名单或机房数据，可从数据中心选择或直接输入学校与机房名称；保存后会同步创建机房。
     </div>
     <n-alert v-if="error" type="error" :bordered="false" :show-icon="false" style="margin-top: 10px">{{ error }}</n-alert>
 

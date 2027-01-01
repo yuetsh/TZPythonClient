@@ -32,7 +32,7 @@
         <label>学校名称</label>
         <div class="ctl" style="max-width: 420px">
           <n-input v-model:value="reportForm.school" placeholder="例如：台州市第一职业技术学校" />
-          <div class="form-hint">自动从“本机学校”设置带出（未设置时取学生名单的学校），可修改</div>
+          <div class="form-hint">自动从“本机学校”设置带出（未设置时取考生名单的学校），可修改</div>
         </div>
       </div>
       <div class="form-row">

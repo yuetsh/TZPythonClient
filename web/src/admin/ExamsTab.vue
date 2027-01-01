@@ -346,7 +346,7 @@
         <n-button size="small" @click="sessionModal.student_exam_nos = []">清空已选</n-button>
       </div>
       <n-alert v-if="extraSessionStudents.length" type="warning" :bordered="false" style="margin-bottom: 8px">
-        本场名单中有 {{ extraSessionStudents.length }} 名已删除学生，无法保存；请取消勾选后保存，或先在学生名单中恢复。
+        本场名单中有 {{ extraSessionStudents.length }} 名已删除学生，无法保存；请取消勾选后保存，或先在考生名单中恢复。
       </n-alert>
       <div v-if="hiddenSelectedCount > 0" class="row" style="margin-bottom: 8px; align-items: center; flex-wrap: wrap">
         <span class="muted" style="font-size: 12px">另有 {{ hiddenSelectedCount }} 名已选考生不在当前筛选范围内</span>
@@ -954,7 +954,7 @@ async function saveSession() {
   const selectedSet = new Set<string>(sessionModal.student_exam_nos)
   const deletedSelected = extraSessionStudents.value.filter((st: any) => selectedSet.has(st.exam_no))
   if (deletedSelected.length) {
-    fb.error(`本场名单中有已删除学生（${deletedSelected.map((st: any) => st.name || st.exam_no).join('、')}），请取消勾选后再保存，或先在学生名单中恢复`)
+    fb.error(`本场名单中有已删除学生（${deletedSelected.map((st: any) => st.name || st.exam_no).join('、')}），请取消勾选后再保存，或先在考生名单中恢复`)
     return
   }
   const disabledSelected = students.value.filter((st: any) => st.status !== 'active' && selectedSet.has(st.exam_no))

@@ -8,7 +8,7 @@ import SettingsTab from './SettingsTab.vue'
 
 export const adminTabs = [
   { key: 'overview', label: '概览', path: '/' },
-  { key: 'students', label: '学生名单', path: '/students' },
+  { key: 'students', label: '考生名单', path: '/students' },
   { key: 'exams', label: '试卷与考试', path: '/exams' },
   { key: 'grading', label: '提交与阅卷', path: '/grading' },
   { key: 'ai', label: 'AI阅卷与上报', path: '/ai' },

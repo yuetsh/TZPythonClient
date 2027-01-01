@@ -240,3 +240,56 @@ func TestSessionRosterRejectsDisabledAndDeleted(t *testing.T) {
 		t.Fatal("expected deleted student to be rejected")
 	}
 }
+
+func TestRunningSessionRosterUpdate(t *testing.T) {
+	svc, roomID := newSessionTestService(t)
+	exam := newTestExam(t, svc, "进行中调整名单")
+	now := time.Now().UTC()
+	start := now.Add(-1 * time.Minute)
+	end := now.Add(30 * time.Minute)
+
+	s1, err := svc.CreateExamSession(SessionInput{
+		ExamID: exam.ID, RoomID: roomID("303"), Name: "第一场",
+		StartAt: fmtTime(start), EndAt: fmtTime(end), StudentExamNos: []string{"S001"},
+	}, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 进行中可以新增考生，名称/时间保持不变
+	updated, err := svc.UpdateExamSession(s1.ID, SessionInput{
+		ExamID: exam.ID, RoomID: roomID("303"), Name: "改名不应生效",
+		StartAt: fmtTime(now.Add(5 * time.Minute)), EndAt: fmtTime(end), StudentExamNos: []string{"S001", "S002"},
+	}, "admin")
+	if err != nil {
+		t.Fatalf("add student while running: %v", err)
+	}
+	if updated.StudentCount != 2 || updated.Name != "第一场" || updated.StartAt != fmtTime(start) {
+		t.Fatalf("unexpected updated session: %+v", updated)
+	}
+	got, err := svc.StudentGetExam("S002")
+	if err != nil || got.Status != "running" || got.SessionID != s1.ID {
+		t.Fatalf("newly added S002 should see running exam, got %+v err=%v", got, err)
+	}
+
+	// 已登录考生不能移除
+	if _, _, err := svc.StudentLogin("S001", "张三", "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.UpdateExamSession(s1.ID, SessionInput{
+		ExamID: exam.ID, RoomID: roomID("303"), Name: "第一场",
+		StartAt: fmtTime(start), EndAt: fmtTime(end), StudentExamNos: []string{"S002"},
+	}, "admin"); err == nil {
+		t.Fatal("expected removing logged-in student to fail")
+	}
+
+	// 场次结束后不能修改名单
+	if err := svc.EndExamSession(s1.ID, "admin", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.UpdateExamSession(s1.ID, SessionInput{
+		ExamID: exam.ID, RoomID: roomID("303"), Name: "第一场",
+		StartAt: fmtTime(start), EndAt: fmtTime(end), StudentExamNos: []string{"S001", "S002", "S003"},
+	}, "admin"); err == nil {
+		t.Fatal("expected updating ended session to fail")
+	}
+}

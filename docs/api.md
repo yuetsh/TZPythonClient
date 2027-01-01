@@ -108,7 +108,7 @@
 | GET/DELETE | `/api/admin/exams/{id}` | 详情 / 删除（已有提交时拒绝） |
 | GET | `/api/admin/exams/{id}/submitted-exam-nos` | 该试卷已有提交记录的考号列表（跨场次），安排场次时已提交考生默认不选中 |
 | GET/POST | `/api/admin/sessions` | 考试场次列表 / 新建场次 `{exam_id, room_id, name, start_at, end_at, student_nos:[...]}`（同机房时间不可重叠，同一考生时间不可重叠，名单不能为空） |
-| GET/PUT/DELETE | `/api/admin/sessions/{id}` | 场次详情 / 修改 / 删除（有提交时拒绝） |
+| GET/PUT/DELETE | `/api/admin/sessions/{id}` | 场次详情 / 修改 / 删除（有提交时拒绝）；场次进行中时 PUT 仅允许调整考生名单：可新增考生，不能移除已登录或已有提交/草稿记录的考生，场次名称与时间不变；已结束场次不能修改 |
 | POST | `/api/admin/sessions/{id}/end` | 结束场次（自动提交有草稿的未交卷学生） |
 | POST | `/api/admin/sessions/{id}/extend` | `{"minutes"}` 延时 |
 | GET | `/api/admin/submissions?exam_id=&status=&q=` | 提交列表；`status` 可为 `pending`（待阅卷/运行中/AI 中）、`graded`、`unsubmitted`（未提交的名单学生） |

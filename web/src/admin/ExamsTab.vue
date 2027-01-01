@@ -81,7 +81,7 @@
                 <td>
                   <div class="actions" style="flex-wrap: nowrap">
                     <n-button v-if="ss.status === 'scheduled'" size="small" @click="openSessionSettings(ss)">编辑场次</n-button>
-                    <n-button v-if="ss.status === 'scheduled'" size="small" @click="openSessionStudents(ss)">考生名单</n-button>
+                    <n-button v-if="ss.status === 'scheduled' || ss.status === 'running'" size="small" @click="openSessionStudents(ss)">考生名单</n-button>
                     <n-button v-if="ss.status === 'running'" size="small" @click="extendSession(ss)">延时</n-button>
                     <n-button v-if="ss.status !== 'ended'" size="small" type="error" secondary @click="endSession(ss)">结束</n-button>
                     <n-button v-if="ss.status !== 'running' && ss.submission_count === 0" size="small" type="error" secondary @click="deleteSession(ss)">删除</n-button>
@@ -317,6 +317,9 @@
         <div><span class="muted">场次：</span>{{ sessionModal.name || '—' }}</div>
         <div><span class="muted">时间：</span>{{ sessionTimeRangeText }}</div>
       </div>
+      <n-alert v-if="sessionMode === 'students' && sessionModal.status === 'running'" type="info" :bordered="false" style="margin-bottom: 10px">
+        考试进行中：可以新增考生（迟到/补考），不能移除已登录或已提交/有草稿记录的考生。
+      </n-alert>
       <template v-if="sessionMode !== 'students' && (sessionMode !== 'full' || createStep === 1)">
       <div class="start-row">
         <label>场次名称</label>
@@ -530,7 +533,7 @@ const form = reactive<any>({ id: '', title: '', duration_min: 60, multiple_parti
 const sessionModal = reactive<any>({
   show: false, saving: false, id: '', exam_id: '', examTitle: '', duration: 60,
   name: '', room_id: '', startDate: null as number | null, startTime: '', student_exam_nos: [] as string[],
-  extraStudents: [] as any[], startMode: 'absolute' as 'absolute' | 'delay', delayMinutes: 10,
+  extraStudents: [] as any[], startMode: 'absolute' as 'absolute' | 'delay', delayMinutes: 10, status: '',
 })
 const createStep = ref(1)
 const sessionMode = ref<'full' | 'settings' | 'students'>('full')
@@ -1024,6 +1027,7 @@ function resetSessionState() {
   sessionFilter.class_ids = []
   createStep.value = 1
   sessionModal.startMode = 'absolute'
+  sessionModal.status = ''
   sessionNowTick.value = Date.now()
 }
 
@@ -1031,6 +1035,7 @@ async function loadSessionIntoModal(sess: any) {
   const full = await adminApi<any>('GET', `/api/admin/sessions/${sess.id}`)
   await loadSubmittedExamNos(full.exam_id)
   sessionModal.id = full.id
+  sessionModal.status = full.status || ''
   sessionModal.exam_id = full.exam_id
   sessionModal.examTitle = full.exam_title
   sessionModal.name = full.name || ''

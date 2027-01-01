@@ -353,8 +353,11 @@ func (s *Service) UpdateExamSession(id string, in SessionInput, actor string) (*
 	if err != nil {
 		return nil, err
 	}
-	if cur.Status != "scheduled" {
-		return nil, errors.New("场次已开始或已结束，不能修改")
+	if cur.Status == "ended" {
+		return nil, errors.New("场次已结束，不能修改")
+	}
+	if cur.Status == "running" {
+		return s.updateRunningSessionRoster(id, cur, in, actor)
 	}
 	exam, err := s.loadExam(cur.ExamID)
 	if err != nil {
@@ -419,6 +422,149 @@ func (s *Service) UpdateExamSession(id string, in SessionInput, actor string) (*
 		return nil, err
 	}
 	s.Audit(actor, "session_update", fmt.Sprintf("%s %s %s~%s students=%d", id, name, startStr, endStr, len(roster)))
+	return s.loadSession(id, true)
+}
+
+// sessionRosterExamNos 返回场次当前考生名单（按考号排序）。
+func (s *Service) sessionRosterExamNos(id string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT exam_no FROM exam_session_students WHERE session_id=? ORDER BY exam_no`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var no string
+		if err := rows.Scan(&no); err != nil {
+			return nil, err
+		}
+		out = append(out, no)
+	}
+	return out, rows.Err()
+}
+
+// blockedRunningRemovals 返回进行中场次中不能移除的考生：已有提交/草稿记录，或当前处于登录态。
+func (s *Service) blockedRunningRemovals(sessionID string, removed []string) (map[string]bool, error) {
+	blocked := map[string]bool{}
+	if len(removed) == 0 {
+		return blocked, nil
+	}
+	ph := strings.TrimRight(strings.Repeat("?,", len(removed)), ",")
+	args := make([]any, 0, len(removed)+2)
+	args = append(args, sessionID)
+	for _, no := range removed {
+		args = append(args, no)
+	}
+	rows, err := s.db.Query(`SELECT DISTINCT exam_no FROM submissions WHERE session_id=? AND exam_no IN (`+ph+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var no string
+		if err := rows.Scan(&no); err == nil {
+			blocked[no] = true
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// sessions 表中 subject 为学生考号、expires_at 为该登录会话过期时间
+	sargs := make([]any, 0, len(removed)+1)
+	sargs = append(sargs, fmtTime(time.Now().UTC()))
+	for _, no := range removed {
+		sargs = append(sargs, no)
+	}
+	srows, err := s.db.Query(`SELECT subject FROM sessions WHERE kind='student' AND expires_at > ? AND subject IN (`+ph+`)`, sargs...)
+	if err != nil {
+		return nil, err
+	}
+	for srows.Next() {
+		var no string
+		if err := srows.Scan(&no); err == nil {
+			blocked[no] = true
+		}
+	}
+	srows.Close()
+	return blocked, srows.Err()
+}
+
+// updateRunningSessionRoster 在进行中的场次里调整考生名单：
+// 允许新增考生（迟到/补考），不能移除已登录或已提交/有草稿记录的考生；场次时间与名称保持不变。
+func (s *Service) updateRunningSessionRoster(id string, cur *Session, in SessionInput, actor string) (*Session, error) {
+	roster, err := s.normalizeRoster(in.StudentExamNos)
+	if err != nil {
+		return nil, err
+	}
+	if len(roster) == 0 {
+		return nil, errors.New("请至少选择一名考生")
+	}
+	existing, err := s.sessionRosterExamNos(id)
+	if err != nil {
+		return nil, err
+	}
+	existingSet := make(map[string]bool, len(existing))
+	for _, no := range existing {
+		existingSet[no] = true
+	}
+	newSet := make(map[string]bool, len(roster))
+	for _, no := range roster {
+		newSet[no] = true
+	}
+	removed := []string{}
+	for _, no := range existing {
+		if !newSet[no] {
+			removed = append(removed, no)
+		}
+	}
+	added := []string{}
+	for _, no := range roster {
+		if !existingSet[no] {
+			added = append(added, no)
+		}
+	}
+	if len(removed) > 0 {
+		blocked, err := s.blockedRunningRemovals(id, removed)
+		if err != nil {
+			return nil, err
+		}
+		if len(blocked) > 0 {
+			list := make([]string, 0, len(blocked))
+			for _, no := range removed {
+				if blocked[no] {
+					list = append(list, no)
+				}
+			}
+			return nil, fmt.Errorf("考试进行中，不能移除已登录或已提交的考生：%s", strings.Join(list, "、"))
+		}
+	}
+	if len(added) > 0 {
+		if err := s.checkSessionConflicts(id, cur.RoomID, cur.StartAt, cur.EndAt, added); err != nil {
+			return nil, err
+		}
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	for _, no := range removed {
+		if _, err := tx.Exec(`DELETE FROM exam_session_students WHERE session_id=? AND exam_no=?`, id, no); err != nil {
+			return nil, err
+		}
+	}
+	for _, no := range added {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO exam_session_students(session_id, exam_no) VALUES(?,?)`, id, no); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := tx.Exec(`UPDATE exam_sessions SET updated_at=? WHERE id=?`, nowStr(), id); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	s.Audit(actor, "session_students_update", fmt.Sprintf("%s added=%d removed=%d", id, len(added), len(removed)))
 	return s.loadSession(id, true)
 }
 

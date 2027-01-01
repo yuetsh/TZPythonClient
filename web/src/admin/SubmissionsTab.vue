@@ -144,7 +144,15 @@
             <pre class="code-block" v-if="programCode(q.id)"><code v-html="highlightPython(programCode(q.id))"></code></pre>
             <div v-else class="alert warn">未作答（代码为空）</div>
 
-            <div v-if="q.run_input" class="muted" style="font-size: 12px; margin-top: 6px">程序输入 stdin：<span class="mono">{{ q.run_input }}</span></div>
+            <details v-if="q.test_cases && q.test_cases.length" class="muted" style="font-size: 12px; margin-top: 6px">
+              <summary style="cursor: pointer">测试用例（{{ q.test_cases.length }} 个）</summary>
+              <div v-for="(tc, ti) in q.test_cases" :key="ti" style="margin-top: 6px">
+                <div>用例 {{ ti + 1 }} 输入：</div>
+                <pre class="out-block">{{ tc.input || '（空）' }}</pre>
+                <div style="margin-top: 4px">期望输出：</div>
+                <pre class="out-block">{{ tc.output || '（空）' }}</pre>
+              </div>
+            </details>
             <div v-if="!selected.answers_hidden && q.reference" class="muted" style="font-size: 13px; margin-top: 6px; white-space: pre-wrap">参考答案 / 评分要点：{{ q.reference }}</div>
 
             <!-- 运行结果 -->

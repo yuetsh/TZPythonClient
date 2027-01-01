@@ -19,7 +19,7 @@ func newRunTestService(t *testing.T) *Service {
 	paper := model.Paper{Questions: []model.Question{
 		{
 			ID: "q1", Type: "program", Stem: "<p>编程题</p>", Score: 30,
-			Language: "python", RunInput: "3\n4\n", TimeLimitMS: 2000,
+			Language: "python", TestCases: []model.TestCase{{Input: "3\n4\n", Output: "7\n"}}, TimeLimitMS: 2000,
 			Reference: "print(int(input()) + int(input()))",
 		},
 		{
@@ -139,7 +139,7 @@ func TestRunStudentCodeRequiresRunningAndUnsubmitted(t *testing.T) {
 	}
 	exam2, err := svc2.SaveExam(ExamInput{
 		Title: "已结束试卷", DurationMin: 60,
-		Paper: model.Paper{Questions: []model.Question{{ID: "q1", Type: "program", Stem: "<p>p</p>", Score: 10, Language: "python"}}},
+		Paper: model.Paper{Questions: []model.Question{{ID: "q1", Type: "program", Stem: "<p>p</p>", Score: 10, Language: "python", TestCases: []model.TestCase{{Input: "1\n", Output: "1\n"}}}}},
 	}, "admin")
 	if err != nil {
 		t.Fatal(err)

@@ -90,3 +90,17 @@ func mustJSON(t *testing.T, v any) string {
 	}
 	return string(b)
 }
+
+func TestProgramRequiresTestCases(t *testing.T) {
+	svc, _ := newSessionTestService(t)
+	bad := []model.Question{
+		{ID: "q1", Type: "program", Stem: "<p>x</p>", Score: 10, Language: "python"},
+		{ID: "q1", Type: "program", Stem: "<p>x</p>", Score: 10, Language: "python", TestCases: []model.TestCase{{Input: " ", Output: "\n"}}},
+	}
+	for i, q := range bad {
+		_, err := svc.SaveExam(ExamInput{Title: "无有效测试用例", DurationMin: 60, Paper: model.Paper{Questions: []model.Question{q}}}, "admin")
+		if err == nil {
+			t.Fatalf("case %d: expected validation error", i)
+		}
+	}
+}

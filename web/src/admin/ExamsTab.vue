@@ -248,8 +248,7 @@
                 </div>
               </div>
               <div><n-button size="small" @click="addTestCase(q)">+ 添加测试用例</n-button></div>
-              <div v-if="!q.test_cases || !q.test_cases.length" style="font-size: 12px; color: #b45309">未配置测试用例时仅按程序能否运行成功判分；建议添加输入和期望输出，按输出是否一致判分。</div>
-              <div class="muted" style="font-size: 12px">按通过用例比例给分；输出比较忽略行尾空格与末尾空行。</div>
+              <div class="muted" style="font-size: 12px">至少配置 1 个测试用例（最多 20 个）；按通过用例比例给分；输出比较忽略行尾空格与末尾空行，期望输出为空表示期望程序不输出任何内容。</div>
             </div>
           </div>
           <div class="form-row" style="align-items: flex-start">
@@ -755,7 +754,6 @@ function makeQuestion(type: string, id: string): any {
   } else if (type === 'program') {
     base.language = 'python'
     base.starter_code = ''
-    base.run_input = ''
     base.test_cases = [{ input: '', output: '' }]
     base.time_limit_ms = 2000
     base.reference = ''
@@ -897,10 +895,9 @@ async function openEdit(id: string) {
       } else if (q.type === 'program') {
         nq.language = 'python'
         nq.starter_code = q.starter_code || ''
-        nq.run_input = q.run_input || ''
-        nq.test_cases = Array.isArray(q.test_cases)
+        nq.test_cases = Array.isArray(q.test_cases) && q.test_cases.length
           ? q.test_cases.map((tc: any) => ({ input: tc.input || '', output: tc.output || '' }))
-          : []
+          : [{ input: '', output: '' }]
         nq.time_limit_ms = q.time_limit_ms || 2000
         nq.reference = q.reference || ''
       }
@@ -939,7 +936,6 @@ async function saveExam() {
     } else if (q.type === 'program') {
       base.language = 'python'
       base.starter_code = q.starter_code || ''
-      base.run_input = q.run_input || ''
       base.test_cases = (q.test_cases || []).map((tc: any) => ({ input: tc.input || '', output: tc.output || '' }))
       base.time_limit_ms = Number(q.time_limit_ms) || 2000
       base.reference = q.reference || ''

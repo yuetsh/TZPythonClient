@@ -395,7 +395,10 @@ CREATE TABLE audit_logs (
       "score": 20,
       "language": "python",
       "starter_code": "import sys\n",
-      "run_input": "",            // 运行时 stdin（可为空）
+      "test_cases": [               // 必填：OJ 测试用例（输入 stdin 与期望输出 stdout）
+        {"input": "3 4\n", "output": "7"},
+        {"input": "10 20\n", "output": "30"}
+      ],
       "time_limit_ms": 2000,
       "reference": "参考答案/评分要点（供 AI/人工阅卷参考）"
     }
@@ -505,13 +508,12 @@ draft ──(试卷校验通过)──▶ ready ──(教师点“开考”)─
   2. 数据目录下的 `python38\python.exe`（内嵌解压）
   3. 系统 PATH 中的 `python`
 - 执行流程：
-  1. 从 `submissions.answers_json` 取代码，按题目取 `run_input`、`time_limit_ms`
+  1. 从 `submissions.answers_json` 取代码，按题目的 `test_cases` 逐个用例、用 `time_limit_ms` 运行
   2. 创建临时目录 `%TEMP%\tzpython-run-<id>`，写入 `main.py`
-  3. `exec.CommandContext(ctx, python, "main.py")`，`cmd.Dir` 为临时目录，stdin = `run_input`，环境变量精简
+  3. `exec.CommandContext(ctx, python, "main.py")`，`cmd.Dir` 为临时目录，stdin = 用例 `input`，环境变量精简
   4. 超时（默认 2000ms，最大 10000ms）→ `run_status=timeout`
-  5. 进程退出码 0 → `success`；否则 `failed`（语法错误/异常均为非 0）
-  6. stdout/stderr 各截断到 64 KB 保存
-  7. 写入 `program_runs`，更新 `submission_scores`
+  5. 进程退出码 0 且 stdout 与用例 `output` 一致（忽略行尾空格与末尾空行）→ 该用例通过；否则失败
+  6. 按通过用例比例给分，全部通过为满分；记录首个失败用例输出，写入 `program_runs` 并更新 `submission_scores`
 - 运行前静态检查（基础黑名单）：拒绝包含 `os.system`、`subprocess`、`socket`、`shutil.rmtree`、`ctypes`、`winreg` 等明显危险调用；拒绝后记为 `run_status=error`，0 分
 - 队列：单 worker 串行执行（避免考试期间多题同时跑抢占 CPU），队列长度和并发数可配置；服务器关闭时等待当前任务结束
 - 成绩不实时反馈给学生

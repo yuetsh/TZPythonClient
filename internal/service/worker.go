@@ -121,21 +121,10 @@ type programOutcome struct {
 	Comment    string
 }
 
-// gradeProgramByRun 按测试用例运行并比对输出（OJ 方式）。
-// 配置了 test_cases 时逐个用例运行，按通过比例给分；未配置时兼容旧试卷，仅按能否运行成功判分。
+// gradeProgramByRun 按测试用例运行并比对输出（OJ 方式），按通过用例比例给分。
 func gradeProgramByRun(python string, q model.Question, code string) programOutcome {
 	if len(q.TestCases) == 0 {
-		res := judge.RunPython(context.Background(), python, code, q.RunInput, q.TimeLimitMS)
-		out := programOutcome{RunStatus: res.Status, ExitCode: res.ExitCode, Stdout: res.Stdout, Stderr: res.Stderr, DurationMS: res.DurationMS}
-		if res.Status == "success" {
-			out.Score = round2(q.Score)
-			out.Source = "run_ok"
-			out.Comment = "未配置测试用例，按运行是否成功判分"
-		} else {
-			out.Source = "run_fail"
-			out.Comment = "未配置测试用例，运行未成功"
-		}
-		return out
+		return programOutcome{RunStatus: "error", ExitCode: -1, Source: "run_fail", Comment: "题目未配置测试用例，无法自动判分"}
 	}
 	total := len(q.TestCases)
 	passed := 0

@@ -43,10 +43,13 @@
         <div class="row" style="margin-top: 8px">
           <span class="muted">运行时限：{{ q.time_limit_ms || 2000 }} ms</span>
         </div>
-        <template v-if="q.run_input">
-          <div class="muted" style="margin-top: 6px">程序输入 stdin：</div>
-          <pre class="out-block">{{ q.run_input }}</pre>
-        </template>
+        <div v-if="q.test_cases && q.test_cases.length" class="muted" style="margin-top: 6px">测试用例（{{ q.test_cases.length }} 个）：</div>
+        <div v-for="(tc, ti) in q.test_cases || []" :key="ti" style="margin-top: 6px">
+          <div class="muted" style="font-size: 12px">用例 {{ ti + 1 }} 输入：</div>
+          <pre class="out-block">{{ tc.input || '（空）' }}</pre>
+          <div class="muted" style="font-size: 12px; margin-top: 4px">期望输出：</div>
+          <pre class="out-block">{{ tc.output || '（空）' }}</pre>
+        </div>
         <template v-if="q.starter_code">
           <div class="muted" style="margin-top: 8px">初始代码模板：</div>
           <pre class="code-block"><code v-html="highlightPython(q.starter_code)"></code></pre>

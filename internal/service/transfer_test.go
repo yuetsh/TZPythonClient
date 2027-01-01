@@ -40,7 +40,7 @@ func TestExportImportAllData(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	paper := `{"questions":[{"id":"q1","type":"judge","stem":"<p>1+1=2</p>","score":5,"answer":true},{"id":"q2","type":"program","stem":"<p>code</p>","score":10,"language":"python"}]}`
+	paper := `{"questions":[{"id":"q1","type":"judge","stem":"<p>1+1=2</p>","score":5,"answer":true},{"id":"q2","type":"program","stem":"<p>code</p>","score":10,"language":"python","test_cases":[{"input":"","output":"1"}]}]}`
 	stmts := []string{
 		`INSERT INTO classes(id,school,name,created_at,updated_at) VALUES('c1','测试学校','一班','` + now + `','` + now + `')`,
 		`INSERT INTO rooms(id,school,name,created_at,updated_at) VALUES('r1','测试学校','1号机房','` + now + `','` + now + `')`,

@@ -28,7 +28,7 @@
 | PUT | `/api/student/answers` | `{"answers": {题号: 作答}}` | -（整卷覆盖草稿） |
 | POST | `/api/student/submit` | `{"answers": {...}}`，省略 `answers` 时使用已保存草稿；仅允许提交一次 | `{"revision","submitted_at"}` |
 | GET | `/api/student/status` | - | `{"exam_status","remaining_seconds","submitted","revision","server_time"}` |
-| POST | `/api/student/run-code` | `{"question_id","code"?, "blanks"?, "input"?}`（程序题传 `code`，代码填空题传 `blanks` 数组；`input` 为可选测试输入 stdin，留空时使用题目配置的 `run_input`） | 试运行结果 `{"status","exit_code","stdout","stderr","duration_ms","reason"?}`，`status` 为 `success`/`failed`/`timeout`/`error`；仅考试进行中且未提交时可用，不计入成绩、不写入提交记录 |
+| POST | `/api/student/run-code` | `{"question_id","code"?, "blanks"?, "input"?}`（程序题传 `code`，代码填空题传 `blanks` 数组；`input` 为可选测试输入 stdin，程序题留空时使用第一个测试用例的输入，代码填空题留空时使用题目配置的 `run_input`） | 试运行结果 `{"status","exit_code","stdout","stderr","duration_ms","reason"?}`，`status` 为 `success`/`failed`/`timeout`/`error`；仅考试进行中且未提交时可用，不计入成绩、不写入提交记录 |
 
 `GET /api/student/exam` 的 `data` 主要字段：
 
@@ -167,7 +167,7 @@
 ```
 - `multiple_partial=true` 时多选少选（无错选）得一半分，错选 0 分。
 - 代码填空题（`blank`）需提供 `code_template`，用 `{{1}}`、`{{2}}` … 标识第 1、2 空；每个空序号必须恰好出现一次，且数量与 `blanks` 数量一致；学生端会在代码模板的空位直接显示输入框，答案仍按 `{"blanks":[...]}` 提交并逐空比对 `accept`。可另配 `run_input`（stdin）与 `time_limit_ms`；若学生填写内容与 `accept` 文本不一致但未拿满分，后台会将填写内容代入模板运行，并与用每空第一个可接受答案生成的参考程序比较输出，输出一致则判满分，否则仍按逐空比对给分。
-- 程序题 `language` 固定 `python`，`time_limit_ms` 默认 2000，最大 10000。配置 `test_cases`（最多 20 个，每个 `input` / `output` 各不超过 64KB）后按 OJ 方式逐个用例运行，输出比较忽略行尾空格与末尾空行，按通过用例比例给分（全部通过为满分；部分通过按比例；运行失败/超时 0 分）。未配置 `test_cases` 的旧试卷兼容原逻辑：使用 `run_input` 运行一次，运行成功即满分。
+- 程序题 `language` 固定 `python`，`time_limit_ms` 默认 2000，最大 10000；`test_cases` 必填（至少 1 个，最多 20 个，每个用例输入和期望输出不能同时为空，各不超过 64KB），按 OJ 方式逐个用例运行，输出比较忽略行尾空格与末尾空行，按通过用例比例给分（全部通过为满分；部分通过按比例；运行失败/超时/输出不一致 0 分）。
 
 ### 名单导入格式
 

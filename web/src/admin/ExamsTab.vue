@@ -129,7 +129,8 @@
               <td class="muted" style="white-space: nowrap">{{ fmtSize(p.size) }}</td>
               <td class="muted" style="font-size: 12px; white-space: nowrap">{{ fmtDateTime(p.updated_at) }}</td>
               <td>
-                <n-button size="small" type="primary" :loading="centerModal.pullingId === p.id" :disabled="!!centerModal.pullingId" @click="pullCenterPaper(p)">拉取</n-button>
+                <span v-if="isCenterPulled(p)" class="tag" title="已拉取到本机，如需重新拉取请先删除本机对应试卷">已拉取</span>
+                <n-button v-else size="small" type="primary" :loading="centerModal.pullingId === p.id" :disabled="!!centerModal.pullingId" @click="pullCenterPaper(p)">拉取</n-button>
               </td>
             </tr>
             <tr v-if="centerModal.loading"><td colspan="6" class="empty">正在拉取数据中心试卷列表…</td></tr>
@@ -570,6 +571,10 @@ async function loadCenterPapers() {
   } finally {
     centerModal.loading = false
   }
+}
+
+function isCenterPulled(p: any) {
+  return exams.value.some((e) => e.source === 'center' && e.center_paper_id === p.id)
 }
 
 async function pullCenterPaper(p: any) {

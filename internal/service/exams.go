@@ -423,6 +423,15 @@ func (s *Service) saveExamWithSource(in ExamInput, actor, source, centerPaperID 
 	}
 	now := nowStr()
 	if id == "" {
+		if source == ExamSourceCenter && strings.TrimSpace(centerPaperID) != "" {
+			title, err := s.findExamByCenterPaperID(strings.TrimSpace(centerPaperID))
+			if err != nil {
+				return nil, err
+			}
+			if title != "" {
+				return nil, duplicateCenterPaperError(title)
+			}
+		}
 		id = "e_" + auth.RandomToken(6)
 		answersReady := 0
 		if source != ExamSourceCenter {

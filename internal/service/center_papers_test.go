@@ -86,6 +86,11 @@ func TestPullAndImportCenterPapers(t *testing.T) {
 		t.Fatalf("imported center paper should not keep answers: %+v", e.Paper)
 	}
 
+	// 同一份试卷不能重复拉取
+	if _, err := svc.ImportCenterPaper("p1", "teacher"); err == nil || !strings.Contains(err.Error(), "已从数据中心拉取过") {
+		t.Fatalf("duplicate pull error = %v", err)
+	}
+
 	// 拉取 ZIP 试卷（标题取压缩包内 JSON 的 title）
 	e, err = svc.ImportCenterPaper("p2", "teacher")
 	if err != nil {

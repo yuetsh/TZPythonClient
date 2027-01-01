@@ -1,6 +1,7 @@
 package service
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -107,11 +108,16 @@ func (s *Service) PullCenterPapers() ([]CenterPaper, error) {
 	return out, nil
 }
 
-// ImportCenterPaper 从数据中心下载指定试卷并导入为本机试卷。
+// ImportCenterPaper 从数据中心下载指定试卷并导入为本机试卷（同一份试卷不能重复拉取）。
 func (s *Service) ImportCenterPaper(id, actor string) (*Exam, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return nil, errors.New("请选择要拉取的试卷")
+	}
+	if title, err := s.findExamByCenterPaperID(id); err != nil {
+		return nil, err
+	} else if title != "" {
+		return nil, duplicateCenterPaperError(title)
 	}
 	resp, err := s.centerRequest(http.MethodGet, "/api/papers/"+url.PathEscape(id)+"/download", 60*time.Second)
 	if err != nil {
@@ -149,4 +155,24 @@ func (s *Service) ImportCenterPaper(id, actor string) (*Exam, error) {
 		filename = "center-paper-" + id + ext
 	}
 	return s.importExamFileWithSource(filename, data, actor, ExamSourceCenter, id)
+}
+
+func duplicateCenterPaperError(title string) error {
+	if title == "" {
+		return errors.New("该试卷已从数据中心拉取过，不能重复拉取；如需重新拉取请先删除本机对应试卷")
+	}
+	return fmt.Errorf("该试卷已从数据中心拉取过（本机试卷「%s」），不能重复拉取；如需重新拉取请先删除该试卷", title)
+}
+
+// findExamByCenterPaperID 返回本机已拉取的同一份数据中心试卷标题；未拉取过时返回空字符串。
+func (s *Service) findExamByCenterPaperID(centerPaperID string) (string, error) {
+	var title string
+	err := s.db.QueryRow(`SELECT title FROM exams WHERE center_paper_id=? AND center_paper_id<>'' LIMIT 1`, centerPaperID).Scan(&title)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		return "", err
+	}
+	return title, nil
 }

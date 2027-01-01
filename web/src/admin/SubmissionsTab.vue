@@ -94,7 +94,8 @@
             <span class="q-chevron">{{ expandedQ.has(q.id) ? '▾' : '▸' }}</span>
             <span class="q-no-sm">{{ qi + 1 }}</span>
             <span class="tag">{{ typeLabel(q.type) }}</span>
-            <span class="muted">第 {{ q.id }} 题｜满分 {{ q.score }} 分</span>
+            <span v-if="stemBrief(q.stem)" class="q-stem-brief" :title="stemBrief(q.stem)">{{ stemBrief(q.stem) }}</span>
+            <span class="muted" style="white-space: nowrap">{{ q.score }} 分</span>
             <span style="flex: 1"></span>
             <template v-if="q.type !== 'program'">
               <span v-if="scoreOf(q.id) && objVerdictText(q)" class="verdict" :class="objVerdictClass(q)">{{ objVerdictText(q) }}</span>
@@ -266,6 +267,19 @@ function collapseAllQuestions() {
 let listTimer: any = null
 let detailTimer: any = null
 
+function stemBrief(html: string): string {
+  const text = String(html || '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return text.length > 60 ? text.slice(0, 60) + '…' : text
+}
 function typeLabel(t: string) {
   const m: Record<string, string> = { single: '单选题', multiple: '多选题', judge: '判断题', blank: '代码填空题', program: '程序题' }
   return m[t] || t
@@ -614,6 +628,7 @@ onBeforeUnmount(() => {
 .q-review-head:hover { background: #f8fafc; }
 .q-review.open .q-review-head { background: #f8fafc; }
 .q-chevron { width: 14px; color: var(--muted); font-size: 14px; flex: none; }
+.q-stem-brief { min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #475569; font-size: 13px; }
 .q-review-body { padding: 12px 16px 14px; border-top: 1px solid var(--line); }
 .q-no-sm { width: 22px; height: 22px; border-radius: 50%; background: var(--primary); color: #fff; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .answer-box { background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-top: 10px; }

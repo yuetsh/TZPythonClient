@@ -47,7 +47,7 @@
                 <span v-else class="muted">-</span>
               </td>
             </tr>
-            <tr v-if="list.length === 0"><td colspan="12" class="empty">暂无数据</td></tr>
+            <tr v-if="list.length === 0"><td colspan="12" class="empty">{{ emptyText }}</td></tr>
           </tbody>
         </table>
       </div>
@@ -207,6 +207,12 @@ const examId = ref(props.initialExamId || '')
 const statusFilter = ref('')
 const q = ref('')
 const list = ref<any[]>([])
+const emptyText = computed(() => {
+  if (!examId.value) return '请选择考试'
+  if (!statusFilter.value) return '暂无已提交记录，可在状态下拉选择“未提交学生”查看未提交名单'
+  if (statusFilter.value === 'unsubmitted') return '所选考试暂无未提交学生'
+  return '暂无符合条件的记录'
+})
 const error = ref('')
 const selected = ref<any>(null)
 const grading = ref('')

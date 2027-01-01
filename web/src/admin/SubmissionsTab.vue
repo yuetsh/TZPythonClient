@@ -6,8 +6,7 @@
       <div class="toolbar">
         <n-select v-model:value="examId" :options="examOptions" style="width: 300px" @change="onExamChange" />
         <n-select v-model:value="statusFilter" :options="statusOptions" style="width: 170px" @change="loadList" />
-        <n-input v-model:value="q" placeholder="搜索准考证号 / 姓名" style="width: 200px" @keyup.enter="loadList" />
-        <n-button size="small" @click="loadList">查询</n-button>
+        <n-input v-model:value="q" placeholder="搜索准考证号 / 姓名" clearable style="width: 200px" @keyup.enter="onSearchEnter" />
         <span class="grow"></span>
         <n-button size="small" @click="exportFile('csv')">导出成绩 CSV</n-button>
         <n-button size="small" @click="exportFile('json')">导出 JSON</n-button>
@@ -353,17 +352,34 @@ async function loadExams() {
   }
 }
 
+let listSeq = 0
+let qTimer: any = null
 async function loadList() {
+  const seq = ++listSeq
   try {
     const params = new URLSearchParams()
     if (examId.value) params.set('exam_id', examId.value)
     if (statusFilter.value) params.set('status', statusFilter.value)
-    if (q.value) params.set('q', q.value)
-    list.value = await adminApi<any[]>('GET', '/api/admin/submissions?' + params.toString())
+    const kw = (q.value || '').trim()
+    if (kw) params.set('q', kw)
+    const data = await adminApi<any[]>('GET', '/api/admin/submissions?' + params.toString())
+    if (seq !== listSeq) return
+    list.value = data
     error.value = ''
   } catch (e: any) {
+    if (seq !== listSeq) return
     error.value = e.message || '加载失败'
   }
+}
+
+watch(q, () => {
+  clearTimeout(qTimer)
+  qTimer = setTimeout(loadList, 300)
+})
+
+function onSearchEnter() {
+  clearTimeout(qTimer)
+  loadList()
 }
 
 function initGradeInputs(d: any) {
@@ -505,6 +521,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   clearInterval(listTimer)
   clearTimeout(detailTimer)
+  clearTimeout(qTimer)
 })
 </script>
 

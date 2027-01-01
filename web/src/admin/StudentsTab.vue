@@ -14,10 +14,9 @@
 
       <!-- 筛选 -->
       <div class="toolbar" style="margin-top: 12px">
-        <n-input v-model:value="q" placeholder="搜索学校 / 准考证号 / 姓名" style="width: 240px" @keyup.enter="loadStudents" />
+        <n-input v-model:value="q" placeholder="搜索学校 / 准考证号 / 姓名" clearable style="width: 240px" @keyup.enter="onSearchEnter" />
         <n-select v-model:value="filterClass" :options="filterClassOptions" style="width: 170px" @change="loadStudents" />
         <n-checkbox v-model:checked="showDeleted" @update:checked="loadStudents">已删除</n-checkbox>
-        <n-button size="small" @click="loadStudents">查询</n-button>
         <span class="grow"></span>
         <n-button size="small" @click="loadAll">刷新</n-button>
       </div>
@@ -198,7 +197,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, onMounted } from 'vue'
+import { computed, reactive, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { adminApi, fmtDateTime } from '../shared/api'
 import { useFeedback } from '../shared/feedback'
 
@@ -281,18 +280,35 @@ const statusOptions = [
   { label: '禁用（不能登录）', value: 'disabled' },
 ]
 
+let studentTimer: any = null
+let studentSeq = 0
 async function loadStudents() {
+  const seq = ++studentSeq
   try {
     const params = new URLSearchParams()
-    if (q.value) params.set('q', q.value)
+    const kw = (q.value || '').trim()
+    if (kw) params.set('q', kw)
     if (filterSchool.value) params.set('school', filterSchool.value)
     if (filterClass.value) params.set('class_id', filterClass.value)
     if (showDeleted.value) params.set('deleted', '1')
-    students.value = await adminApi<any[]>('GET', '/api/admin/students?' + params.toString())
+    const data = await adminApi<any[]>('GET', '/api/admin/students?' + params.toString())
+    if (seq !== studentSeq) return
+    students.value = data
     error.value = ''
   } catch (e: any) {
+    if (seq !== studentSeq) return
     error.value = e.message || '加载失败'
   }
+}
+
+watch(q, () => {
+  clearTimeout(studentTimer)
+  studentTimer = setTimeout(loadStudents, 300)
+})
+
+function onSearchEnter() {
+  clearTimeout(studentTimer)
+  loadStudents()
 }
 
 async function loadOrg() {
@@ -514,6 +530,7 @@ async function restore(s: any) {
 }
 
 onMounted(loadAll)
+onBeforeUnmount(() => clearTimeout(studentTimer))
 </script>
 
 <style scoped>

@@ -77,8 +77,17 @@
           <span class="tb-student">{{ exam.student_name }}｜{{ exam.exam_no }}</span>
         </div>
         <div class="tb-right">
+          <template v-if="exam.status === 'running' && !submitted">
+            <span class="save-status" :class="saveStatus">{{ saveText }}</span>
+            <button type="button" class="sheet-toggle" @click="sheetOpen = true">
+              答题卡（{{ answeredCount }}/{{ totalQuestions }}）
+            </button>
+          </template>
           <span v-if="exam.status === 'running'" class="timer" :class="{ warn: remaining <= 300 }">{{ fmtTime(remaining) }}</span>
           <span class="badge status-badge" :class="submitted ? 'ok' : ''">{{ submitted ? '已提交' : '未提交' }}</span>
+          <n-button v-if="exam.status === 'running' && !submitted" type="primary" size="small" :disabled="submitting" :loading="submitting" @click="submitNow(false)">
+            {{ submitting ? '提交中…' : '提交试卷' }}
+          </n-button>
           <n-button size="small" @click="logout">退出</n-button>
         </div>
       </header>
@@ -219,16 +228,6 @@
             </aside>
           </div>
           <div v-if="sheetOpen" class="sheet-mask" @click="sheetOpen = false"></div>
-
-          <footer class="bottombar">
-            <span class="save-status" :class="saveStatus">{{ saveText }}</span>
-            <button type="button" class="sheet-toggle" @click="sheetOpen = true">
-              答题卡（已答 {{ answeredCount }}/{{ totalQuestions }}）
-            </button>
-            <n-button type="primary" :disabled="submitting" :loading="submitting" @click="submitNow(false)">
-              {{ submitting ? '提交中…' : '提交试卷' }}
-            </n-button>
-          </footer>
           </template>
         </template>
       </main>
@@ -779,12 +778,12 @@ onBeforeUnmount(() => {
 .tb-session { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #eff6ff; color: #1d4ed8; font-weight: 600; white-space: nowrap; }
 .tb-title { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tb-student { color: var(--muted); font-size: 13px; white-space: nowrap; }
-.tb-right { display: flex; align-items: center; gap: 12px; white-space: nowrap; }
+.tb-right { display: flex; align-items: center; gap: 12px; white-space: nowrap; min-width: 0; }
 .timer { font-family: Consolas, "Courier New", monospace; font-size: 20px; font-weight: 700; color: var(--primary); background: #eff6ff; border-radius: 8px; padding: 3px 12px; min-width: 86px; text-align: center; }
 .timer.warn { color: var(--err); background: #fef2f2; }
 .status-badge { font-size: 15px; font-weight: 600; padding: 4px 14px; line-height: 1.4; }
 
-.main { max-width: 1180px; margin: 0 auto; padding: 18px 16px 96px; }
+.main { max-width: 1180px; margin: 0 auto; padding: 18px 16px 24px; }
 .notice { margin-bottom: 14px; }
 
 .exam-layout { display: grid; grid-template-columns: minmax(0, 1fr) 216px; gap: 16px; align-items: start; }
@@ -811,7 +810,7 @@ onBeforeUnmount(() => {
 .lg.done { background: #dcfce7; border-color: #86efac; }
 
 .sheet-mask { display: none; }
-.sheet-toggle { display: none; align-items: center; border: 1px solid var(--line); background: #fff; color: var(--text); border-radius: 8px; padding: 8px 12px; cursor: pointer; font-size: 14px; white-space: nowrap; }
+.sheet-toggle { display: none; align-items: center; border: 1px solid var(--line); background: #fff; color: var(--text); border-radius: 8px; padding: 6px 10px; cursor: pointer; font-size: 14px; white-space: nowrap; }
 .sheet-toggle:hover { border-color: var(--primary); color: var(--primary); }
 
 .q-card { padding: 18px 20px; margin-bottom: 14px; scroll-margin-top: 76px; transition: box-shadow .15s; }
@@ -859,8 +858,7 @@ onBeforeUnmount(() => {
 .program .prog-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; font-size: 13px; color: #475569; flex-wrap: wrap; }
 .program .hint { color: var(--muted); font-size: 12px; }
 
-.bottombar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; background: #fff; border-top: 1px solid var(--line); padding: 10px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.save-status { font-size: 13px; color: var(--muted); }
+.save-status { font-size: 13px; color: var(--muted); white-space: nowrap; }
 .save-status.error { color: var(--err); }
 .save-status.saved { color: var(--ok); }
 
@@ -873,7 +871,7 @@ onBeforeUnmount(() => {
   .tb-right { flex: 1 1 100%; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
   .timer { font-size: 18px; min-width: 72px; padding: 2px 8px; }
   .status-badge { font-size: 14px; padding: 3px 12px; }
-  .main { padding: 12px 10px 88px; }
+  .main { padding: 12px 10px 20px; }
   .q-card { padding: 14px 12px; border-radius: 10px; }
   .q-head { flex-wrap: wrap; }
   .q-stem { font-size: 16px; }
@@ -890,9 +888,7 @@ onBeforeUnmount(() => {
   .brand h1 { font-size: 18px; }
   .msg-card { margin: 28px auto; padding: 24px 16px; }
   .center-box { padding: 40px 16px; }
-  .bottombar { padding: 8px 12px; gap: 8px; flex-wrap: wrap; }
   .save-status { font-size: 12px; min-width: 0; }
-  .bottombar .n-button { flex: none; margin-left: auto; }
 }
 
 @media (max-width: 1024px) {
@@ -916,14 +912,12 @@ onBeforeUnmount(() => {
   .answer-sheet.open { display: block; }
   .sheet-close { display: inline-flex; }
   .sheet-mask { display: block; position: fixed; inset: 0; background: rgba(15, 23, 42, .45); z-index: 55; }
-  .sheet-toggle { display: inline-flex; margin-left: auto; }
-  .bottombar .n-button { margin-left: 0; }
+  .sheet-toggle { display: inline-flex; }
 }
 
 @media (max-width: 380px) {
   .tb-right { gap: 6px; }
   .timer { font-size: 16px; min-width: 64px; }
   .q-card { padding: 12px 10px; }
-  .bottombar { padding: 8px 10px; }
 }
 </style>

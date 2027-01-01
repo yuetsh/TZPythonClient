@@ -42,7 +42,7 @@ type StudentExam struct {
 	Questions        []StudentQuestion          `json:"questions,omitempty"`
 	StudentName      string                     `json:"student_name,omitempty"`
 	ExamNo           string                     `json:"exam_no,omitempty"`
-	PaperUpdatedAt   string                     `json:"paper_updated_at,omitempty"`
+	PaperVersion     string                     `json:"paper_version,omitempty"`
 }
 
 // StudentLoginOption 是学生登录页姓名下拉的可选项。
@@ -189,7 +189,7 @@ func (s *Service) StudentGetExam(examNo string) (*StudentExam, error) {
 	res.SessionName = sess.Name
 	res.Title = ex.Title
 	res.DurationMin = ex.DurationMin
-	res.PaperUpdatedAt = ex.UpdatedAt
+	res.PaperVersion = ex.PaperVersion
 	res.StartAt = sess.StartAt
 	res.EndAt = sess.EndAt
 
@@ -384,7 +384,7 @@ type StudentStatus struct {
 	RemainingSeconds int64  `json:"remaining_seconds"`
 	Submitted        bool   `json:"submitted"`
 	Revision         int    `json:"revision"`
-	PaperUpdatedAt   string `json:"paper_updated_at,omitempty"`
+	PaperVersion     string `json:"paper_version,omitempty"`
 	ServerTime       string `json:"server_time"`
 }
 
@@ -395,7 +395,7 @@ func (s *Service) StudentStatus(examNo string) (*StudentStatus, error) {
 	sess, ex, state, rerr := s.resolveStudentExam(examNo, time.Now().UTC())
 	if rerr == nil && sess != nil && ex != nil {
 		out.SessionID = sess.ID
-		out.PaperUpdatedAt = ex.UpdatedAt
+		out.PaperVersion = ex.PaperVersion
 		switch state {
 		case "running":
 			out.ExamStatus = "running"

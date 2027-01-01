@@ -598,25 +598,29 @@ async function pullCenterPaper(p: any) {
   if (centerModal.pullingId) return
   const local = localExamFor(p)
   const existed = !!local
+  centerModal.pullingId = p.id
   if (local && local.status === 'running') {
     const ok = await fb.confirm(
       `试卷「${local.title}」当前正在考试中，同步后会立即把数据中心的最新内容推送给正在作答的学生（约 5 秒内自动刷新题目，已作答内容不受影响；若结构发生变化将被拒绝）。\n\n确认仍要同步这份试卷吗？`,
       '考试进行中，确认同步试卷？',
     )
-    if (!ok) return
+    if (!ok) {
+      centerModal.pullingId = ''
+      return
+    }
   }
-  centerModal.pullingId = p.id
   try {
     const saved = await adminApi<any>('POST', '/api/admin/exams/import-center', { id: p.id })
     centerModal.show = false
     await load()
     if (existed) {
-      fb.ok(`已同步数据中心试卷「${saved.title}」的最新内容：共 ${saved.question_count} 题，总分 ${saved.total_score} 分。`)
+      const extra = local?.answers_ready ? '原已获取的答案已重置，请在考试全部结束后重新点击“获取答案并判分”。' : ''
+      fb.ok(`已同步数据中心试卷「${saved.title}」的最新内容：共 ${saved.question_count} 题，总分 ${saved.total_score} 分。${extra}`)
     } else {
       fb.ok(`已从数据中心拉取试卷「${saved.title}」：共 ${saved.question_count} 题，总分 ${saved.total_score} 分。可在列表中点击“预览”查看，或点击“安排场次”设置考试。`)
     }
   } catch (e: any) {
-    fb.error('拉取试卷失败：' + (e.message || '未知错误'))
+    fb.error((existed ? '同步试卷失败：' : '拉取试卷失败：') + (e.message || '未知错误'))
   } finally {
     centerModal.pullingId = ''
   }

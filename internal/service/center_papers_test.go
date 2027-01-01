@@ -303,3 +303,86 @@ func TestPullCenterPaperReadOnlyAndFetchAnswersAfterExam(t *testing.T) {
 		t.Fatal("admin API must still hide answers after fetch")
 	}
 }
+
+func TestResyncRunningPaperPropagatesToStudent(t *testing.T) {
+	paperJSON := []byte(`{
+	  "title": "考试中修正卷",
+	  "duration_min": 45,
+	  "paper": {"questions": [
+	    {"id": "q1", "type": "judge", "stem": "<p>旧题干</p>", "score": 5, "answer": true}
+	  ]}
+	}`)
+	updatedAt := "2027-01-01T08:00:00Z"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/papers":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0, "message": "ok",
+				"data": map[string]any{"papers": []map[string]any{
+					{"id": "p1", "title": "考试中修正卷", "filename": "卷.json", "size": len(paperJSON), "updated_at": updatedAt},
+				}},
+			})
+		case "/api/papers/p1/download":
+			_, _ = w.Write(paperJSON)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	svc, roomID := newSessionTestService(t)
+	if err := svc.SaveReportConfig(ReportConfig{URL: srv.URL + "/api/report", School: "测试学校", RoomName: "1号机房"}, "teacher"); err != nil {
+		t.Fatal(err)
+	}
+	exam, err := svc.ImportCenterPaper("p1", "teacher")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if _, err := svc.CreateExamSession(SessionInput{
+		ExamID: exam.ID, RoomID: roomID("303"), Name: "进行中场",
+		StartAt: fmtTime(now.Add(-1 * time.Minute)), EndAt: fmtTime(now.Add(30 * time.Minute)),
+		StudentExamNos: []string{"S001"},
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.StudentSaveDraft("S001", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := svc.StudentStatus("S001")
+	if err != nil || before.ExamStatus != "running" || before.PaperVersion == "" {
+		t.Fatalf("status before = %+v err=%v", before, err)
+	}
+
+	// 考试进行中，中心修正题干（结构不变）
+	paperJSON = []byte(`{
+	  "title": "考试中修正卷",
+	  "duration_min": 45,
+	  "paper": {"questions": [
+	    {"id": "q1", "type": "judge", "stem": "<p>修正后的题干</p>", "score": 5, "answer": true}
+	  ]}
+	}`)
+	updatedAt = "2027-01-01T09:00:00Z"
+	updated, err := svc.ImportCenterPaper("p1", "teacher")
+	if err != nil {
+		t.Fatalf("resync while running error = %v", err)
+	}
+	if updated.ID != exam.ID || updated.CenterUpdatedAt != updatedAt {
+		t.Fatalf("resynced exam = %+v", updated)
+	}
+
+	after, err := svc.StudentStatus("S001")
+	if err != nil || after.ExamStatus != "running" || after.PaperVersion == before.PaperVersion {
+		t.Fatalf("status after = %+v err=%v", after, err)
+	}
+	got, err := svc.StudentGetExam("S001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Questions) != 1 || !strings.Contains(got.Questions[0].Stem, "修正后的题干") {
+		t.Fatalf("student questions not refreshed: %+v", got.Questions)
+	}
+	if string(got.Answers["q1"]) != `{"bool":true}` {
+		t.Fatalf("student draft answers lost: %s", got.Answers["q1"])
+	}
+}

@@ -1,7 +1,9 @@
 package service
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -226,6 +228,7 @@ type Exam struct {
 	CenterPaperID    string       `json:"center_paper_id,omitempty"`
 	CenterUpdatedAt  string       `json:"center_updated_at,omitempty"`
 	AnswersReady     bool         `json:"answers_ready"`
+	PaperVersion     string       `json:"-"`
 }
 
 func (s *Service) loadExam(id string) (*Exam, error) {
@@ -240,6 +243,7 @@ func (s *Service) loadExam(id string) (*Exam, error) {
 		return nil, errNotFound
 	}
 	e.AnswersReady = answersReady == 1
+	e.PaperVersion = paperContentVersion(e.Title, e.DurationMin, paperJSON)
 	paper, err := model.ParsePaper(paperJSON)
 	if err != nil {
 		return nil, err
@@ -394,7 +398,7 @@ func (s *Service) saveExamWithSource(in ExamInput, actor, source, centerPaperID,
 	// 从数据中心重新拉取同一份试卷时，若本机已存在则原地更新，保持试卷 ID 与场次不变。
 	if id == "" && source == ExamSourceCenter && strings.TrimSpace(centerPaperID) != "" {
 		var existingID string
-		err := s.db.QueryRow(`SELECT id FROM exams WHERE center_paper_id=? AND center_paper_id<>'' LIMIT 1`, strings.TrimSpace(centerPaperID)).Scan(&existingID)
+		err := s.db.QueryRow(`SELECT id FROM exams WHERE center_paper_id=? AND center_paper_id<>'' ORDER BY updated_at DESC, id DESC LIMIT 1`, strings.TrimSpace(centerPaperID)).Scan(&existingID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}
@@ -416,6 +420,8 @@ func (s *Service) saveExamWithSource(in ExamInput, actor, source, centerPaperID,
 				return nil, errors.New("数据中心拉取的试卷不能修改")
 			}
 			_ = s.db.QueryRow(`SELECT paper_json FROM exams WHERE id=?`, id).Scan(&oldPaperJSON)
+			// 同步更新保留本机试卷的默认机房，不因中心下发内容里的 room_id 校验失败
+			in.RoomID = cur.RoomID
 		}
 	}
 	in.Title = strings.TrimSpace(in.Title)
@@ -428,7 +434,7 @@ func (s *Service) saveExamWithSource(in ExamInput, actor, source, centerPaperID,
 	if err := sanitizeAndValidatePaper(&in.Paper, source != ExamSourceCenter); err != nil {
 		return nil, err
 	}
-	if in.RoomID != "" {
+	if in.RoomID != "" && !(source == ExamSourceCenter && cur != nil) {
 		var n int
 		_ = s.db.QueryRow(`SELECT COUNT(*) FROM rooms WHERE id=?`, in.RoomID).Scan(&n)
 		if n == 0 {
@@ -463,11 +469,15 @@ func (s *Service) saveExamWithSource(in ExamInput, actor, source, centerPaperID,
 		if subs > 0 && !compatible {
 			return nil, errors.New("该试卷已有学生作答记录且试卷结构发生变化（题目/题型/选项/填空数量不同），不能更新")
 		}
+		newCenterUpdatedAt := strings.TrimSpace(centerUpdatedAt)
+		if newCenterUpdatedAt == "" {
+			newCenterUpdatedAt = cur.CenterUpdatedAt
+		}
 		if _, err := s.db.Exec(`UPDATE exams SET title=?, duration_min=?, paper_json=?, center_updated_at=?, answers_ready=0, updated_at=? WHERE id=?`,
-			in.Title, in.DurationMin, string(paperJSON), strings.TrimSpace(centerUpdatedAt), now, id); err != nil {
+			in.Title, in.DurationMin, string(paperJSON), newCenterUpdatedAt, now, id); err != nil {
 			return nil, err
 		}
-		s.cleanupReplacedPaperImages(oldPaperJSON, string(paperJSON))
+		s.cleanupReplacedPaperImages(id, oldPaperJSON, string(paperJSON))
 		s.Audit(actor, "exam_resync", id+" "+in.Title)
 		return s.loadExam(id)
 	}
@@ -597,8 +607,8 @@ func (s *Service) CurrentExam() *Exam {
 
 var uploadedURLRe = regexp.MustCompile(`/files/[a-f0-9]{32}\.(?:png|jpg|jpeg|gif|webp)`)
 
-// cleanupReplacedPaperImages 删除试卷更新后不再被引用的旧题干图片。
-func (s *Service) cleanupReplacedPaperImages(oldJSON, newJSON string) {
+// cleanupReplacedPaperImages 删除试卷更新后不再被引用的旧题干图片（仍被其他试卷引用时保留）。
+func (s *Service) cleanupReplacedPaperImages(examID, oldJSON, newJSON string) {
 	if oldJSON == "" {
 		return
 	}
@@ -607,7 +617,12 @@ func (s *Service) cleanupReplacedPaperImages(oldJSON, newJSON string) {
 		keep[u] = true
 	}
 	for _, u := range uploadedURLRe.FindAllString(oldJSON, -1) {
-		if !keep[u] {
+		if keep[u] {
+			continue
+		}
+		var n int
+		_ = s.db.QueryRow(`SELECT COUNT(*) FROM exams WHERE id<>? AND paper_json LIKE ?`, examID, "%"+u+"%").Scan(&n)
+		if n == 0 {
 			s.deleteUploadByURL(u)
 		}
 	}
@@ -641,4 +656,15 @@ func papersCompatibleForSync(oldP, newP *model.Paper) bool {
 		}
 	}
 	return true
+}
+
+// paperContentVersion 根据试卷内容计算版本号，用于学生端感知考试期间试卷内容的同步更新。
+func paperContentVersion(title string, durationMin int, paperJSON string) string {
+	h := sha256.New()
+	_, _ = h.Write([]byte(title))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(strconv.Itoa(durationMin)))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(paperJSON))
+	return hex.EncodeToString(h.Sum(nil))[:16]
 }

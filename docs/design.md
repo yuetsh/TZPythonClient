@@ -114,7 +114,7 @@
 | 密码哈希 | `golang.org/x/crypto/bcrypt` | 锁定兼容 go1.20 的版本 |
 | 静态资源 | `embed.FS` | 前端构建产物直接打进 exe |
 | Python 运行时 | Python 3.8.10 embeddable amd64 zip | 3.8 是最后一个支持 Win7 的 Python；zip 嵌入 exe，首次启动解压 |
-| 前端构建 | Vite 5 + Vue 3 + TypeScript + Naive UI | `build.target: 'chrome91'`、`cssTarget: 'chrome91'`；对 TipTap 依赖的较新内置 API（`Object.hasOwn`、`Array.prototype.findLast/at` 等）做轻量 polyfill；通用表单控件/弹窗提示使用 Naive UI |
+| 前端构建 | Vite 8 + Vue 3 + TypeScript + Naive UI | `build.target: 'chrome91'`、`cssTarget: 'chrome91'`；对 TipTap 依赖的较新内置 API（`Object.hasOwn`、`Array.prototype.findLast/at` 等）做轻量 polyfill；通用表单控件/弹窗提示使用 Naive UI |
 | 前端形态 | 学生端 / 管理台 两个入口 | 学生端尽量轻，管理台功能完整 |
 
 ---

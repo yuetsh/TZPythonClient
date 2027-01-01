@@ -95,9 +95,13 @@
             <span class="q-no-sm">{{ qi + 1 }}</span>
             <span class="tag">{{ typeLabel(q.type) }}</span>
             <span class="muted">第 {{ q.id }} 题｜满分 {{ q.score }} 分</span>
-            <span v-if="q.type !== 'program' && !selected.answers_hidden && objVerdictText(q)" class="verdict" :class="objVerdictClass(q)">{{ objVerdictText(q) }}</span>
             <span style="flex: 1"></span>
-            <template v-if="scoreOf(q.id)">
+            <template v-if="q.type !== 'program'">
+              <span v-if="scoreOf(q.id) && objVerdictText(q)" class="verdict" :class="objVerdictClass(q)">{{ objVerdictText(q) }}</span>
+              <span v-if="scoreOf(q.id) && objState(q) === 'partial'" class="muted" style="font-size: 13px">得分 {{ scoreOf(q.id).score }} 分</span>
+              <span v-if="scoreOf(q.id) && !objVerdictText(q)" class="badge" :class="scoreBadge(scoreOf(q.id))">{{ scoreStatusLabel(scoreOf(q.id)) }}</span>
+            </template>
+            <template v-else-if="scoreOf(q.id)">
               <span class="badge" :class="scoreBadge(scoreOf(q.id))">{{ scoreStatusLabel(scoreOf(q.id)) }}</span>
               <strong style="font-size: 16px">{{ scoreOf(q.id).score === null || scoreOf(q.id).score === undefined ? '—' : scoreOf(q.id).score }} / {{ scoreOf(q.id).max_score }}</strong>
             </template>

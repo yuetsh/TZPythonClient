@@ -6,7 +6,6 @@
       <div class="panel-title-row">
         <h3>学生名单 <span class="muted" style="font-weight: 400; font-size: 13px">共 {{ students.length }} 人</span></h3>
         <div class="actions">
-          <n-button size="small" type="primary" @click="openAdd">新增学生</n-button>
           <n-button size="small" @click="openCenterModal">从数据中心拉取</n-button>
           <n-button size="small" type="error" secondary @click="openClearStudents">清空学生数据</n-button>
         </div>
@@ -52,7 +51,7 @@
                 </div>
               </td>
             </tr>
-            <tr v-if="students.length === 0"><td colspan="8" class="empty">{{ showDeleted ? '暂无已删除学生' : '暂无学生，请点击“从数据中心拉取”或“新增学生”' }}</td></tr>
+            <tr v-if="students.length === 0"><td colspan="8" class="empty">{{ showDeleted ? '暂无已删除学生' : '暂无学生，请点击“从数据中心拉取”导入名单' }}</td></tr>
           </tbody>
         </table>
       </div>
@@ -159,16 +158,16 @@
       </template>
     </n-modal>
 
-    <!-- 新增/编辑弹窗 -->
+    <!-- 编辑学生弹窗 -->
     <n-modal
       v-model:show="showEdit"
       preset="card"
-      :title="editForm.isNew ? '新增学生' : '编辑学生'"
+      title="编辑学生"
       style="max-width: 600px; width: calc(100% - 32px)"
     >
       <div class="form-row">
         <label>准考证号</label>
-        <div class="ctl"><n-input v-model:value="editForm.exam_no" :disabled="!editForm.isNew" :maxlength="64" /></div>
+        <div class="ctl"><n-input v-model:value="editForm.exam_no" disabled :maxlength="64" /></div>
       </div>
       <div class="form-row">
         <label>学校</label>
@@ -182,7 +181,7 @@
         <label>班级</label>
         <div class="ctl"><n-select v-model:value="editForm.class_id" :options="editClassOptions" /></div>
       </div>
-      <div class="form-row" v-if="!editForm.isNew">
+      <div class="form-row">
         <label>状态</label>
         <div class="ctl"><n-select v-model:value="editForm.status" :options="statusOptions" /></div>
       </div>
@@ -266,7 +265,7 @@ function centerTeacherKey(t: any, i: number) {
 const showEdit = ref(false)
 const saving = ref(false)
 const editError = ref('')
-const editForm = reactive({ exam_no: '', school: '', name: '', class_id: '', room_id: '', status: 'active', isNew: true })
+const editForm = reactive({ exam_no: '', school: '', name: '', class_id: '', room_id: '', status: 'active' })
 
 const filterClassOptions = computed(() => [
   { label: '全部班级', value: '' },
@@ -481,15 +480,9 @@ async function doClearStudents() {
   }
 }
 
-function openAdd() {
-  editError.value = ''
-  Object.assign(editForm, { exam_no: '', school: '', name: '', class_id: '', room_id: '', status: 'active', isNew: true })
-  showEdit.value = true
-}
-
 function openEdit(s: any) {
   editError.value = ''
-  Object.assign(editForm, { exam_no: s.exam_no, school: s.school || '', name: s.name, class_id: s.class_id || '', room_id: s.room_id || '', status: s.status || 'active', isNew: false })
+  Object.assign(editForm, { exam_no: s.exam_no, school: s.school || '', name: s.name, class_id: s.class_id || '', room_id: s.room_id || '', status: s.status || 'active' })
   showEdit.value = true
 }
 

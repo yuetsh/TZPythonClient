@@ -1,13 +1,11 @@
 package httpapi
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -36,7 +34,7 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) adminLogout(w http.ResponseWriter, r *http.Request) {
-	s.svc.DeleteExamSession("admin", tokenOf(r))
+	s.svc.DeleteSession("admin", tokenOf(r))
 	clearCookie(w, adminCookie, "/api/admin")
 	ok(w, nil)
 }
@@ -728,31 +726,6 @@ func (s *Server) adminManualGrade(w http.ResponseWriter, r *http.Request) {
 	ok(w, d)
 }
 
-func (s *Server) adminAdoptAI(w http.ResponseWriter, r *http.Request) {
-	id, valid := parseID(chi.URLParam(r, "id"))
-	if !valid {
-		fail(w, http.StatusBadRequest, 40001, "无效的提交 ID")
-		return
-	}
-	var in struct {
-		QuestionID string `json:"question_id"`
-	}
-	if err := readJSON(r, &in); err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	if err := s.svc.AdoptAI(id, in.QuestionID, subjectOf(r)); err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	d, derr := s.svc.GetSubmissionDetail(id)
-	if derr != nil {
-		s.internalError(w, derr)
-		return
-	}
-	ok(w, d)
-}
-
 // ---------- 导出 ----------
 
 func (s *Server) adminExportCSV(w http.ResponseWriter, r *http.Request) {
@@ -777,35 +750,6 @@ func (s *Server) adminExportJSON(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", `attachment; filename="submissions.json"`)
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(data)
-}
-
-// ---------- AI 配置 ----------
-
-func (s *Server) adminGetAIConfig(w http.ResponseWriter, r *http.Request) {
-	ok(w, s.svc.GetAIConfigView())
-}
-
-func (s *Server) adminSaveAIConfig(w http.ResponseWriter, r *http.Request) {
-	var in service.AIInput
-	if err := readJSON(r, &in); err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	if err := s.svc.SaveAIConfig(in, subjectOf(r)); err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	ok(w, s.svc.GetAIConfigView())
-}
-
-func (s *Server) adminTestAI(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-	defer cancel()
-	if err := s.svc.TestAI(ctx); err != nil {
-		fail(w, http.StatusBadRequest, 40001, "连接测试失败："+err.Error())
-		return
-	}
-	ok(w, map[string]string{"message": "连接成功"})
 }
 
 // ---------- 上报配置 ----------

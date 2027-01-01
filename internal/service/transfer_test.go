@@ -28,12 +28,6 @@ func TestExportImportAllData(t *testing.T) {
 	if err := src.UpdateGeneralSettings("r1", "测试学校", "/src/python"); err != nil {
 		t.Fatal(err)
 	}
-	if err := src.SaveAIConfig(AIInput{
-		Enabled: true, APIKey: "sk-transfer-test", BaseURL: "https://api.deepseek.com",
-		Model: "deepseek-chat", TimeoutMS: 30000, MaxConcurrency: 2, AutoApply: true,
-	}, "admin"); err != nil {
-		t.Fatal(err)
-	}
 	if err := src.SaveReportConfig(ReportConfig{
 		URL: "https://center.example/api/report", School: "测试学校", RoomName: "1号机房",
 	}, "admin"); err != nil {
@@ -143,13 +137,10 @@ func TestExportImportAllData(t *testing.T) {
 		t.Fatal("test services should use different data dirs")
 	}
 
-	// 设置：学校机房、AI、上报配置随包迁移；Python 路径与管理员保留
+	// 设置：学校机房、上报配置随包迁移；Python 路径与管理员保留
 	gs := dst.GetGeneralSettings()
 	if gs.School != "测试学校" || gs.RoomID != "r1" || gs.PythonPath != "/dst/python" {
 		t.Fatalf("general settings = %+v", gs)
-	}
-	if !dst.getAIConfig().Enabled || dst.getAIConfig().APIKey != "sk-transfer-test" {
-		t.Fatalf("ai config not restored: %+v", dst.getAIConfig())
 	}
 	rc := dst.GetReportConfig()
 	if rc.URL != "https://center.example/api/report" || rc.School != "测试学校" || rc.RoomName != "1号机房" {

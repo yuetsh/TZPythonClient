@@ -49,8 +49,8 @@
     <div class="panel">
       <h3>数据迁移（换机继续阅卷）</h3>
       <n-alert type="info" :bordered="false" style="margin-bottom: 12px">
-        考试结束后来不及阅卷时，先在本机点击“导出全部数据”下载数据包，到另一台电脑安装本程序并完成首次设置后，在“导入数据”中导入该数据包即可继续阅卷；阅卷完成后在“AI阅卷与上报”中上报到数据中心。
-        <br />数据包包含全部学生、班级、机房、试卷、场次、提交与成绩、题干图片，以及本机学校机房、AI 和上报配置（含密钥），请妥善保管。
+        考试结束后来不及阅卷时，先在本机点击“导出全部数据”下载数据包，到另一台电脑安装本程序并完成首次设置后，在“导入数据”中导入该数据包即可继续阅卷；阅卷完成后在“数据中心上报”中上报到数据中心。
+        <br />数据包包含全部学生、班级、机房、试卷、场次、提交与成绩、题干图片，以及本机学校机房、上报配置（含上报码），请妥善保管。
       </n-alert>
       <div class="row">
         <n-button type="primary" :loading="exportBusy" :disabled="transferBusy" @click="exportData">
@@ -60,7 +60,7 @@
         <input ref="transferInput" type="file" accept=".zip,application/zip" style="display: none" @change="onTransferFile" />
       </div>
       <div class="form-hint" style="margin-top: 10px">
-        导入会覆盖本机现有的学生、试卷、提交与成绩、图片及 AI / 上报配置（管理员账号与 Python 路径保留），请谨慎操作。
+        导入会覆盖本机现有的学生、试卷、提交与成绩、图片及上报配置（管理员账号与 Python 路径保留），请谨慎操作。
       </div>
     </div>
 
@@ -125,7 +125,7 @@
     <div class="panel" style="border-color: #fecaca">
       <h3 style="color: var(--err)">危险操作</h3>
       <n-alert type="error" :bordered="false" style="margin-bottom: 12px">
-        删除所有数据将清空全部班级、机房、学生、试卷、提交与成绩、上传图片和上报日志，且<strong>无法恢复</strong>。管理员账号、AI 与上报配置、Python 路径会保留，建议先备份数据库。
+        删除所有数据将清空全部班级、机房、学生、试卷、提交与成绩、上传图片和上报日志，且<strong>无法恢复</strong>。管理员账号、上报配置、Python 路径会保留，建议先备份数据库。
       </n-alert>
       <n-button type="error" :disabled="busy" @click="openClearAll">删除所有数据</n-button>
     </div>
@@ -148,7 +148,7 @@
 
     <n-modal v-model:show="showImport" preset="card" title="导入数据（覆盖本机）" style="max-width: 520px; width: calc(100% - 32px)">
       <n-alert type="warning" :bordered="false" style="margin-bottom: 12px">
-        导入将覆盖本机现有的学生、班级、机房、试卷、场次、提交与成绩、题干图片，以及 AI / 上报配置和本机学校机房设置，且<strong>不可撤销</strong>。管理员账号与 Python 路径保持不变。
+        导入将覆盖本机现有的学生、班级、机房、试卷、场次、提交与成绩、题干图片，以及上报配置和本机学校机房设置，且<strong>不可撤销</strong>。管理员账号与 Python 路径保持不变。
       </n-alert>
       <div class="form-hint" style="margin-bottom: 8px">
         数据包：<strong>{{ importFile?.name }}</strong>

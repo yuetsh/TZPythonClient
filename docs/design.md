@@ -1,47 +1,49 @@
 # 台州市中职Python技能测试程序（tzpython）设计文档
 
-> 版本：v0.2（与实现同步）  
-> 运行环境：**主要 Windows 10 x64，兼容 Windows 7 SP1 x64**（同一份 exe，统一用 Go 1.20.14 + Python 3.8 编译打包）；学生机浏览器最低 Chrome 91（Win10 上的新版 Chrome / Edge 向上兼容）  
+> 版本：v0.3（与当前实现同步）
+> 运行环境：**主要 Windows 10 x64，兼容 Windows 7 SP1 x64**（同一份 exe，统一用 Go 1.20.14 + Python 3.8 编译打包）；学生机浏览器最低 Chrome 91（Win10 上的新版 Chrome / Edge 向上兼容）
 > 形态：单个 `tzpython.exe`，内嵌 Web 服务、SQLite、前端静态资源、Python 3.8 运行环境
+> 相关文档：接口契约见 [api.md](api.md)，功能/使用/边界测试清单见 [平台功能与测试梳理.md](平台功能与测试梳理.md)
 
 ---
 
-## 1. 需求与边界
+## 1. 目标与边界
 
 ### 1.1 场景
 
-- 每个机房一台教师机（固定内网 IP），运行本程序
-- 学生机不装客户端、不连外网，在浏览器手填 `http://教师机IP:端口` 访问
-- 学生选择姓名并输入准考证号登录（账号由后台导入，不提供注册，无需密码），在线答题并提交
-- 每场考试一小时以内，机房内一般几十名考生
-- 多个机房的数据集中到外部中心服务器，由中心程序另行实现；本程序负责把数据**送出去**、把名单**导进来**
+- 每个机房一台教师机（固定内网 IP），运行本程序；学生机不装客户端、不连外网，浏览器访问 `http://教师机IP:端口`
+- 学生选择姓名并输入准考证号登录（名单由管理台导入或从数据中心拉取，不提供注册，无需密码），在线答题并提交
+- 每场考试时长一般在一小时以内，机房内几十名考生
+- 试卷、名单由数据中心（`tzpythoncenter`，独立仓库）统一维护；教师机负责拉取名单/试卷、组织场次、本地判分、把成绩上报数据中心
+- 外部使用流程：数据中心上传试卷（开启「允许拉取」）与名单 → 教师机首次设置本机学校/机房 → 拉取名单并确认本机房考生 → 拉取试卷、安排场次 → 学生答题 → 场次结束 →（中心来源试卷）考后取回答案重算客观题 → 手动上报成绩 → 数据中心查询/导出/统计
 
-### 1.2 题型
+### 1.2 题型与判分
 
 | 题型 | type | 判分方式 |
 |---|---|---|
 | 单选 | `single` | 自动判分 |
-| 多选 | `multiple` | 自动判分（全对得分；可选少选得一半、错选 0 分） |
+| 多选 | `multiple` | 自动判分（全对得分；`multiple_partial=true` 时少选得一半、错选 0 分） |
 | 判断 | `judge` | 自动判分 |
-| 代码填空 | `blank` | 自动判分（在代码模板的空缺处填代码，逐空比对可接受答案列表；未拿满分时后台运行代入后的代码并与参考程序比较输出，输出一致判满分） |
-| 程序题 | `program` | 仅 Python：先运行判定是否成功；失败 0 分；成功进入 AI / 人工阅卷 |
+| 代码填空 | `blank` | 自动判分：按空逐空比对 `accept`；未拿满分时后台将学生填空代入模板运行，与参考程序输出比对，一致则满分；提交时/结束取答案后异步 `pending_run` |
+| 程序题 | `program` | 仅 Python：OJ 方式逐个运行 `test_cases`，按通过用例比例给分，自动完成 `graded`；支持人工复核改分 |
 
-### 1.3 非目标（本期不做）
+### 1.3 非目标
 
-- 不实现中心服务器 / 汇总管理台 / 大模型调用（由外部中心实现，本程序只提供对接契约与 HTTP 客户端）
 - 不做自动发现教师机 IP（学生手填 IP）
-- 不兼容 IE11（最低 Chrome 91；Win7 上 Chrome 109 为最后一个支持版本，91 及以上均可）
+- 不兼容 IE11（最低 Chrome 91）
 - 不做多语言程序题（程序题仅 Python）
 - 不做公网暴露/多租户；默认面向可信机房内网
 - 不做强沙箱（Win7 无现成方案，采用超时 + 输出限制 + 黑名单扫描的受控执行）
 
-### 1.4 已确认决策（2026-12-30）
+### 1.4 已确认决策
 
-1. **题干支持富文本（含图片）**：管理台使用富文本编辑器录入（富文本以 HTML 存储，服务端白名单清洗后入库）；图片上传到数据目录 `uploads/`，通过 `/files/*` 访问，不依赖外网 CDN。
-2. **程序题 AI 阅卷在教师机完成**：教师机直接调用 DeepSeek API，API Key 由教师在管理台自行填写（默认 `base_url=https://api.deepseek.com`，模型 `deepseek-chat`）；未配置 Key、教师机无法访问 DeepSeek 或调用失败时退回人工阅卷。
-3. **同一准考证号只允许一处在线**：再次登录时踢掉前一个会话，被踢会话的请求返回 401，前端提示“已在其他设备登录”。
-4. **每人每场只有一条提交记录，只能提交一次**：学生提交前需二次确认；提交后答案锁定，服务端拒绝再次提交或修改草稿。
-5. **教师机可编辑机房、班级等基础信息**：管理台提供“基础信息”页维护 `rooms`（机房）和 `classes`（班级）字典；导入名单最少只需准考证号、姓名，班级、机房可在导入后到学生名单补填；若名单中带了班级/机房列，则按名称自动匹配或创建；学生编辑、考试归属等从这两个字典里选。
+1. 题干支持富文本（含图片）：HTML 存储，服务端白名单清洗后入库；图片存数据目录 `uploads/`，通过 `/files/*` 访问，不依赖外网 CDN。
+2. 同一准考证号只允许一处在线：再次登录踢掉前一个会话，被踢请求返回 401/40101。
+3. 每人每场只有一条提交记录、只能提交一次：提交前二次确认；提交后答案锁定。
+4. 考试通过「场次」组织：一份试卷可按机房/时间/名单安排多场；同机房或同一考生时间不可重叠。
+5. 试卷可来自本地导入或数据中心拉取：中心来源试卷在教师机只读、无答案，考后凭机房上报码从数据中心取回答案再判分。
+6. 程序题使用 OJ 测试用例自动判分，不再使用 AI 阅卷（原 AI 阅卷代码与界面已移除，历史数据库字段保留兼容）。
+7. 上报为**手动触发**（管理台「数据中心上报 → 立即上报」），不再有后台定时自动上报。
 
 ---
 
@@ -56,50 +58,48 @@
 │  │ 学生端 SPA       │  │                    │  │ HTTP Server (net/http + chi) │  │
 │  │ 登录 / 答题/提交 │  │                    │  │  /api/student/*  学生接口     │  │
 │  └─────────────────┘  │                    │  │  /api/admin/*    教师管理台    │  │
-└───────────────────────┘                    │  │  /            内嵌静态资源      │  │
-                                             │  └──────┬───────────────────────┘  │
-  教师本机浏览器                              │         │                          │
+└───────────────────────┘                    │  │  /files/*        题干图片      │  │
+                                             │  │  /            内嵌静态资源      │  │
+  教师本机浏览器                              │  └──────┬───────────────────────┘  │
 ┌───────────────────────┐  HTTP 127.0.0.1   │  ┌──────▼───────────────────────┐  │
 │ Chrome 91+ 管理台      │ ─────────────────▶ │  │ Service 层                    │  │
-└───────────────────────┘                    │  │  名单 / 试卷 / 考试 / 提交 /   │  │
-                                             │  │  阅卷 / 导出 / 上报            │  │
+└───────────────────────┘                    │  │  名单 / 试卷 / 场次 / 提交 /   │  │
+                                             │  │  判分 / 导出 / 上报 / 迁移      │  │
                                              │  └──────┬───────────────┬───────┘  │
-                                             │         │               │          │
                                              │  ┌──────▼──────┐  ┌─────▼───────┐  │
                                              │  │ SQLite      │  │ Judge 队列   │  │
                                              │  │ app.db(WAL) │  │ (Python 3.8)│  │
                                              │  └─────────────┘  └─────────────┘  │
                                              └─────────┬──────────────────────────┘
-                                                       │ ① 名单导入(CSV/JSON)
-                                                       │ ② 上报(HTTP 推送 / 导出文件)
-                                                       ▼
-                                             外部中心服务器（另行实现）
+                                    拉取名单/试卷/答案 │  ▲  上报成绩（手动）
+                                                       ▼  │
+                                          数据中心 tzpythoncenter（独立仓库）
 ```
 
 ### 2.1 部署形态
 
 - 教师机只需要 `tzpython.exe` 一个文件
-- 首次启动时，把内嵌的 Python 3.8 embeddable 压缩包解压到数据目录（约 18–20 MB）
-- 数据目录：
-  - Windows：`%LOCALAPPDATA%\tzpython\`
-    - `app.db`（SQLite）
-    - `python38\`（解压出的 Python 运行时）
-    - `logs\app.log`
-    - `uploads\`（预留）
-    - `config.json`（可选，覆盖默认配置）
-  - 也可通过 `--data-dir` 指定
-- 教师机程序启动后自动打开本机管理台浏览器页面；控制台/日志显示学生访问地址 `http://<教师机IP>:<端口>`
+- 首次启动把内嵌的 Python 3.8 embeddable 压缩包解压到数据目录
+- 数据目录（默认 Windows `%LOCALAPPDATA%\tzpython\`，可用 `--data-dir` 指定）：
+  - `app.db`（SQLite）
+  - `python38\`（解压出的 Python 运行时）
+  - `logs\app.log`
+  - `uploads\`（题干图片与上传记录）
+  - `config.json`（可选，覆盖默认配置）
+- 启动后自动打开本机管理台页面；日志与界面显示学生访问地址 `http://<教师机IP>:<端口>`
 - Windows 下以 GUI 子系统构建（`-H=windowsgui`），双击不显示命令行黑框：
-  - 系统托盘常驻图标，右键菜单“打开管理台 / 退出”（左键双击打开管理台）；点“退出”优雅停止 HTTP 服务与后台 worker 后退出进程
-  - 单实例：命名互斥量 `Local\tzpython_tray_single_instance`，再次双击 exe 读取数据目录 `runtime_port.txt` 定位已运行端口并打开管理台后退出
+  - 系统托盘常驻图标，右键菜单“打开管理台 / 退出”；退出时优雅停止 HTTP 服务与后台 worker
+  - 单实例：再次双击 exe 读取数据目录 `runtime_port.txt` 定位已运行端口并打开管理台后退出
   - 运行日志写入 `logs\app.log`；关键错误/重置密码用系统消息框提示
-  - 另提供控制台调试版 `tzpython-console.exe`（同一份代码，不带 `-H=windowsgui`，保留命令行输出）
+  - 另提供控制台调试版 `tzpython-console.exe`（同一份代码，保留命令行输出）
 
-### 2.2 端口
+### 2.2 参数
 
-- 默认 `8080`，可通过配置修改；避开极域常用端口 7000–7006
-- 端口被占用时自动顺延尝试（8080 → 8081 …），并在管理台醒目显示实际地址
-- 监听 `0.0.0.0:端口`（机房内网），同时校验 Host/Origin
+- `--data-dir <dir>`：指定数据目录
+- `--port 8080`：监听端口（被占用时自动顺延查找），监听 `0.0.0.0`
+- `--no-browser`：启动后不自动打开浏览器
+- `--reset-admin`：重置 `admin` 密码为 `TA+4位数字`，写入 `initial_admin_password.txt` 并退出；首次登录需强制改密
+- `--version`
 
 ---
 
@@ -107,15 +107,15 @@
 
 | 层 | 选型 | 说明 |
 |---|---|---|
-| 语言/编译器 | **Go 1.20.14** | Go 1.21 起不支持 Win7；`go.mod` 写 `go 1.20`，全部依赖锁定兼容 Go 1.20 的版本 |
+| 语言/编译器 | **Go 1.20.14** | Go 1.21 起不支持 Win7；`go.mod` 写 `go 1.20`，依赖锁定兼容版本 |
 | 构建 | `CGO_ENABLED=0 GOOS=windows GOARCH=amd64` | 纯 Go 静态产物，Win7 无需 VC 运行库 |
-| SQLite | `modernc.org/sqlite` | 纯 Go 驱动，锁定声明 `go 1.20` 的版本 |
-| 路由 | `github.com/go-chi/chi/v5` | Go 1.20 标准库 ServeMux 不支持方法路由 |
-| 密码哈希 | `golang.org/x/crypto/bcrypt` | 锁定兼容 go1.20 的版本 |
-| 静态资源 | `embed.FS` | 前端构建产物直接打进 exe |
-| Python 运行时 | Python 3.8.10 embeddable amd64 zip | 3.8 是最后一个支持 Win7 的 Python；zip 嵌入 exe，首次启动解压 |
-| 前端构建 | Vite 8 + Vue 3 + TypeScript + Naive UI | `build.target: 'chrome91'`、`cssTarget: 'chrome91'`；对 TipTap 依赖的较新内置 API（`Object.hasOwn`、`Array.prototype.findLast/at` 等）做轻量 polyfill；通用表单控件/弹窗提示使用 Naive UI |
-| 前端形态 | 学生端 / 管理台 两个入口 | 学生端尽量轻，管理台功能完整 |
+| SQLite | `modernc.org/sqlite` | 纯 Go 驱动 |
+| 路由 | `github.com/go-chi/chi/v5` | 方法路由 |
+| 密码哈希 | `golang.org/x/crypto/bcrypt` | 统一小写后再哈希（校验不区分大小写） |
+| 静态资源 | `embed.FS` | 前端构建产物打进 exe |
+| Python 运行时 | Python 3.8.10 embeddable amd64 zip | 3.8 是最后一个支持 Win7 的 Python；首次启动解压 |
+| 前端 | Vue 3 + Vite + TypeScript + Naive UI | `build.target: 'chrome91'`；TipTap 富文本 + CodeMirror 代码编辑器 |
+| 前端形态 | 学生端 / 管理台 两个入口 | 学生端轻量；管理台包含概览/学生名单/试卷与考试/提交与阅卷/数据中心上报/系统设置 |
 
 ---
 
@@ -127,8 +127,9 @@ tzpython/
 ├── README.md
 ├── docs/
 │   ├── design.md               # 本文档
-│   └── api.md                  # 接口清单（实现时补全）
-├── cmd/tzpython/main.go            # 入口：参数解析、初始化、启动
+│   ├── api.md                  # 接口与上报契约
+│   └── 平台功能与测试梳理.md     # 功能/使用/边界测试清单
+├── cmd/tzpython/               # 入口：参数解析、初始化、托盘（platform_windows.go）
 ├── embed.go                    # 嵌入 web/dist、migrations、python38.zip
 ├── internal/
 │   ├── config/                 # 程序名、版本、数据目录等配置
@@ -137,33 +138,41 @@ tzpython/
 │   ├── auth/                   # bcrypt、随机令牌、CSRF、UUID
 │   ├── pyembed/                # 内嵌 Python 3.8 zip 首次解压
 │   ├── judge/                  # 定位 Python、黑名单检查、代码执行（Windows 隐藏窗口）
-│   ├── grader/                 # DeepSeek（OpenAI 兼容）AI 阅卷客户端
 │   ├── service/
-│   │   ├── service.go          # 会话、限速、设置、审计、后台循环
-│   │   ├── admin.go            # 管理员初始化、登录、改密、重置
-│   │   ├── org_students.go     # 班级/机房、名单导入
-│   │   ├── exams.go            # 试卷 CRUD/校验/清洗、开考/结束/延时/超时
-│   │   ├── student_exam.go     # 学生登录、草稿、提交
-│   │   ├── grading.go          # 客观题判分、人工评分、采纳 AI、总分汇总
-│   │   ├── worker.go           # 程序题运行队列（单 worker）
-│   │   ├── ai.go               # AI 配置、AI 队列（2 worker）、连接测试
-│   │   ├── submissions.go      # 提交列表/详情、上报配置与日志
-│   │   ├── report.go           # HTTP 上报（HMAC 签名）、定时/手动推送
+│   │   ├── service.go          # 会话、限速、设置、审计、后台循环（运行队列 + 超时检查）
+│   │   ├── admin.go / admins.go# 管理员初始化、找回、登录、改密、教师账号管理
+│   │   ├── org_students.go     # 班级/机房（按学校）、学生名单与导入
+│   │   ├── roster_parse.go / xlsx.go # CSV/JSON/XLSX 名单解析
+│   │   ├── center_rosters.go   # 数据中心名单拉取、候选解析、确认导入
+│   │   ├── exams.go            # 试卷 CRUD/校验/清洗、中心试卷更新、旧开考接口兼容
+│   │   ├── paper_import.go     # JSON/ZIP 试卷导入与图片入库
+│   │   ├── center_papers.go    # 数据中心试卷列表/下载/同步更新
+│   │   ├── paper_answers.go    # 考后从数据中心取回答案并重算
+│   │   ├── sessions.go         # 场次安排、冲突检查、延时、结束、自动结束与答案触发
+│   │   ├── student_exam.go     # 学生登录、场次解析、草稿、提交
+│   │   ├── student_run.go      # 学生试运行（并发限制）
+│   │   ├── grading.go          # 客观题/填空判分、人工评分、总分汇总
+│   │   ├── blank_run.go        # 代码填空运行判分工具
+│   │   ├── worker.go           # 程序题/填空运行队列（单 worker）
+│   │   ├── submissions.go      # 提交列表/详情、上报配置、上报日志
+│   │   ├── report.go           # HTTP 上报（免码或令牌 + HMAC）、手动推送
+│   │   ├── machine.go          # 本机学校机房设置、上报目录、默认值
+│   │   ├── network.go          # 数据中心连通性检测
 │   │   ├── export.go           # CSV / JSON 导出、数据库备份
 │   │   ├── uploads.go          # 题干图片上传与读取
+│   │   ├── transfer.go         # 整机数据迁移包导出/导入
+│   │   ├── clear.go            # 清空全部数据 / 清空学生名单
 │   │   └── info.go             # 服务概览（局域网地址、Python 状态等）
-│   └── httpapi/                # 路由、中间件、学生/管理 handler、CSV 解析
-├── migrations/                 # 0001_init.sql
+│   └── httpapi/                # 路由、中间件、学生/管理 handler、导入解析
+├── migrations/                 # 0001–0009 SQL 迁移
 ├── third_party/
 │   └── python-3.8.10-embed-amd64.zip
 ├── web/
-│   ├── package.json
-│   ├── vite.config.ts
-│   ├── src/shared/             # api 封装、公共样式、CSV 下载
+│   ├── src/shared/             # api 封装、公共样式
 │   ├── src/student/            # 学生端入口与答题页
-│   ├── src/admin/              # 管理台（概览/试卷/名单/基础信息/阅卷/AI 与上报/设置）
-│   └── dist/                   # 构建产物（student.html / admin.html / assets）
-└── build.sh                    # 前端构建 + 交叉编译（Windows exe + 本机测试二进制）
+│   ├── src/admin/              # 管理台（Overview/Students/Exams/Submissions/Report/Settings）
+│   └── dist/                   # 构建产物（不纳入版本库）
+└── build.sh                    # 前端构建 + 交叉编译
 ```
 
 ---
@@ -179,621 +188,320 @@ PRAGMA foreign_keys=ON;
 PRAGMA busy_timeout=5000;
 ```
 
-- `database/sql` 写连接池 `SetMaxOpenConns(1)`，避免 `SQLITE_BUSY`
+- 写连接池 `SetMaxOpenConns(1)`，避免 `SQLITE_BUSY`
 - 数据库文件必须在本地 NTFS 磁盘（不支持网络共享盘）
 - 迁移：`migrations/*.sql` 内嵌，`schema_migrations` 记录版本，启动时事务内依次执行
+- 时间统一用 UTC RFC3339 字符串存储
 
-### 5.2 表结构
+### 5.2 主要表
 
-```sql
--- 基础信息：班级 / 机房（管理台可增删改）
-CREATE TABLE classes (
-  id         TEXT PRIMARY KEY,
-  name       TEXT NOT NULL UNIQUE,
-  sort_order INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
+- `classes(id, school, name, sort_order, ...)`：班级按学校唯一
+- `rooms(id, school, name, note, ...)`：机房按学校唯一
+- `students(exam_no PK, school, name, class_id, room_id, password_hash, status, updated_at, deleted_at)`：
+  - 学生登录不再用密码（`password_hash` 自 0002 起清空）
+  - 软删除：`deleted_at` 非空表示已删除，不物理删除，保留场次名单与历史提交
+  - `status`：`active` / `disabled`
+- `exams(id, title, duration_min, paper_json, status, start_at, end_at, room_id, updated_at, source, center_paper_id, answers_ready, center_updated_at)`：
+  - `source`：空为本地试卷，`center` 为数据中心拉取试卷（只读）
+  - `center_paper_id`：对应中心试卷 ID，用于去重与同步检测
+  - `answers_ready`：中心试卷是否已取回答案（0/1）
+  - `center_updated_at`：拉取/同步时中心侧 `updated_at`，用于判断中心是否有更新
+  - `status/start_at/end_at/room_id` 仅兼容旧单考试模型；当前考试通过 `exam_sessions` 安排
+- `exam_sessions(id, exam_id, room_id, name, start_at, end_at, status, created_at, updated_at)`：场次，`status` 存储为 `scheduled` / `ended`，running 由时间动态计算
+- `exam_session_students(session_id, exam_no)`：场次考生名单
+- `submissions(id, session_id, exam_id, exam_no, answers_json, status, grading_status, total_score, objective_score, program_score, revision, client_uuid, started_at, submitted_at, ip, ua, synced, sync_error, created_at, updated_at)`：
+  - 唯一键 `(session_id, exam_no)`；`status` 为 `draft` / `submitted`
+  - `grading_status`：`none` / `grading`（存在待运行题）/ `pending_grade`（待人工）/ `graded`
+- `submission_scores(submission_id, question_id, qtype, max_score, score, status, source, comment, model, ai_error, run_status, updated_at)`：
+  - 客观题/填空最终状态 `auto`，程序题 `graded`（兼容历史 `run_fail`），后台等待 `pending_run`，人工改分 `graded` + `source=human`
+  - `model`、`ai_error` 为历史保留字段（AI 阅卷已移除）
+- `program_runs(submission_id, question_id, run_status, exit_code, stdout, stderr, duration_ms, ran_at)`：保存程序题首个失败用例或填空运行输出
+- `sessions(token PK, kind, subject, exam_id, expires_at, created_at, last_seen_at)`：学生/管理员会话，唯一键 `(kind, subject)` 保证同账号单会话；`last_seen_at` 用于在线心跳
+- `admins(username PK, password_hash, must_change)`：管理员/教师账号
+- `uploads(id, filename, mime, size, path, created_at)`：题干图片
+- `settings(key, value)`：`school`、`room_id`、`python_path`、`report_config`
+- `login_attempts(key, fail_count, window_start, locked_until)`：登录失败限速
+- `report_logs(id, kind, payload_id, count, status, error, created_at)`：上报日志
+- `audit_logs(id, actor, action, detail, created_at)`：审计日志
 
-CREATE TABLE rooms (
-  id         TEXT PRIMARY KEY,
-  name       TEXT NOT NULL UNIQUE,
-  note       TEXT DEFAULT '',
-  sort_order INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
+### 5.3 迁移要点（0001–0009）
 
--- 学生名单（中心/教师导入的快照）
-CREATE TABLE students (
-  exam_no       TEXT PRIMARY KEY,       -- 准考证号（登录名）
-  school        TEXT NOT NULL DEFAULT '', -- 学校
-  name          TEXT NOT NULL,
-  class_id      TEXT NOT NULL DEFAULT '', -- 关联 classes.id，可空
-  room_id       TEXT NOT NULL DEFAULT '', -- 关联 rooms.id，可空
-  password_hash TEXT NOT NULL,          -- 保留字段，固定为空（学生登录改为姓名+准考证号）
-  status        TEXT NOT NULL DEFAULT 'active',  -- active / disabled
-  updated_at    TEXT NOT NULL
-);
-
--- 试卷
-CREATE TABLE exams (
-  id            TEXT PRIMARY KEY,       -- 试卷/考试 ID
-  title         TEXT NOT NULL,
-  duration_min  INTEGER NOT NULL DEFAULT 60,
-  paper_json    TEXT NOT NULL,          -- 题目数组 JSON，见 5.3
-  status        TEXT NOT NULL DEFAULT 'draft', -- draft / ready / running / ended
-  start_at      TEXT,                   -- 实际开考时间
-  end_at        TEXT,                   -- 实际结束时间
-  room_id       TEXT DEFAULT '',
-  updated_at    TEXT NOT NULL
-);
-
--- 考试状态/配置（全局）
-CREATE TABLE settings (
-  key   TEXT PRIMARY KEY,
-  value TEXT NOT NULL
-);  -- 如 active_exam_id, multiple_partial, allow_resubmit, ...
-
--- 学生作答（草稿与最终提交合一，status 区分）
-CREATE TABLE submissions (
-  id             INTEGER PRIMARY KEY AUTOINCREMENT,
-  exam_id        TEXT NOT NULL,
-  exam_no        TEXT NOT NULL,
-  answers_json   TEXT NOT NULL DEFAULT '{}', -- 各题作答，见 5.4
-  status         TEXT NOT NULL DEFAULT 'draft', -- draft / submitted
-  grading_status TEXT NOT NULL DEFAULT 'none',  -- none / grading / pending_grade / graded
-  total_score    REAL,
-  objective_score REAL,
-  program_score  REAL,
-  revision       INTEGER NOT NULL DEFAULT 0, -- 提交版本号
-  client_uuid    TEXT NOT NULL,          -- 首次提交生成的幂等键
-  started_at     TEXT,
-  submitted_at   TEXT,
-  ip             TEXT,
-  ua             TEXT,
-  synced         INTEGER NOT NULL DEFAULT 0,
-  sync_error     TEXT,
-  created_at     TEXT NOT NULL,
-  updated_at     TEXT NOT NULL,
-  UNIQUE(exam_id, exam_no)
-);
-
--- 每题判分记录
-CREATE TABLE submission_scores (
-  submission_id INTEGER NOT NULL,
-  question_id   TEXT NOT NULL,
-  qtype         TEXT NOT NULL,           -- single/multiple/judge/blank/program
-  max_score     REAL NOT NULL,
-  score         REAL,                    -- NULL 表示尚未出分
-  status        TEXT NOT NULL,           -- 见 5.5 状态机
-  source        TEXT,                    -- objective / run_fail / ai / human
-  comment       TEXT DEFAULT '',
-  model         TEXT DEFAULT '',         -- AI 模型标识
-  run_status    TEXT,                    -- program 题运行结果 success/failed/timeout/error
-  updated_at    TEXT NOT NULL,
-  PRIMARY KEY (submission_id, question_id)
-);
-
--- 程序题运行结果
-CREATE TABLE program_runs (
-  submission_id INTEGER NOT NULL,
-  question_id   TEXT NOT NULL,
-  run_status    TEXT NOT NULL,           -- success / failed / timeout / error
-  exit_code     INTEGER,
-  stdout        TEXT DEFAULT '',
-  stderr        TEXT DEFAULT '',
-  duration_ms   INTEGER,
-  ran_at        TEXT NOT NULL,
-  PRIMARY KEY (submission_id, question_id)
-);
-
--- 会话（同一 kind+subject 只保留一条，登录时覆盖即踢掉旧会话）
-CREATE TABLE sessions (
-  token      TEXT PRIMARY KEY,           -- 随机 32 字节 hex，存 Cookie
-  kind       TEXT NOT NULL,              -- student / admin
-  subject    TEXT NOT NULL,              -- exam_no 或 admin
-  exam_id    TEXT DEFAULT '',
-  expires_at TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  UNIQUE(kind, subject)
-);
-
--- 富文本图片（文件本体在数据目录 uploads/ 下）
-CREATE TABLE uploads (
-  id         TEXT PRIMARY KEY,           -- 随机文件名（不含扩展名）
-  filename   TEXT NOT NULL,              -- 原始文件名
-  mime       TEXT NOT NULL,              -- image/png, image/jpeg, image/gif, image/webp
-  size       INTEGER NOT NULL,
-  path       TEXT NOT NULL,              -- uploads/<id>.<ext>
-  created_at TEXT NOT NULL
-);
-
--- 登录限速
-CREATE TABLE login_attempts (
-  key          TEXT PRIMARY KEY,         -- exam_no 或 IP
-  fail_count   INTEGER NOT NULL DEFAULT 0,
-  window_start TEXT NOT NULL,
-  locked_until TEXT
-);
-
--- 管理员（仅本机）
-CREATE TABLE admins (
-  username      TEXT PRIMARY KEY,
-  password_hash TEXT NOT NULL,
-  must_change   INTEGER NOT NULL DEFAULT 1
-);
-
--- 上报批次日志
-CREATE TABLE report_logs (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  kind       TEXT NOT NULL,              -- submissions / ...
-  payload_id TEXT,
-  count      INTEGER NOT NULL DEFAULT 0,
-  status     TEXT NOT NULL,              -- ok / failed
-  error      TEXT DEFAULT '',
-  created_at TEXT NOT NULL
-);
-
--- 审计日志
-CREATE TABLE audit_logs (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  actor      TEXT NOT NULL,
-  action     TEXT NOT NULL,
-  detail     TEXT DEFAULT '',
-  created_at TEXT NOT NULL
-);
-```
-
-### 5.3 题目结构（`exams.paper_json`）
-
-```jsonc
-{
-  "multiple_partial": false,      // 多选：false=全对得分；true=少选得一半、错选 0 分
-  "questions": [
-    {
-      "id": "q1",
-      "type": "single",
-      "stem": "<p>题干<strong>富文本 HTML</strong>，可内嵌 &lt;img src=\"/files/xxx.png\"&gt;</p>",
-      "score": 2,
-      "options": [
-        {"key": "A", "text": "选项 A"},
-        {"key": "B", "text": "选项 B"}
-      ],
-      "answer": ["A"]
-    },
-    {
-      "id": "q2",
-      "type": "multiple",
-      "stem": "题干文本",
-      "score": 3,
-      "options": [ ... ],
-      "answer": ["A", "C"]
-    },
-    {
-      "id": "q3",
-      "type": "judge",
-      "stem": "题干文本",
-      "score": 1,
-      "answer": true
-    },
-    {
-      "id": "q4",
-      "type": "blank",
-      "stem": "阅读下面代码，补全空缺处",
-      "score": 4,
-      "code_template": "result = 1 + 1\nprint({{1}})\nage = {{2}}(\"18\")",
-      "blanks": [
-        {"accept": ["2", "二"], "ignore_case": true, "trim": true},
-        {"accept": ["int"], "ignore_case": true, "trim": true}
-      ]
-    },
-    {
-      "id": "q5",
-      "type": "program",
-      "stem": "题目描述……",
-      "score": 20,
-      "language": "python",
-      "starter_code": "import sys\n",
-      "test_cases": [               // 必填：OJ 测试用例（输入 stdin 与期望输出 stdout）
-        {"input": "3 4\n", "output": "7"},
-        {"input": "10 20\n", "output": "30"}
-      ],
-      "time_limit_ms": 2000,
-      "reference": "参考答案/评分要点（供 AI/人工阅卷参考）"
-    }
-  ]
-}
-```
-
-### 5.4 学生作答结构（`submissions.answers_json`）
-
-```json
-{
-  "q1": {"choice": "A"},
-  "q2": {"choices": ["A", "C"]},
-  "q3": {"bool": true},
-  "q4": {"blanks": ["2", "4"]},
-  "q5": {"code": "print(1+1)\n"}
-}
-```
-
-### 5.5 判分状态机（`submission_scores.status`）
-
-```
-客观题（single/multiple/judge/blank）:
-  submitted ──▶ auto（直接出分，source=objective）
-
-程序题（program）:
-  submitted ──▶ pending_run（进入运行队列）
-        │
-        ├─ 运行失败/超时/被拦截/环境错误 ──▶ graded（score=0, source=run_fail）──▶ 完成
-        │
-        └─ 运行成功 ──▶ graded（score=满分, source=run_ok）──▶ 完成
-```
-
-规则：
-- 运行失败（`graded`，`score=0`，`source=run_fail`）直接 0 分
-- 运行成功（`graded`，`score=满分`，`source=run_ok`）直接给满分，不再进入 AI/人工阅卷
-- 总分只统计已出最终分的题目（客观题 `auto`、程序题 `graded`）；`pending_run` 的分数不计入 `total_score`，`grading_status` 保持 `grading`
-- `grading_status`（整份提交）：`none`（未提交）/ `grading`（有程序题在运行中）/ `pending_grade`（有题目尚未出最终分）/ `graded`（全部出最终分）
-- 教师改分任何时候都允许，记录 `source=human`、`status=graded`
+- 0001 初始表结构
+- 0002 `students.school`
+- 0003 学生登录改为姓名 + 考号，清空历史密码哈希
+- 0004 场次化：新建 `exam_sessions`、`exam_session_students`；重建 `submissions` 唯一键改为 `(session_id, exam_no)`，旧数据生成默认场次
+- 0005 `classes`/`rooms` 增加 `school` 并按校唯一
+- 0006 `exams` 增加 `source`、`center_paper_id`、`answers_ready`
+- 0007 `students.deleted_at`
+- 0008 `sessions.last_seen_at`
+- 0009 `exams.center_updated_at`
 
 ---
 
-## 6. 核心流程
+## 6. 核心流程与规则
 
-### 6.1 首次启动
+### 6.1 初始化、账号与会话
 
-1. 创建数据目录、初始化日志
-2. 打开 SQLite，执行迁移
-3. 解压内嵌 Python（若数据目录下不存在或版本标记不符）
-4. 若 `admins` 为空，不生成固定/随机初始密码：启动后由前端显示“首次使用｜设置管理员账号”页面（`GET/POST /api/admin/setup`），**仅允许教师机本机请求**（回环地址或本机网卡地址）设置第一个管理员账号和密码并自动登录；局域网其他设备只能看到“请在教师机本机完成初始化”的提示
-5. 选择端口、启动 HTTP 服务并自动打开管理台
-6. 找回密码（不需要命令行）：管理台登录页“忘记密码？”→ `POST /api/admin/recover`，**仅教师机本机请求**可把 `admin` 重置为教师输入的新密码并自动登录（`admin` 不存在时重建），其他教师账号不受影响；命令行 `--reset-admin` 保留兜底（仅重置 `admin` 为随机密码，写入 `initial_admin_password.txt`，登录后强制改密）
-6. 自动打开管理台页面；控制台显示学生访问地址
+- **首次初始化**：没有任何管理员时，仅允许教师机本机（回环或本机网卡 IP）调用 `GET/POST /api/admin/setup` 设置第一个管理员（默认 `admin`）；用户名 2–32 位字母数字 `_ . -`，密码至少 6 位，两者校验均不区分大小写。非本机返回 403/40302。
+- **忘记密码**：本机 `POST /api/admin/recover` 将 `admin` 重置为新密码并自动登录（不存在则重建），不影响其他教师账号。
+- **教师账号**：管理员在「系统设置 → 教师账号管理」批量添加/重置密码/删除；密码留空自动生成 `TA+4位数字` 并返回显示；不能删除自己或最后一个管理员；重置或删除后该账号原会话失效。
+- **`--reset-admin`**：重置 `admin` 密码，`must_change=1`；首次登录后必须先改密，否则除 `/me`、`/password`、`/logout` 外返回 403/40901。
+- **会话**：
+  - 管理员 Cookie `sid_admin`（Path `/api/admin`，12 小时）；学生 Cookie `sid_student`（Path `/api/student`，8 小时）
+  - 同一账号再次登录会使旧会话失效；管理员登出调用 `DeleteSession` 删除服务端会话
+  - 管理端非 GET 请求需带 `X-CSRF-Token`（`/login`、`/setup`、`/recover` 除外）
+  - 登录失败限速：5 次/5 分钟锁定 5 分钟（学生按考号与 IP 分别计数，管理端按账号与 IP）
+  - 后台每 30 秒清理过期会话
 
-### 6.2 名单管理
+### 6.2 本机学校与机房
 
-- 管理台导入 CSV：支持按表头映射 `学校,班级,姓名,准考证号,机房`（英文 `school,class_name,name,exam_no,room_id`）；无表头按 `exam_no,name,class_name,room_id,password` 解析（密码列忽略）
-  - `school` 保存学生所属学校（上报时随记录上报）
-  - `class_name` 按名称匹配 `classes`，不存在则自动创建
-  - `room_id` 列可填机房名称或机房 ID，按 `rooms` 匹配，不存在则自动创建
-  - 学生登录改为姓名 + 准考证号校验，不再设置/重置学生密码；历史 `password_hash` 已清空
-- 支持导入 JSON（字段同上，数组）
-- 导入策略：按 `exam_no` upsert；可勾选“清空后导入”
-- 管理台“基础信息”页可直接新增/重命名/删除班级与机房（被学生引用时禁止删除），学生列表可逐个编辑学校、姓名、班级、机房、状态
-- 教师机完全离线可用；名单来自中心时，由中心导出文件后人工导入
-- 教师账号：`admins` 表支持多个教师/管理员账号（初始仅 `admin`）；管理台“系统设置 → 教师账号管理”可批量添加（密码留空自动生成 `TA`+4 位数字，用户名与密码校验均不区分大小写）、重置密码、删除；每个教师账号独立会话，同一账号重复登录踢掉旧会话；`--reset-admin` 仅重置 `admin` 账号，不影响其他教师账号
+- 首次进入管理台弹出「设置本机学校与机房」：联网时从数据中心 `/api/directory` 拉取已登记学校机房，离线可手动输入或选本机已有数据
+- 设置项 `school`（本机学校）与 `room_id`（本机房）：首次设置/保存时 `room_name` 可按名称查找或自动创建机房并归属本机学校
+- 作用：
+  - 拉取数据中心名单/候选必须已设置本机学校；导入时只保留本校行
+  - 上报配置未填学校/机房名称时用于补齐默认值
+  - 管理台班级/机房列表按本机学校过滤与归属
+  - 删除已设置为本机机房的机房会被拒绝
 
-### 6.3 学生登录
+### 6.3 学生名单
 
-```
-POST /api/student/login  {name, exam_no}
-```
-1. 校验限速（同准考证号/IP 连续失败 5 次锁定 5 分钟）
-2. 查 `students`：不存在 / `disabled` / 姓名与准考证号不一致 → 失败
-3. （已取消密码校验）
-5. 生成随机会话，写 `sessions` + `Set-Cookie: sid=...; HttpOnly; SameSite=Lax; Path=/`
-6. 返回当前考试状态
+- 字段：准考证号、学校、姓名、班级、机房、状态；登录只需姓名 + 准考证号
+- 默认列表按准考证号排序；已删除学生可通过 `deleted=1` 查看并恢复
+- 学生所属机房不影响登录；参加哪场考试由场次考生名单决定
+- 登录页姓名选项 `GET /api/student/students`：
+  - 有进行中场次时，只列出进行中所有场次名单内的启用学生
+  - 否则有最近一场未开始场次时，列出该场名单内的启用学生
+  - 否则回退为全部启用学生（不含禁用/已删除）
+- **本地导入**（`POST /api/admin/students/import`，≤10 MB）：
+  - 支持 CSV / JSON / XLSX（第一个工作表；数值单元格按原始文本读取）
+  - CSV 支持 UTF-8（带/不带 BOM）或 GBK，可带表头自动映射（`学校/班级/姓名/准考证号/机房` 及英文列名），无表头按旧顺序 `exam_no,name,class_name,room_id,password`（密码忽略）
+  - JSON 为对象数组，`exam_no`、`name` 必填，`school`、`class_name`、`room_id` 可选
+  - 学校未填取本机学校；本机已设置学校时其他学校行跳过并计入 `errors`
+  - 班级/机房按名称匹配，不存在自动创建；`kind=teacher` 未填班级归入「教师」班级
+  - `replace=1`：先把现有学生标记软删除再导入（旧学生可恢复，不删场次名单）；同考号 upsert
+- **从数据中心拉取**：
+  - `GET /api/admin/students/center?kind=student|teacher` 列出中心名单（须已设置本机学校）
+  - 推荐流程：`GET /api/admin/students/center/candidates` 获取学生/教师候选 → 前端按班级多选、取消请假学生、勾选任课老师并预览 → `POST /api/admin/students/center/confirm` 导入为本机房考生：
+    - 学生保留班级，空班级归一为「未分班」，统一归入本机机房
+    - 任课老师归入「教师」班级；无考号教师按 `sha1(school+"\x00"+name)` 生成稳定考号 `TA+4位数字`
+    - 名单去重，至少选一人
+  - 也可走 `import-center` 按名单文件整份导入（非本校行跳过）
 
-**重复登录**：`sessions` 对 `(kind, subject)` 唯一。新登录成功时在同一事务里替换该准考证号的旧 token，旧会话立即失效；被踢端后续请求返回 401（`code=40101`），前端清本地状态并提示“你的账号已在其他设备登录”。
+### 6.4 试卷模型、校验与导入
 
-### 6.4 考试生命周期
+- `paper` 结构：`multiple_partial` + `questions[]`，题目字段含 `id/type/stem/score/options/answer/blanks/code_template/run_input/test_cases/reference/starter_code/time_limit_ms/language` 等，详见 [api.md](api.md)
+- 校验规则（`SanitizeAndValidatePaper`）：
+  - 试卷至少 1 题；标题非空；时长 1–600 分钟；题号唯一非空；分值 >0；题干清洗后非空
+  - 单选/多选至少 2 个选项，key/文本非空且唯一；本地试卷必须配置答案且答案在选项内（中心来源无答案版本跳过答案必填）
+  - 判断必须配置布尔答案
+  - 代码填空：`code_template` 必填、`blanks` 至少 1 个；`{{n}}` 数量与序号必须与 `blanks` 对应；本地试卷每空至少 1 个非空 `accept`；`run_input`、`time_limit_ms` 保留（100–10000，默认 2000）
+  - 程序题：`language` 固定 `python`；`test_cases` 必填 1–20 个，每用例输入/输出不能同时为空且各 ≤64KB；`time_limit_ms` 100–10000 默认 2000
+- 题干清洗白名单：保留排版标签（`p br div span strong b em i u s sub sup h1-h4 ul ol li blockquote pre code hr table thead tbody tr th td a img` 等）；`img[src]` 仅允许 `/files/<32位hex>.(png|jpg|jpeg|gif|webp)`；`a[href]` 仅 `http(s)://` 或 `/files/`；`span[style]` 仅字号 12–50px；脚本、事件属性、外链图片等全部剥离
+- 导入（`POST /api/admin/exams/import` 或 `ImportExamFile`）：
+  - `.json` 或 `.zip`（≤60 MB）；zip 必须标准 ZIP、恰好含 1 个 JSON，图片可放任意子目录，未引用图片忽略
+  - 图片 PNG/JPG/JPEG/GIF/WEBP，单张 ≤5 MB，zip 内总量 ≤50 MB、最多 100 张；入库到 `uploads/` 并转为 `/files/...`；失败清理已存图片
+  - JSON 中图片可写 base64 data URI、名称映射（`images` / `q.images`，`<img src="fig1">` 或 `{{image:fig1}}`）、已存在 `/files/...`；外链图片被拒绝/清洗
+  - zip 内引用为相对 JSON 目录或包根目录路径，不区分大小写，文件名唯一时可只写文件名
+- 中心来源试卷：拉取/同步时先 `HidePaperAnswers` 移除选择/判断/填空答案、`accept` 与 `reference`，保留程序题测试用例用于 OJ 判分
 
-```
-draft ──(试卷校验通过)──▶ ready ──(教师点“开考”)──▶ running ──(到时/教师点“结束”)──▶ ended
-```
+### 6.5 数据中心试卷：拉取、只读、同步、取答案
 
-- 开考：记录 `start_at`，`end_at = start_at + duration_min`
-- 学生端在 `running` 才能进入答题页；倒计时以**教师机时间**为准
-- 到 `end_at` 后服务端拒绝提交（可配置 30 秒宽限，用于自动提交网络延迟）
-- 前端到点自动提交当前草稿
-- 结束后：未提交的草稿可按配置自动转为已提交（默认开启，避免学生忘点提交）
+- **地址推导**：上报配置 `report.url` 推导中心根地址（如 `https://tzpython.xuyue.cc/api/report` → `https://tzpython.xuyue.cc`）；未配置时使用 `DefaultReportURL`；配置了 `report.token` 时请求携带 `Authorization: Bearer <token>`
+- **拉取**：
+  - `GET /api/admin/exams/center` 列出中心 `public=1` 试卷
+  - `POST /api/admin/exams/import-center` 下载 `.json/.zip` 并走导入流程，标记 `source=center`、`center_paper_id`、`center_updated_at`、`answers_ready=0`
+  - 同一中心试卷不会重复创建：再次拉取按同步规则原地更新
+- **只读**：本地保存/编辑接口对 `source=center` 试卷返回“数据中心拉取的试卷不能修改”；不能用不同来源覆盖
+- **同步更新**（管理台显示中心 `updated_at` 不同即「有更新」）：
+  - 结构兼容判定 `papersCompatibleForSync`：题目数量与顺序、每题 ID、题型、选项数量与 key、填空空数一致；题干/选项文字/分值/测试用例/模板内容等可变化
+  - 考试进行中且结构不兼容 → 拒绝；已有任何作答记录（含草稿）且结构不兼容 → 拒绝
+  - 兼容时原地更新标题、时长、试卷内容，`answers_ready` 重置为 0、`center_updated_at` 更新；已有草稿保留
+  - 更新后清理不再被任何试卷引用的旧题干图片
+  - 前端在存在进行中场次时二次确认；学生端通过 `paper_version` 约 5 秒内自动刷新题目
+- **取回答案**：
+  - 接口 `POST /api/admin/exams/{id}/fetch-answers`；自动触发：场次结束时若试卷为 `source=center`、`answers_ready=0` 且所有场次已结束，后台尝试调用一次
+  - 前提：必须配置 `report.token`（中心 `/api/papers/{id}/answers` 需有效 Bearer 令牌；纯免上报码模式无法取答案）；至少安排过一个场次且所有场次均已结束
+  - 取回后按题目 ID/题型/填空数量/答案完整性校验；程序题只取回 `reference`；合并后整卷重新完整校验，失败不落库
+  - 成功后写回 `paper_json`、`answers_ready=1`，对已提交记录的非程序题按新答案重新判分（填空可运行判分时重新入队），程序题分数不动，重算总分与阅卷状态
+  - 上报门槛：中心来源试卷必须 `answers_ready=1` 才会上报
+  - 注意：同步兼容更新会把 `answers_ready` 重置为 0；如果所有场次已经结束，不会自动再次取答案，需手动点击获取
 
-### 6.5 作答与草稿
+### 6.6 场次与考试生命周期
 
-- 学生端选择题/代码填空题改动后 **防抖 1–2 秒** 自动保存草稿：`PUT /api/student/answers`
-- 程序题代码编辑框同样自动保存草稿
-- 刷新页面/换设备重新登录：服务端恢复草稿作答
-- 最终提交：`POST /api/student/submit` → `status=submitted`，客观题立即判分，程序题入运行队列
-- **唯一提交（只能提交一次）**：每人每场只有一条记录（`UNIQUE(exam_id, exam_no)`）。学生点击“提交试卷”后前端先弹出二次确认框；提交成功后 `status=submitted`，服务端拒绝后续的 `PUT /answers` 与 `POST /submit`（返回“试卷已提交，不能修改答案 / 不能重复提交”），前端锁定作答区并隐藏提交按钮
-  - 客观题立即判分，程序题入运行队列
-  - 到点自动提交当前草稿（仅针对尚未提交的草稿，不覆盖已提交记录）
+- 场次 = 试卷 + 可选机房 + 时间窗口 + 考生名单；同一试卷可安排多场，按场次独立存储提交与上报
+- 状态由时间动态计算 `sessionState`：
+  - 存储 `ended` → ended
+  - `end_at <= now` → ended
+  - `start_at > now` → scheduled
+  - 否则 running
+- **创建**：时间必填且结束晚于开始；空名称自动生成「第 N 场」；名单可空、去重，学生必须存在、未删除、启用
+  - 冲突检查：同机房时间重叠（任一机房为空时不判机房冲突）；同一考生时间重叠（提示姓名 + 考号）；只与未 `ended` 场次比较
+  - 安排新场次时，已有本试卷提交记录的考号默认不选中（`GET /exams/{id}/submitted-exam-nos`）
+- **修改**：
+  - 已结束不能改
+  - 未开始：可改机房/名称/时间/名单；开始时间须晚于当前时间；再做冲突检查
+  - 进行中：仅允许调整考生名单（名称/时间/机房忽略）；可新增考生（做考生时间冲突检查）；不能移除已登录（90 秒心跳内）或有提交/草稿记录的考生；名单不能为空
+- **结束**：`POST /sessions/{id}/end` 或后台每 2 秒扫描 `end_at <= now` 自动结束；写 `status=ended`、`end_at=now`；把该场 `status=draft` 且 `answers_json` 非空的记录自动提交（空草稿不自动提交，显示缺考）；结束后若满足条件触发取答案
+- **延时**：`POST /sessions/{id}/extend` 仅进行中，1–600 分钟；更新 `end_at` 前再次检查冲突
+- **删除**：进行中不能删；有任何提交记录（含草稿）不能删；删除时同时删除场次名单
+- **旧接口兼容**：`POST /api/admin/exams/{id}/start` 会按试卷默认机房与全部启用未删除学生创建一场立即开始的场次
+- **判分/复习**：场次列表/详情返回考生、提交数/已提交数、剩余秒数
 
-### 6.6 程序题执行（`internal/judge`）
+### 6.7 学生端
 
-- Python 来源优先级：
-  1. 配置项 `python_path`
-  2. 数据目录下的 `python38\python.exe`（内嵌解压）
-  3. 系统 PATH 中的 `python`
-- 执行流程：
-  1. 从 `submissions.answers_json` 取代码，按题目的 `test_cases` 逐个用例、用 `time_limit_ms` 运行
-  2. 创建临时目录 `%TEMP%\tzpython-run-<id>`，写入 `main.py`
-  3. `exec.CommandContext(ctx, python, "main.py")`，`cmd.Dir` 为临时目录，stdin = 用例 `input`，环境变量精简
-  4. 超时（默认 2000ms，最大 10000ms）→ `run_status=timeout`
-  5. 进程退出码 0 且 stdout 与用例 `output` 一致（忽略行尾空格与末尾空行）→ 该用例通过；否则失败
-  6. 按通过用例比例给分，全部通过为满分；记录首个失败用例输出，写入 `program_runs` 并更新 `submission_scores`
-- 运行前静态检查（基础黑名单）：拒绝包含 `os.system`、`subprocess`、`socket`、`shutil.rmtree`、`ctypes`、`winreg` 等明显危险调用；拒绝后记为 `run_status=error`，0 分
-- 队列：单 worker 串行执行（避免考试期间多题同时跑抢占 CPU），队列长度和并发数可配置；服务器关闭时等待当前任务结束
+- 登录：姓名 + 准考证号（trim 后精确比对姓名）；学生必须启用未删除；失败按考号与 IP 限速；新登录踢掉旧会话
+- 场次选择优先级：进行中 > 最近下一场未开始 > 最近已结束 > 无考试
+  - scheduled：显示未开始/ready，不返回题目
+  - running：返回清洗后的题目正文（不含答案/accept/reference）、`remaining_seconds`、本人草稿、`paper_version`
+  - ended：显示已结束，不返回题目
+- 草稿与提交：
+  - `PUT /api/student/answers` 整卷覆盖草稿；服务端只保留试卷内题号并按题型清洗结构；代码超过 64KB 按 UTF-8 边界截断
+  - `POST /api/student/submit` 仅一次；请求体带 `answers` 时使用它，省略时用草稿；提交后拒绝再次保存/提交
+  - 实际状态判定：当前实现按场次实时状态判断，`end_at` 一过即视为 ended（`student_exam.go` 中 `graceSeconds=30` 检查仅在场次仍为 running 时才可能到达，实际无法放宽到点后提交；以代码为准）
+- 倒计时防篡改：前端以服务端 `remaining_seconds` 为基准，用 `performance.now()` 单调时钟递减（300ms tick），每 5 秒轮询 `/api/student/status` 校准时同时刷新心跳；到点前端自动提交
+- 试卷版本刷新：`/api/student/status` 返回 `paper_version = sha256(title + duration + paperJSON)` 前 16 位；变化时前端重新拉取 `/api/student/exam` 更新题目，已作答内容保留
+- 在线心跳：`sessions.last_seen_at` 在已登录学生请求时更新；超过 90 秒无请求视为离线；退出登录删除会话
+- 试运行 `POST /api/student/run-code`：
+  - 仅 running 且本人未提交；支持 `program`（传 `code`，默认 stdin 为第一个测试用例输入）与 `blank`（传 `blanks`，代入 `code_template`，默认 stdin 为 `run_input`）；代码总长 ≤100KB
+  - 全局最多 8 个并发，排队等待最多 30 秒；结果 `{status, exit_code, stdout, stderr, duration_ms, reason}`；不计成绩、不写提交记录
 - 成绩不实时反馈给学生
 
-### 6.7 阅卷
+### 6.8 判分与后台任务
 
-- 管理台阅卷页：
-  - 筛选：考试 / 全部、待阅卷（含 AI 调用中）、已完成、未提交 / 关键词搜索；列表每 5 秒自动刷新
-  - 展示学生答案、代码、`stdout`、`stderr`、退出码、耗时、运行状态、参考答案
-  - 程序题输入分数 + 评语；点击“采纳 AI 建议”直接写入 AI 分数；详情打开时每 2 秒轮询运行/AI 状态
-  - 按题批阅（所有学生的同一题）列为后续扩展
-- AI 阅卷（教师机直连 DeepSeek，可选配置）：
-  - 管理台“AI 阅卷”设置页：`ai.enabled`、`ai.api_key`（教师自行填写 DeepSeek Key）、`ai.base_url`（默认 `https://api.deepseek.com`，可改为代理/兼容网关）、`ai.model`（默认 `deepseek-chat`）、`ai.timeout_ms`（默认 30000）、`ai.max_concurrency`（默认 2）、`ai_auto_apply`（默认 false，AI 分数需教师确认）
-  - 运行成功的程序题进入 `pending_grade` 后，若开启 AI，则入 AI 队列，由 `internal/grader` 直接请求 DeepSeek（OpenAI 兼容 `/chat/completions`，`response_format: {"type":"json_object"}`），请求/响应细节见 8.4
-  - 解析返回 JSON `{score, comment}`，`score` clamp 到 `[0, max_score]`，写入 `submission_scores`：`status=ai_suggested`、`source=ai`、`model` 记录模型名；`ai.auto_apply=false` 时该分数不计入总分，`grading_status` 保持 `pending_grade`，等教师确认后生效
-  - 未填 Key、网络不可达、401/限流/超时、返回无法解析 → 保持 `pending_grade` 转人工，不影响考试，管理台显示失败原因
-  - 管理台提供“保存并测试连接”按钮，可验证 Key 与网络
-  - API Key 仅保存在本地数据库（界面只显示掩码），不写日志、不随导出/上报外泄
+**后台任务**（`Service.Start` 启动 3 个 goroutine）：
+- `runWorker`：单 worker 串行处理运行队列（容量 512），执行程序题/代码填空运行判分
+- `recoverPendingRuns`：启动时把 `status=pending_run` 的已提交记录重新入队
+- `tickLoop`：每 2 秒检查场次超时并自动结束；每 30 秒清理过期会话
+- 上报**没有**后台定时任务，仅由管理台手动触发 `PushNow`
 
----
+**客观题**（`GradeObjective`）：
+- 单选：完全相等得满分
+- 多选：空选/错选 0 分；全对满分；少选且 `multiple_partial=true` 得 `round2(score*0.5)`
+- 判断：布尔相等得满分
+- 代码填空文本：每空平均分配分值，逐空与 `accept` 列表比对（支持 `ignore_case`、`trim`），累计后 `round2`
+- 所有分数保留 2 位小数
 
-## 7. HTTP 接口概览
+**代码填空运行判分**：
+- 提交时若 `blankCanRunGrade`（有模板、每空都有非空 `accept`）且文本得分 < 满分 → 置 `pending_run` 入队
+- worker 先计算文本兜底分 `exact`；仅当学生每空都非空且能构造参考程序（每空取第一个非空 `accept`）时，分别运行学生代入程序与参考程序（题目的 `run_input`、`time_limit_ms`）
+- 两者均成功且输出归一化一致 → 满分，`source=run_ok`，评语“运行输出与参考答案一致”；否则保留文本得分，`source=objective`
+- 输出归一化：统一换行、去掉每行行尾空格/Tab、去掉末尾空行；不忽略行内空格/中间空行/大小写
 
-统一 JSON 响应：`{"code":0,"message":"ok","data":{...}}`，错误时 `code != 0` + 中文 `message`。
+**程序题 OJ**：
+- 提交后所有程序题置 `pending_run` 入队；逐个用例运行，stdin 为用例输入，时限 `time_limit_ms`
+- 命中黑名单直接 `error`；`success` 且 stdout 归一化 == 期望输出归一化则通过；其余（`wrong_answer`/`failed`/`timeout`/`error`）失败，但继续跑完其余用例统计通过数
+- `program_runs` 保存首个失败用例的状态/退出码/stdout/stderr，`duration_ms` 为全部用例累计耗时
+- 全部通过：满分 `source=run_ok`；部分通过：`round2(score*passed/total)` `source=run_partial`；0 通过：0 分 `source=run_fail`；均置 `status=graded`，不再需要人工阅卷
+- 执行环境：临时目录写 `main.py` 运行；精简环境变量；stdout/stderr 各截断 64KB；超时强杀；黑名单正则在 `internal/judge/judge.go`
+- worker 完成时校验 submission 状态/version 与 score 仍为 `pending_run`，避免过期任务覆盖
 
-### 7.1 学生端
+**人工评分**：
+- 任意时间可对任意题目改分（0 ≤ score ≤ max_score），写 `source=human`、`status=graded`、评语，重算总分
+- 总分汇总 `recomputeLocked`：仅最终分状态计入总分（客观/填空 `auto`、程序题 `graded`/历史 `run_fail`）；有 `pending_run`（或历史 `ai_pending`）→ `grading`；其他未最终分（历史 `pending_grade`/`ai_suggested`）→ `pending_grade`；全部最终 → `graded`；分别累计 `objective_score`、`program_score`、`total_score`
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| POST | `/api/student/login` | 登录（同账号再次登录会踢掉旧会话，旧会话请求返回 401/40101） |
-| POST | `/api/student/logout` | 退出 |
-| GET | `/api/student/exam` | 获取考试状态、剩余时间、题目（开考后才返回题目正文与本人草稿） |
-| PUT | `/api/student/answers` | 保存草稿（整卷覆盖，保留试卷中存在的题号） |
-| POST | `/api/student/submit` | 最终提交（仅允许一次）；请求体 `answers` 省略时使用已保存草稿 |
-| GET | `/api/student/status` | 查询考试状态与提交状态（是否已提交、版本号） |
+### 6.9 上报与数据中心对接
 
-### 7.2 管理端（需管理员会话 + CSRF Token）
+- 配置 `report_config`：`{url, token, mode, room_id, school, room_name}`；`mode` 固定 `after_grading`（保留兼容旧配置）
+- 管理台「数据中心上报」页可配置：
+  - 上报地址（默认 `https://tzpython.xuyue.cc/api/report`，本地调试可改为 `http://127.0.0.1:9000/api/report`）
+  - 机房上报码（可选）：留空为免上报码模式（按学校 + 机房名称自动登记）；填写后走令牌模式，同时用于考后取答案
+  - 学校名称、机房名称、机房 ID；保存时未填学校/机房名称会由 `FillReportDefaults` 从本机设置/学生名单补齐；`token` 为空时两者必填；URL 若填写须为 http/https 完整地址
+- 鉴权：
+  - 免上报码：批次带 `school`、`room_name`，中心按学校 + 机房名称识别/自动登记
+  - 令牌：`Authorization: Bearer <token>` + `X-Signature: hex(HMAC-SHA256(token, 原始请求体))`
+  - 均带 `X-Room-Id`
+- 推送范围与流程（`PushNow`）：
+  - 仅 `status=submitted`、`grading_status='graded'`、`synced=0`，且（试卷非 center 或 `answers_ready=1`）的记录
+  - 按 `(exam_id, session_id)` 分组，每次取一个组（`MAX(id) DESC`）拼批次 POST；2xx 视为成功，批量标 `synced=1` 并写成功 `report_logs`，循环直到没有待推送组
+  - 非 2xx/网络错误：写 `sync_error` 与失败日志，提交保持未同步
+  - 并发保护：`pushMu.TryLock`，重复触发返回“正在上报中，请稍候”
+  - **只有手动触发**（管理台按钮或 `POST /api/admin/report/push`），不受任何 `enabled` 开关影响（字段已不存在）
+- 上报记录结构见 [api.md](api.md) §4
+- 离线导出：`GET /api/admin/export/submissions.csv|json`（可按 `exam_id`、`session_id`）
 
-所有管理端写请求需带 `X-CSRF-Token` 请求头；`--reset-admin` 重置的密码登录后必须先修改密码（否则返回 403 / 40901）。
+### 6.10 数据迁移、清空与备份
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/api/admin/setup` | 公开：返回 `{needs_setup, local, default_username}` |
-| POST | `/api/admin/setup` | 公开但**仅限本机**：首次初始化管理员 `{username, password}`（仅在无任何管理员时允许），成功后直接下发会话 Cookie |
-| POST | `/api/admin/recover` | 公开但**仅限本机**：忘记密码时把 `admin` 重置为 `{password}` 并自动登录（不影响其他教师账号） |
-| POST | `/api/admin/login` / `logout` | 管理员登录 / 退出 |
-| GET | `/api/admin/me` | 当前管理员信息（含 CSRF Token、程序名） |
-| POST | `/api/admin/password` | 修改密码 |
-| GET/POST | `/api/admin/admins` | 教师账号列表 / 批量创建（`accounts:[{username,password}]`） |
-| DELETE | `/api/admin/admins/{username}` | 删除教师账号（不能删自己或最后一个管理员） |
-| POST | `/api/admin/admins/reset-password` | 重置教师账号密码 |
-| GET | `/api/admin/info` | 服务概览（访问地址、Python 状态、待阅卷数、当前考试） |
-| GET/POST | `/api/admin/settings` | 读取 / 保存本机学校、本机房、Python 路径（`room_id` 为空时可传 `room_name` 自动查找/创建机房） |
-| GET | `/api/admin/machine/options` | 本机可选学校机房（学生名单 + 机房字典）及当前设置 |
-| POST | `/api/admin/settings/backup` | 立即备份数据库（`VACUUM INTO`） |
-| GET/POST | `/api/admin/classes` | 班级列表 / 新增班级 |
-| PUT/DELETE | `/api/admin/classes/{id}` | 重命名 / 删除班级（有学生引用时拒绝） |
-| GET/POST | `/api/admin/rooms` | 机房列表 / 新增机房 |
-| PUT/DELETE | `/api/admin/rooms/{id}` | 重命名 / 删除机房（有学生引用时拒绝） |
-| GET | `/api/admin/students` | 名单查询（`q`、`class_id`、`room_id` 过滤） |
-| POST | `/api/admin/students` | 单个新增/修改学生 |
-| DELETE | `/api/admin/students/{examNo}` | 删除学生 |
-| POST | `/api/admin/students/import` | CSV/JSON 导入名单（multipart：`file`，`kind=student|teacher`，`replace=1` 先清空；教师名单未填班级归入「教师」；本机已设置学校时只导入本校行） |
-| GET | `/api/admin/students/center?kind=student|teacher` | 从数据中心拉取名单库列表（`GET {中心}/api/rosters?school=<本机学校>[&kind=...]`；本机学校未设置时报错） |
-| POST | `/api/admin/students/import-center` | 从数据中心下载指定学生/教师名单并导入（`{id, kind?, replace?}`；非本机学校的行跳过） |
-| GET | `/api/admin/students/center/candidates` | 从数据中心拉取本校学生/教师名单并解析为班级、学生、任课老师候选 |
-| POST | `/api/admin/students/center/confirm` | 把勾选的学生（可排除请假学生）与任课老师确认为本机房本场考试考生（`{students, teachers, replace?}`） |
-| POST | `/api/admin/uploads` | 上传题干图片（multipart，≤5 MB，png/jpg/gif/webp），返回 `/files/<32hex>.<ext>` |
-| GET | `/api/admin/exams` | 试卷/考试列表 |
-| POST | `/api/admin/exams` | 新建或保存试卷（仅 draft/ready 可编辑） |
-| POST | `/api/admin/exams/import` | 导入试卷文件（multipart：`.json` 或 `.zip`，zip 含 1 个 JSON 与图片；≤60 MB） |
-| GET | `/api/admin/exams/center` | 从数据中心拉取试卷库列表（`GET {中心}/api/papers`） |
-| POST | `/api/admin/exams/import-center` | 从数据中心下载指定试卷并导入（`{id}`） |
-| GET/DELETE | `/api/admin/exams/{id}` | 详情 / 删除（已有提交时拒绝） |
-| POST | `/api/admin/exams/{id}/start` | 开考（同一时间只允许一场进行中） |
-| POST | `/api/admin/exams/{id}/end` | 结束考试（自动提交未交卷但有草稿的学生） |
-| POST | `/api/admin/exams/{id}/extend` | 延时（追加分钟数） |
-| GET | `/api/admin/submissions` | 提交列表（`exam_id`、`status=pending/graded/unsubmitted`、`q`） |
-| GET | `/api/admin/submissions/{id}` | 提交详情（答案、运行结果、得分、AI 信息） |
-| POST | `/api/admin/submissions/{id}/grade` | 人工评分（单题：`question_id`、`score`、`comment`） |
-| POST | `/api/admin/submissions/{id}/adopt-ai` | 采纳 AI 建议（`question_id`） |
-| GET | `/api/admin/export/submissions.csv` / `.json` | 导出提交 CSV（带 BOM）/ JSON（`exam_id` 可选） |
-| GET | `/api/admin/data/export` | 下载整机数据迁移包 ZIP（全部业务数据 + 题干图片 + 学校机房/AI/上报配置） |
-| POST | `/api/admin/data/import` | 导入整机数据迁移包覆盖本机业务数据（保留管理员账号与 Python 路径；导入后重新入队待运行题目） |
-| GET/POST | `/api/admin/ai/config` | 读取（Key 掩码）/ 保存 DeepSeek AI 配置（`clear_key` 可清除 Key） |
-| POST | `/api/admin/ai/test` | 测试 DeepSeek Key 连通性（`GET /models`） |
-| POST | `/api/admin/clear-data` | 危险操作：删除所有班级/机房/学生/试卷/提交/成绩/上传图片/上报日志（需 `confirm=DELETE_ALL`），保留管理员账号与配置 |
-| POST | `/api/admin/clear-students` | 危险操作：清空学生名单、班级、机房、学生会话（需 `confirm=CLEAR_STUDENTS`），保留试卷、提交成绩、上传图片、上报日志、管理员与配置 |
-| GET/POST | `/api/admin/report/config` | 读取 / 保存上报配置（`enabled`、`url`、`token`、`mode`、`room_id`、`school`、`room_name`、`teacher_name`；无 `token` 时后三项必填，未填时自动从本机学校/学生名单/本机房设置/当前登录账号带出） |
-| GET | `/api/admin/report/directory` | 联网时拉取数据中心公开学校机房目录（`GET {中心}/api/directory`），供首次登录选择本机学校机房；失败返回 400，前端降级为本地数据 + 手动输入 |
-| POST | `/api/admin/report/push` | 手动触发上报 |
-| GET | `/api/admin/report/logs` | 最近 50 条上报日志 |
+- **数据迁移导出** `GET /api/admin/data/export`：ZIP（`tzpython-data-<时间>.zip`）包含
+  - `data.json`：`classes`、`rooms`、`students`、`exams`、`exam_sessions`、`exam_session_students`、`submissions`、`submission_scores`、`program_runs`、`uploads`、`report_logs`、`audit_logs` 以及设置项 `school`、`room_id`、`report_config`（注意：`report_config` 含上报令牌，需妥善保管）
+  - `uploads/` 题干图片
+- **数据迁移导入** `POST /api/admin/data/import`（≤300 MB，`confirm=导入数据`）：
+  - 覆盖全部业务表与 `school`/`room_id`/`report_config`；保留管理员账号、管理员会话与 `python_path`
+  - 兼容旧迁移包残留 `ai_pending` 状态转为 `pending_grade`
+  - 导入后重新入队 `pending_run` 题目；处理图片替换并在成功后清理旧图；失败回滚
+- **清空全部数据** `POST /api/admin/clear-data`（`confirm=DELETE_ALL`）：
+  - 删除班级、机房、学生、试卷、场次及名单、提交/得分/运行、上传图片（记录 + 磁盘文件）、上报日志、学生会话与登录失败记录；重置 `school`/`room_id`；重置 `submissions`/`report_logs` 自增
+  - 保留管理员账号、管理员会话、`report_config`、`python_path`、审计日志
+- **清空学生名单** `POST /api/admin/clear-students`（`confirm=CLEAR_STUDENTS`）：
+  - 删除学生、班级、除本机当前机房外的其他机房、全部场次考生名单、学生会话与学生登录失败记录
+  - 保留本机机房（顶部学校/机房设置不丢）、试卷、场次、提交成绩、上传图片、上报日志、管理员与本机/上报配置
+- **数据库备份** `POST /api/admin/settings/backup`：`VACUUM INTO` 到指定路径
 
-### 7.3 中间件
+### 6.11 网络检测与图片
 
-- 日志、panic 恢复、请求体大小限制（JSON 10 MB，图片 5 MB，导入文件 10 MB）
-- 会话校验；管理接口校验 CSRF（`X-CSRF-Token` + Cookie 双提交）
-- `Origin`/`Host` 校验，防跨站与 DNS rebinding
-- 登录接口限速
+- `GET /api/admin/network/status`：探测数据中心 `/api/health`（地址由上报配置 URL 或默认地址推导），返回 `{online, checked_at, targets}`；任一目标 HTTP 可达即 `online=true`
+- 图片上传 `POST /api/admin/uploads`：png/jpg/gif/webp ≤5 MB，返回 `/files/<32hex>.<ext>`；`/files/*` 只按 `uploads` 表记录查找返回，防路径穿越
 
 ---
 
-## 8. 对外对接契约（本程序 ↔ 外部中心）
+## 7. 安全设计
 
-本程序只负责两端：**名单导入** 和 **数据上报**；中心程序由外部实现。
-
-### 8.1 名单导入（文件）
-
-CSV 表头（UTF-8，可带 BOM）：
-
-```csv
-exam_no,name,class_name,room_id,password
-20260001,张三,一班,room-01,
-20260002,李四,一班,room-01,Ab12cd34
-```
-
-JSON 为同名字段对象数组。
-
-### 8.2 HTTP 上报（可选，配置后启用）
-
-```
-POST {report.url}
-Authorization: Bearer <report.token>   （仅令牌方式需要）
-X-Room-Id: <room_id>
-Content-Type: application/json
-
-{
-  "room_id": "room-01",
-  "school": "台州市第一职业技术学校",
-  "room_name": "1号机房",
-  "teacher_name": "张老师",
-  "exam_id": "2026-final-01",
-  "batch_id": "uuid",
-  "records": [
-    {
-      "client_uuid": "首次提交生成的 UUID（幂等键）",
-      "revision": 1,
-      "exam_no": "20260001",
-      "name": "张三",
-      "room_id": "room-01",
-      "exam_id": "2026-final-01",
-      "submitted_at": "2026-12-30T09:45:03+08:00",
-      "updated_at": "2026-12-30T09:52:10+08:00",
-      "ip": "192.168.1.23",
-      "ua": "Chrome/109...",
-      "answers": { "...": "见 5.4" },
-      "scores": [
-        {"question_id":"q1","qtype":"single","max_score":2,"score":2,"source":"objective"},
-        {"question_id":"q5","qtype":"program","max_score":20,"score":16,"source":"ai",
-         "run_status":"success","stdout":"...","stderr":""}
-      ],
-      "total_score": 18
-    }
-  ]
-}
-```
-
-约定：
-- 返回 2xx 视为整批成功，本程序把对应提交标记 `synced=1`
-- 失败保留 `synced=0`，按指数退避重试（1m/5m/15m/30m，最多可配置）
-- 同一版本重试时 `client_uuid`、`revision` 不变，中心可按 `client_uuid` 或 `(room_id, exam_id, exam_no)` 去重
-- **唯一提交语义**：每人每场只对应中心的一条记录，中心以 `(room_id, exam_id, exam_no)` 为键 **upsert**（按 `revision`/`updated_at` 幂等去重）
-- 免上报码：`report.token` 留空时以批次中的 `school` + `room_name` 识别机房、`teacher_name` 记录上报教师，中心首次见到该学校机房时自动登记；三项均不能为空
-- 可选签名：`X-Signature: hex(HMAC-SHA256(token, rawBody))`（仅令牌方式；`tzpythoncenter` 无令牌时不再强制要求 `report.token`）
-- 上报时机：固定为**考试结束且阅卷完成**后上报（`mode=after_grading`）
-
-### 8.3 文件导出（摆渡/兜底）
-
-- 管理台可导出 `submissions-<room>-<exam>.json`（内容同 8.2 的 `records` 数组）和 CSV
-- 用于完全隔离机房通过 U 盘/共享目录交给中心
-
-### 8.4 AI 阅卷（教师机直连 DeepSeek，不走外部中心）
-
-教师在管理台“AI 阅卷”设置中填写自己的 DeepSeek API Key 后生效；教师机直接访问 `ai.base_url`（默认 `https://api.deepseek.com`），要求教师机能访问外网（或配置可访问的代理/兼容网关 base_url）。
-
-请求（OpenAI 兼容 Chat Completions）：
-
-```
-POST {ai.base_url}/chat/completions
-Authorization: Bearer <教师填写的 DeepSeek API Key>
-Content-Type: application/json
-
-{
-  "model": "deepseek-chat",
-  "messages": [
-    {
-      "role": "system",
-      "content": "你是阅卷老师，请根据题目要求与评分要点为学生 Python 代码打分。只输出 JSON：{\"score\": 数字, \"comment\": \"简短评语\"}。score 范围 0 到题目满分。"
-    },
-    {
-      "role": "user",
-      "content": "【题目】(题干纯文本)\n【满分】20\n【评分要点/参考答案】...\n【程序输入 stdin】...\n【学生代码】\n```python\n...\n```\n【运行输出 stdout】\n...\n【运行错误 stderr】\n..."
-    }
-  ],
-  "response_format": {"type": "json_object"},
-  "temperature": 0.2
-}
-```
-
-- 题干以纯文本形式送入（服务端剥离 HTML 标签）；图片题在提示词中注明“[题干含图片，仅文本参与评分]”，并在管理台提示教师 AI 可能无法识别图片内容
-- 解析 `choices[0].message.content` 为 JSON，取 `score`（clamp 到 `[0, max_score]`）、`comment`；解析失败按调用失败处理
-- 失败（未配置 Key / 401 / 429 / 超时 / 网络错误 / 返回非法 JSON）→ 该题保持 `pending_grade` 转人工，记录失败原因供管理台查看
-- 并发控制：`ai.max_concurrency` 限制同时请求数；同一题的重复重试有上限（默认 2 次）
+- 首次初始化/找回管理员密码仅限本机请求（回环或本机网卡 IP）
+- 密码 bcrypt 哈希；管理员/教师用户名与密码校验不区分大小写；登录失败限速 5 次/5 分钟锁定 5 分钟
+- Cookie 会话 + CSRF Token（管理端非 GET）；同一账号唯一会话，重登踢旧会话
+- 学生登录仅校验姓名 + 考号，绑定名单；管理端接口需要管理员会话
+- 题干 HTML 白名单清洗；图片仅本机 `/files/...`；上传文件按表记录读取
+- 代码执行：黑名单正则 + 临时目录 + 精简环境变量 + 超时 + 输出截断（非强沙箱，受控执行）
+- 上报中心对令牌模式校验 HMAC 签名；中心答案接口需要有效 Bearer 上报令牌
+- 数据迁移包含 `report_config` 中的上报令牌，文件传播时注意保管
 
 ---
 
-## 9. 安全设计
+## 8. 接口概览
 
-- 教师机仅监听机房内网；管理台接口需要管理员登录；首次初始化管理员账号仅允许本机回环/本机网卡地址请求，防止局域网内他人抢先设置；`--reset-admin` 重置后的初始密码强制修改
-- 学生登录采用姓名 + 准考证号校验，不保存/校验密码哈希；历史哈希已清空
-- 会话 Cookie：`HttpOnly`、`SameSite=Lax`、`Path=/`；随机 256-bit token 存 SQLite，可服务端吊销；过期自动清理
-- 登录失败限速：按准考证号+IP，5 次/5 分钟锁定
-- 管理接口 CSRF 双提交；所有写操作校验 `Origin`
-- 代码执行：超时 + stdin 固定 + stdout/stderr 截断 + 临时目录隔离 + 危险 API 黑名单扫描；老师机本身为可信环境
-- 上传/导入大小限制；富文本题干入库前做白名单清洗（仅保留排版标签、`img[src^="/files/"]`、链接等，剥离 script/style/事件属性/外链图片）；`/files/*` 只按 `uploads` 表记录返回，禁止路径穿越
-- DeepSeek API Key 仅存本地数据库，接口返回掩码，不写日志，不进入导出/上报数据
-- 审计日志：登录、开考/结束/延时、导入名单、改密、重置密码、改分、AI 配置修改、上报
+完整接口清单与请求/响应格式见 [api.md](api.md)。路由位于 `internal/httpapi/server.go`：
 
----
-
-## 10. 兼容性说明（Win10 为主 + 兼容 Win7，Chrome 91 起步）
-
-目标：**一份 exe 同时覆盖 Win10 和 Win7**，不区分版本构建。Win10 是主流环境，Win7 是存量机房兜底，因此所有选型都按 Win7 的能力下限来定。
-
-### 10.1 Windows 10 / Windows 7
-
-- 必须用 **Go 1.20.14** 编译（Win10 上跑 Go 1.20 产物没有问题，Win7 只有 1.20 及以前支持）；依赖库锁定 `go 1.20` 版本
-- 纯 Go 无 CGO：不需要 VC++ 运行库、不需要安装 Python
-- 内嵌 Python 3.8.10 embeddable（Win7 最后支持的大版本），首次启动解压到数据目录
-- 防火墙：首次运行允许入站，或在部署文档给出 `netsh advfirewall` 放行命令
-- 日志与数据库放 `%LOCALAPPDATA%\tzpython\`，避免 Program Files 权限问题
-- 不使用需要较新 Windows API 的特性；不做 Windows 服务（直接运行 exe，窗口最小化即可）
-
-### 10.2 Chrome 91 前端
-
-- Vite 构建目标显式设为 `chrome91`（最低基线；Win10 上的 Chrome 91+ / Edge 均为其超集，无需另做构建）
-- 入口文件最先加载 `src/shared/polyfills.ts`，补齐 TipTap 等依赖使用的 `Object.hasOwn`、`Array.prototype.findLast/findLastIndex/at`、`String.prototype.at`、`toSorted/toReversed/toSpliced/with`、`structuredClone`（Chrome 91 缺失），避免旧版 Chrome 点击富文本编辑器时报错
-- 可用：ES2020、fetch、AbortController、EventSource、CSS Grid/Flex/变量（`structuredClone`、`crypto.randomUUID` 等由 polyfill 或降级处理兜底）
-- 禁用：CSS nesting、`color-mix()`、View Transitions、popover API、subgrid、`Promise.withResolvers` 等 Chrome 91 不支持且未兜底的特性
-- 程序题编辑器：CodeMirror 6（Python 语法高亮、Tab 缩进、暗色主题；不引 Monaco，兼顾功能与老机器性能）
-- 富文本题干：管理台使用 TipTap（Vue 3 + ProseMirror，加粗/斜体/下划线/标题/段落/列表/撤销重做/插图），不引 CDN；学生端用 `v-html` 渲染服务端清洗后的 HTML；图片走本机 `/files/*`
-- 学生端与管理台均为 Vue 3 + Vite；通用控件（输入框、下拉、单选/复选、上传、弹窗、消息提示）使用 Naive UI，布局与页面样式保持轻量；TipTap 与 CodeMirror 编辑器组件按需异步加载，不进入首屏包
+- 学生端 `/api/student/*`：`students`、`login`、`logout`、`exam`、`answers`、`submit`、`status`、`run-code`
+- 管理端 `/api/admin/*`：
+  - 认证：`setup`、`recover`、`login`、`logout`、`me`、`password`、`admins*`
+  - 基础：`info`、`settings`、`settings/backup`、`machine/options`、`clear-data`、`clear-students`
+  - 名单：`classes*`、`rooms*`、`students*`、`students/import`、`students/center*`
+  - 试卷与场次：`exams*`、`exams/import`、`exams/center`、`exams/import-center`、`exams/{id}/fetch-answers`、`exams/{id}/submitted-exam-nos`、`sessions*`
+  - 阅卷与导出：`submissions*`、`submissions/{id}/grade`、`export/submissions.csv|json`
+  - 上报与数据：`report/config`、`report/push`、`report/logs`、`report/directory`、`network/status`、`data/export`、`data/import`
+- 静态资源：`/` 学生端、`/admin` 管理台、`/files/*` 题干图片
 
 ---
 
-## 11. 构建与部署
+## 9. 历史兼容与已移除功能
+
+- **AI 阅卷已移除**：原 `internal/grader`（DeepSeek 客户端）、`internal/service/ai.go`、AI 配置/测试接口、`adopt-ai` 接口与前端 AI 面板均已删除；程序题统一由 OJ 测试用例判分
+- 历史数据库字段保留：`submission_scores.model`、`submission_scores.ai_error`、`status` 中的 `ai_pending`/`ai_suggested` 仅为兼容旧库/旧迁移包：
+  - 导入旧迁移包时 `ai_pending` 转为 `pending_grade`
+  - 汇总逻辑把 `ai_pending` 视为运行中、`ai_suggested` 视为待人工
+- 原 `/admin/ai` 前端路由重定向到 `/admin/report`（「数据中心上报」）
+- 原 `teacher_name` 上报字段已从教师机配置移除；中心仍兼容接收旧版本教师机上报的 `teacher_name`
+
+---
+
+## 10. 构建与兼容
 
 ```bash
-# 1. 准备内嵌 Python（一次性）
-curl -o third_party/python-3.8.10-embed-amd64.zip \
-  https://www.python.org/ftp/python/3.8.10/python-3.8.10-embed-amd64.zip
-
-# 2. 前端构建（需要 Node 18+，仅构建期使用）
-cd web && npm ci && npm run build && cd ..
-
-# 3. 交叉编译教师机 exe（Go 1.20.14；托盘版无控制台窗口）
-GOTOOLCHAIN=go1.20.14 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
-  go build -trimpath -ldflags "-s -w -H=windowsgui" -o dist/tzpython.exe ./cmd/tzpython
-
-# 可选：控制台调试版
-GOTOOLCHAIN=go1.20.14 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
-  go build -trimpath -ldflags "-s -w" -o dist/tzpython-console.exe ./cmd/tzpython
+# 依赖：Bun（构建前端）、Go（支持 GOTOOLCHAIN 自动下载 go1.20.14）
+./build.sh
 ```
 
-- 产物：`dist/tzpython.exe` 及 `dist/台州市中职Python技能测试程序.exe`（约 19 MB，内嵌前端 + Python zip）
-- 部署：拷贝到教师机任意目录双击运行；数据自动写到 `%LOCALAPPDATA%\tzpython\`
-- 备份：管理台一键 `VACUUM INTO` 到指定路径
-- 升级：替换 exe 即可，数据库迁移在启动时自动执行
+- 前端构建目标 `chrome91`，内置少量 polyfill（`Object.hasOwn`、`Array.prototype.findLast/at` 等）
+- 产物：`dist/tzpython.exe` / `dist/台州市中职Python技能测试程序.exe`（Windows amd64 托盘版）、`dist/tzpython-console.exe`（控制台版）、`dist/tzpython-local`（本机测试）
+- Go 1.20.14 + `CGO_ENABLED=0`，纯 Go SQLite，不依赖 VC++ 运行库
+- Win7 实机验证需真实 Windows 环境；本机开发环境为 Linux，已通过接口与业务单元测试
 
 ---
 
-## 12. 里程碑
+## 11. 已知边界与注意事项
 
-| 阶段 | 内容 | 验收 |
-|---|---|---|
-| M1 骨架 | 配置、SQLite、迁移、静态资源嵌入、启动/端口/自动打开浏览器 | exe 在 Win7/Win10 可启动，打开管理台 |
-| M2 名单与登录 | 导入 CSV/JSON、管理员登录、学生登录（姓名+准考证号）/会话/限速 | 学生登录成功 |
-| M3 试卷与考试 | 试卷 CRUD（富文本题干 + 图片上传）、开考/结束/延时、学生答题页、草稿自动保存、倒计时、唯一提交（二次确认）、客观题判分 | 完整走通一场考试并导出 CSV |
-| M4 程序题 | 内嵌 Python 解压、代码编辑器、异步运行队列、运行失败 0 分、人工阅卷 | 程序题跑通运行+人工评分 |
-| M5 DeepSeek 与上报 | 教师机直连 DeepSeek AI 阅卷（Key 配置/测试/确认采纳/失败转人工）、HTTP 推送队列、重试、导出 JSON/CSV | 填 Key 后 AI 返回分数可采纳；外部 mock 服务收到数据 |
-| M6 完善 | 阅卷页体验、导出、日志、备份、README 部署手册、Win7 实机验证 | Win7 实机完成一场模拟考试 |
-
-> 进度：M1–M5 已实现，本机 Linux 端到端测试通过；Win7 实机验证待在真实 Windows 环境完成。
+1. 场次自动结束任务每 2 秒执行，到点后 `sessionState` 即使尚未落库也会返回 ended；学生端到点后的提交会被拒绝（`graceSeconds=30` 实际无法放宽到点后提交）。
+2. 中心来源试卷未取回答案前，客观题按无答案判 0 分；上报前必须 `answers_ready=1`。纯免上报码模式无令牌，无法取答案。
+3. 同步兼容更新会重置 `answers_ready=0`；若全部场次已结束不会自动重取，需要手动获取。
+4. 程序题黑名单为正则匹配，注释/字符串中出现 `open(`、`os.`、`import os` 等也会被判失败。
+5. `clear-students` 会删除其他机房并清空全部场次考生名单，但保留场次本身与提交成绩。
+6. 上报仅手动触发；`PushNow` 不受开关限制，只检查上报地址是否配置。

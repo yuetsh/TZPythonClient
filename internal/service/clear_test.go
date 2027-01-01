@@ -37,7 +37,6 @@ func TestClearAllData(t *testing.T) {
 		`INSERT INTO admins(username,password_hash,must_change) VALUES('admin','x',0)`,
 		`INSERT INTO settings(key,value) VALUES('room_id','r1')`,
 		`INSERT INTO settings(key,value) VALUES('school','测试学校')`,
-		`INSERT INTO settings(key,value) VALUES('ai_config','{"enabled":true}')`,
 		`INSERT INTO settings(key,value) VALUES('report_config','{"enabled":true}')`,
 	}
 	for _, q := range stmts {
@@ -72,13 +71,12 @@ func TestClearAllData(t *testing.T) {
 	if admins != 1 || adminSess != 1 {
 		t.Fatalf("admin data should be kept: admins=%d adminSessions=%d", admins, adminSess)
 	}
-	var roomSetting, schoolSetting, aiSetting, reportSetting int
+	var roomSetting, schoolSetting, reportSetting int
 	_ = db.QueryRow(`SELECT COUNT(*) FROM settings WHERE key='room_id'`).Scan(&roomSetting)
 	_ = db.QueryRow(`SELECT COUNT(*) FROM settings WHERE key='school'`).Scan(&schoolSetting)
-	_ = db.QueryRow(`SELECT COUNT(*) FROM settings WHERE key='ai_config'`).Scan(&aiSetting)
 	_ = db.QueryRow(`SELECT COUNT(*) FROM settings WHERE key='report_config'`).Scan(&reportSetting)
-	if roomSetting != 0 || schoolSetting != 0 || aiSetting != 1 || reportSetting != 1 {
-		t.Fatalf("settings unexpected: room=%d school=%d ai=%d report=%d", roomSetting, schoolSetting, aiSetting, reportSetting)
+	if roomSetting != 0 || schoolSetting != 0 || reportSetting != 1 {
+		t.Fatalf("settings unexpected: room=%d school=%d report=%d", roomSetting, schoolSetting, reportSetting)
 	}
 	if _, err := os.Stat(uploadPath); !os.IsNotExist(err) {
 		t.Fatalf("upload file not removed: %v", err)

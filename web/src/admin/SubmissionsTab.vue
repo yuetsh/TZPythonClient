@@ -173,26 +173,16 @@
             </template>
             <div v-else-if="scoreOf(q.id) && scoreOf(q.id).status === 'pending_run'" class="alert info" style="margin-top: 10px">排队运行中，稍后自动刷新…</div>
 
-            <div v-if="scoreOf(q.id) && scoreOf(q.id).comment && scoreOf(q.id).source !== 'ai'" class="alert info" style="margin-top: 10px">{{ scoreOf(q.id).comment }}</div>
-
-            <!-- AI 信息 -->
-            <div v-if="scoreOf(q.id) && scoreOf(q.id).ai_error" class="alert error" style="margin-top: 10px">AI 阅卷失败：{{ scoreOf(q.id).ai_error }}（已转人工阅卷）</div>
-            <div v-if="scoreOf(q.id) && scoreOf(q.id).status === 'ai_pending'" class="alert info" style="margin-top: 10px">AI 正在阅卷，稍后自动刷新…</div>
-            <div v-if="scoreOf(q.id) && scoreOf(q.id).source === 'ai' && scoreOf(q.id).comment" class="alert ok" style="margin-top: 10px">
-              AI 评语：{{ scoreOf(q.id).comment }} <span class="muted" style="font-size: 12px">（模型 {{ scoreOf(q.id).model }}）</span>
-            </div>
-            <div v-if="scoreOf(q.id) && scoreOf(q.id).status === 'ai_suggested'" class="row" style="margin-top: 10px">
-              <n-button size="small" type="primary" :disabled="grading === q.id" @click="adoptAI(q.id)">采纳 AI 评分（{{ scoreOf(q.id).score }} 分）</n-button>
-            </div>
+            <div v-if="scoreOf(q.id) && scoreOf(q.id).comment" class="alert info" style="margin-top: 10px">{{ scoreOf(q.id).comment }}</div>
 
             <!-- 人工评分 -->
-            <div v-if="scoreOf(q.id) && ['pending_grade', 'ai_suggested', 'graded', 'ai_pending'].includes(scoreOf(q.id).status)" class="grade-form">
+            <div v-if="scoreOf(q.id) && ['pending_grade', 'graded'].includes(scoreOf(q.id).status)" class="grade-form">
               <div class="row">
                 <span class="muted" style="font-size: 13px">人工评分：</span>
                 <n-input-number :value="gradeInputs[q.id].score" :min="0" :max="q.score" :step="0.5" style="width: 110px" placeholder="分数" @update:value="(v: number | null) => setGradeScore(q.id, v)" />
                 <span class="muted">/ {{ q.score }} 分</span>
                 <n-input :value="gradeInputs[q.id].comment" placeholder="评语（可选）" style="flex: 1; min-width: 180px" @update:value="(v: string) => setGradeComment(q.id, v)" />
-                <n-button size="small" type="primary" :loading="grading === q.id" :disabled="grading === q.id || scoreOf(q.id).status === 'ai_pending'" @click="submitGrade(q, q.id)">
+                <n-button size="small" type="primary" :loading="grading === q.id" :disabled="grading === q.id" @click="submitGrade(q, q.id)">
                   {{ grading === q.id ? '保存中…' : '保存评分' }}
                 </n-button>
               </div>
@@ -321,13 +311,10 @@ function scoreStatusLabel(sc: any) {
   if (sc.status === 'pending_run') return '排队运行中'
   if (sc.status === 'run_fail') return '运行未通过'
   if (sc.status === 'pending_grade') return '待阅卷'
-  if (sc.status === 'ai_pending') return 'AI 阅卷中'
-  if (sc.status === 'ai_suggested') return 'AI 已评分（待确认）'
   if (sc.status === 'graded') {
     if (sc.source === 'run_ok') return '运行通过（满分）'
     if (sc.source === 'run_partial') return '部分通过'
     if (sc.source === 'run_fail') return '运行未通过'
-    if (sc.source === 'ai') return '已评分（AI）'
     if (sc.source === 'human') return '已评分（人工）'
     return '已评分'
   }
@@ -341,7 +328,6 @@ function scoreBadge(sc: any) {
     return 'ok'
   }
   if (sc.status === 'run_fail') return 'err'
-  if (sc.status === 'ai_suggested') return 'info'
   return 'warn'
 }
 function runStatusLabel(s: string) {
@@ -506,7 +492,7 @@ function applyDetail(d: any) {
 function scheduleDetailRefresh() {
   clearTimeout(detailTimer)
   const scores = selected.value?.scores || []
-  const pending = scores.some((s: any) => s.status === 'pending_run' || s.status === 'ai_pending')
+  const pending = scores.some((s: any) => s.status === 'pending_run')
   if (pending && selected.value) {
     detailTimer = setTimeout(async () => {
       if (!selected.value) return
@@ -575,18 +561,6 @@ async function submitGrade(qq: any, qid: string) {
   }
 }
 
-async function adoptAI(qid: string) {
-  grading.value = qid
-  try {
-    const d = await adminApi<any>('POST', `/api/admin/submissions/${selected.value.id}/adopt-ai`, { question_id: qid })
-    dirty.delete(qid)
-    applyDetail(d)
-  } catch (e: any) {
-    fb.error(e.message || '采纳失败')
-  } finally {
-    grading.value = ''
-  }
-}
 
 function onStatusFilterChange(val: string) {
   statusFilter.value = val || ''

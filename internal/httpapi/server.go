@@ -127,16 +127,11 @@ func (s *Server) routes() {
 			r.Get("/submissions", s.adminListSubmissions)
 			r.Get("/submissions/{id}", s.adminGetSubmission)
 			r.Post("/submissions/{id}/grade", s.adminManualGrade)
-			r.Post("/submissions/{id}/adopt-ai", s.adminAdoptAI)
 
 			r.Get("/export/submissions.csv", s.adminExportCSV)
 			r.Get("/export/submissions.json", s.adminExportJSON)
 			r.Get("/data/export", s.adminExportData)
 			r.Post("/data/import", s.adminImportData)
-
-			r.Get("/ai/config", s.adminGetAIConfig)
-			r.Post("/ai/config", s.adminSaveAIConfig)
-			r.Post("/ai/test", s.adminTestAI)
 
 			r.Get("/report/config", s.adminGetReportConfig)
 			r.Post("/report/config", s.adminSaveReportConfig)

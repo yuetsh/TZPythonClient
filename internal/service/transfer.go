@@ -40,9 +40,9 @@ var transferTableOrder = []string{
 	"audit_logs",
 }
 
-// 迁移的设置项：学校机房身份 + AI 配置（含 Key）+ 上报配置（含地址/令牌）。
+// 迁移的设置项：学校机房身份 + 上报配置（含地址/令牌）。
 // 不迁移 python_path（与具体电脑相关）、管理员账号与登录会话。
-var transferSettingKeys = []string{settingSchool, settingRoomID, settingAI, settingReport}
+var transferSettingKeys = []string{settingSchool, settingRoomID, settingReport}
 
 type transferTable struct {
 	Columns []string            `json:"columns"`
@@ -292,7 +292,7 @@ func targetTableColumns(q sqlQuerier, table string) ([]string, error) {
 	return cols, rows.Err()
 }
 
-// ImportAllData 导入整机数据迁移包：覆盖本机全部业务数据与 AI/上报/学校机房配置，
+// ImportAllData 导入整机数据迁移包：覆盖本机全部业务数据与上报/学校机房配置，
 // 保留本机管理员账号、管理员会话与 Python 路径。导入后自动重新入队待运行的程序题。
 func (s *Service) ImportAllData(zipData []byte, actor string) (TransferImportResult, error) {
 	if len(zipData) == 0 {
@@ -517,7 +517,7 @@ func (s *Service) ImportAllData(zipData []byte, actor string) (TransferImportRes
 		}
 	}
 
-	// 覆盖学校机房 / AI / 上报配置（不存在则清空，保持与源数据一致）。
+	// 覆盖学校机房 / 上报配置（不存在则清空，保持与源数据一致）。
 	ph := make([]string, len(transferSettingKeys))
 	arr := make([]any, len(transferSettingKeys))
 	for i, k := range transferSettingKeys {
@@ -536,7 +536,7 @@ func (s *Service) ImportAllData(zipData []byte, actor string) (TransferImportRes
 		}
 	}
 
-	// 导入时残留的 AI 处理中状态改为待人工阅卷，避免卡住。
+	// 兼容旧版本迁移包：残留的 AI 处理中状态改为待人工阅卷，避免卡住。
 	aiPendingRows, err := tx.Query(`SELECT DISTINCT submission_id FROM submission_scores WHERE status='ai_pending'`)
 	if err != nil {
 		return TransferImportResult{}, err

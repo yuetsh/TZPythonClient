@@ -14,7 +14,6 @@ import (
 )
 
 const (
-	settingAI         = "ai_config"
 	settingReport     = "report_config"
 	settingRoomID     = "room_id"
 	settingSchool     = "school"
@@ -46,7 +45,6 @@ type Service struct {
 
 	mu       sync.Mutex // 保护考试状态与提交相关的读-改-写
 	runCh    chan runJob
-	aiCh     chan aiJob
 	runSem   chan struct{} // 学生试运行并发限制
 	stopCh   chan struct{}
 	stopOnce sync.Once
@@ -67,7 +65,6 @@ func New(db *sql.DB, dataDir, version string, logf func(string, ...any)) *Servic
 		version: version,
 		logf:    logf,
 		runCh:   make(chan runJob, 512),
-		aiCh:    make(chan aiJob, 512),
 		runSem:  make(chan struct{}, 8),
 		stopCh:  make(chan struct{}),
 	}
@@ -101,13 +98,11 @@ func (s *Service) PythonPath() (string, error) {
 	return s.pyPath, s.pyErr
 }
 
-// Start 启动后台 worker：程序运行队列、AI 阅卷队列、考试超时检查。
+// Start 启动后台 worker：程序运行队列与考试超时检查。
 func (s *Service) Start() {
-	s.wg.Add(5)
+	s.wg.Add(3)
 	go s.runWorker()
 	go s.recoverPendingRuns()
-	go s.aiWorker()
-	go s.aiWorker()
 	go s.tickLoop()
 }
 

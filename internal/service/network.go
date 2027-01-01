@@ -2,7 +2,6 @@ package service
 
 import (
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -41,8 +40,8 @@ func probeURL(client *http.Client, t NetworkTarget) NetworkTarget {
 	return t
 }
 
-// CheckNetwork 检测能否访问外网：探测数据中心健康接口与 AI 服务地址。
-// 任一目标返回 HTTP 响应即视为外网连通。
+// CheckNetwork 检测能否访问外网：探测数据中心健康接口。
+// 返回 HTTP 响应即视为外网连通。
 func (s *Service) CheckNetwork() NetworkStatus {
 	centerBase := ""
 	if cfg := s.GetReportConfig(); strings.TrimSpace(cfg.URL) != "" {
@@ -55,13 +54,8 @@ func (s *Service) CheckNetwork() NetworkStatus {
 			centerBase = base
 		}
 	}
-	aiBase := strings.TrimRight(strings.TrimSpace(s.getAIConfig().BaseURL), "/")
-	if _, err := url.ParseRequestURI(aiBase); err != nil || aiBase == "" {
-		aiBase = "https://api.deepseek.com"
-	}
 	targets := []NetworkTarget{
 		{Name: "数据中心", URL: centerBase + "/api/health"},
-		{Name: "DeepSeek", URL: aiBase + "/models"},
 	}
 	client := &http.Client{Timeout: 5 * time.Second}
 	var wg sync.WaitGroup

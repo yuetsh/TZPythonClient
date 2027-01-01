@@ -232,10 +232,10 @@ func (s *Service) recomputeLocked(subID int64, paper *model.Paper) string {
 			case "pending_run":
 				hasPendingRun = true
 				hasUnfinalized = true
-			case "ai_pending":
+			case "ai_pending": // 兼容历史数据
 				hasAIPending = true
 				hasUnfinalized = true
-			default: // pending_grade / ai_suggested
+			default: // pending_grade / ai_suggested（兼容历史数据）
 				hasUnfinalized = true
 			}
 		} else if r.status == "pending_run" {
@@ -318,26 +318,5 @@ func (s *Service) ManualGrade(subID int64, in GradeInput, actor string) error {
 	}
 	s.recomputeLocked(subID, paper)
 	s.Audit(actor, "manual_grade", fmt.Sprintf("sub=%d q=%s score=%g", subID, in.QuestionID, in.Score))
-	return nil
-}
-
-// AdoptAI 教师采纳 AI 评分建议。
-func (s *Service) AdoptAI(subID int64, questionID, actor string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, _, paper, err := s.loadSubmissionPaperLocked(subID)
-	if err != nil {
-		return err
-	}
-	res, err := s.db.Exec(`UPDATE submission_scores SET status='graded', updated_at=? WHERE submission_id=? AND question_id=? AND status='ai_suggested'`,
-		nowStr(), subID, questionID)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return errors.New("没有待确认的 AI 评分")
-	}
-	s.recomputeLocked(subID, paper)
-	s.Audit(actor, "adopt_ai", fmt.Sprintf("sub=%d q=%s", subID, questionID))
 	return nil
 }

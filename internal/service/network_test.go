@@ -26,14 +26,11 @@ func TestCheckNetwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := New(db, dir, "test", nil)
-	if err := svc.SaveAIConfig(AIInput{Enabled: true, APIKey: "k", BaseURL: srv.URL}, "admin"); err != nil {
-		t.Fatal(err)
-	}
 	if err := svc.SaveReportConfig(ReportConfig{URL: srv.URL + "/api/report", School: "s", RoomName: "r"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	st := svc.CheckNetwork()
-	if !st.Online || len(st.Targets) != 2 {
+	if !st.Online || len(st.Targets) != 1 {
 		t.Fatalf("status = %+v", st)
 	}
 	for _, tg := range st.Targets {

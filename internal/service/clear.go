@@ -34,7 +34,7 @@ func deleteCount(tx *sql.Tx, query string) (int64, error) {
 
 // ClearAllData 删除所有业务数据：班级、机房、学生、试卷、提交/成绩/运行记录、
 // 上传图片、上报日志、学生会话与登录失败记录，并重置「本机学校 / 本机房」设置。
-// 保留管理员账号、管理员会话、AI 配置、上报配置、Python 路径与审计日志。
+// 保留管理员账号、管理员会话、上报配置、Python 路径与审计日志。
 func (s *Service) ClearAllData() (ClearResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -112,7 +112,7 @@ type ClearStudentDataResult struct {
 
 // ClearStudentData 清空学生名单及其基础数据：学生、班级、除本机机房外的机房、学生会话与学生会话登录失败记录。
 // 保留本机设置的机房（否则顶部学校/机房会变成未设置）、试卷、提交与成绩、上传图片、上报日志、
-// 管理员账号与本机/上报/AI 设置。
+// 管理员账号与本机/上报设置。
 func (s *Service) ClearStudentData() (ClearStudentDataResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

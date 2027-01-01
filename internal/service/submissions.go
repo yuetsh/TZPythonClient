@@ -21,7 +21,7 @@ type ScoreRow struct {
 	Source     string   `json:"source"`
 	Comment    string   `json:"comment"`
 	Model      string   `json:"model"`
-	AIError    string   `json:"ai_error"`
+	AIError    string   `json:"ai_error"` // 兼容旧库字段，AI 阅卷已移除
 	RunStatus  string   `json:"run_status"`
 	UpdatedAt  string   `json:"updated_at"`
 }

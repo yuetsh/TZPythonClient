@@ -210,7 +210,7 @@ func (s *Service) finishProgramRun(job runJob, q model.Question, paper *model.Pa
 		stdout=excluded.stdout, stderr=excluded.stderr, duration_ms=excluded.duration_ms, ran_at=excluded.ran_at`,
 		job.SubmissionID, job.QuestionID, out.RunStatus, out.ExitCode, out.Stdout, out.Stderr, out.DurationMS, now)
 
-	_, _ = s.db.Exec(`UPDATE submission_scores SET status='graded', score=?, source=?, run_status=?, comment=?, ai_error='', updated_at=?
+	_, _ = s.db.Exec(`UPDATE submission_scores SET status='graded', score=?, source=?, run_status=?, comment=?, updated_at=?
 		WHERE submission_id=? AND question_id=?`, out.Score, out.Source, out.RunStatus, out.Comment, now, job.SubmissionID, job.QuestionID)
 	s.recomputeLocked(job.SubmissionID, paper)
 }
@@ -226,7 +226,7 @@ func (s *Service) finishBlankRun(job runJob, q model.Question, paper *model.Pape
 	if err := s.db.QueryRow(`SELECT status FROM submission_scores WHERE submission_id=? AND question_id=?`, job.SubmissionID, job.QuestionID).Scan(&st); err != nil || st != "pending_run" {
 		return
 	}
-	_, _ = s.db.Exec(`UPDATE submission_scores SET score=?, status='auto', source=?, comment=?, run_status='', ai_error='', updated_at=?
+	_, _ = s.db.Exec(`UPDATE submission_scores SET score=?, status='auto', source=?, comment=?, run_status='', updated_at=?
 		WHERE submission_id=? AND question_id=?`, score, source, comment, nowStr(), job.SubmissionID, job.QuestionID)
 	s.recomputeLocked(job.SubmissionID, paper)
 }

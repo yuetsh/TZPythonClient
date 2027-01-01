@@ -596,7 +596,15 @@ function hasCenterUpdate(p: any) {
 
 async function pullCenterPaper(p: any) {
   if (centerModal.pullingId) return
-  const existed = !!localExamFor(p)
+  const local = localExamFor(p)
+  const existed = !!local
+  if (local && local.status === 'running') {
+    const ok = await fb.confirm(
+      `试卷「${local.title}」当前正在考试中，同步后会立即把数据中心的最新内容推送给正在作答的学生（约 5 秒内自动刷新题目，已作答内容不受影响；若结构发生变化将被拒绝）。\n\n确认仍要同步这份试卷吗？`,
+      '考试进行中，确认同步试卷？',
+    )
+    if (!ok) return
+  }
   centerModal.pullingId = p.id
   try {
     const saved = await adminApi<any>('POST', '/api/admin/exams/import-center', { id: p.id })

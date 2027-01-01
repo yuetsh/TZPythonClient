@@ -343,7 +343,7 @@
       </div>
       <div class="row" style="margin-bottom: 8px; flex-wrap: wrap">
         <n-input v-model:value="sessionFilter.q" placeholder="搜索姓名 / 准考证号" clearable style="width: 190px" />
-        <n-select v-model:value="sessionFilter.class_id" :options="classFilterOptions" style="width: 150px" />
+        <n-select v-model:value="sessionFilter.class_ids" multiple collapse-tags clearable :options="sessionClassFilterOptions" placeholder="全部班级" style="width: 220px" />
         <span style="flex: 1"></span>
         <n-button size="small" @click="selectAllFilteredStudents">全选当前筛选未提交</n-button>
         <n-button size="small" @click="sessionModal.student_exam_nos = []">清空已选</n-button>
@@ -424,7 +424,7 @@ const sessionModal = reactive<any>({
   name: '', room_id: '', startDate: null as number | null, startTime: '', student_exam_nos: [] as string[],
   extraStudents: [] as any[],
 })
-const sessionFilter = reactive({ q: '', school: '', class_id: '' })
+const sessionFilter = reactive({ q: '', school: '', class_ids: [] as string[] })
 const machineSchool = ref('')
 const sessionStartAt = computed(() => {
   if (!sessionModal.startDate || !sessionModal.startTime) return 0
@@ -441,10 +441,6 @@ const sessionEndAt = computed(() => {
 })
 const sessionEndText = computed(() => (sessionEndAt.value ? fmtShort(new Date(sessionEndAt.value).toISOString()) : '请先选择开始时间'))
 
-const classFilterOptions = computed(() => [
-  { label: '全部班级', value: '' },
-  ...sessionClassFilterOptions.value,
-])
 const schoolScopedStudents = computed(() =>
   sessionFilter.school ? students.value.filter((st) => (st.school || '').trim() === sessionFilter.school) : students.value,
 )
@@ -460,7 +456,7 @@ const filteredSessionStudents = computed(() => {
   return schoolScopedStudents.value.filter((st) => {
     // 只显示启用学生；被禁用的学生若已在名单中则保留显示，便于取消勾选
     if (st.status !== 'active' && !selected.has(st.exam_no)) return false
-    if (sessionFilter.class_id && st.class_id !== sessionFilter.class_id) return false
+    if (sessionFilter.class_ids.length && !sessionFilter.class_ids.includes(st.class_id)) return false
     if (q) {
       const hay = `${st.name || ''} ${st.exam_no || ''}`.toLowerCase()
       if (!hay.includes(q)) return false
@@ -871,7 +867,7 @@ async function loadSubmittedExamNos(examID: string) {
 async function openSessionModal(exam: any, sess?: any) {
   sessionFilter.q = ''
   sessionFilter.school = defaultSessionSchool()
-  sessionFilter.class_id = ''
+  sessionFilter.class_ids = []
   if (sess) {
     try {
       const full = await adminApi<any>('GET', `/api/admin/sessions/${sess.id}`)

@@ -1253,17 +1253,18 @@ async function extendSession(ss: any) {
   fb.dialog.create({
     title: `延时“${ss.name}”`,
     content: () =>
-      h('div', { style: 'display: flex; align-items: center; gap: 8px; margin-top: 12px' }, [
-        h('span', null, '延长'),
+      h('div', { style: 'display: flex; align-items: center; gap: 8px; margin-top: 12px; white-space: nowrap' }, [
+        h('span', { style: 'flex: none' }, '延长'),
         h(NInputNumber, {
           value: n.value,
           min: 1,
           max: 600,
+          style: 'width: 150px',
           'onUpdate:value': (v: number | null) => {
             n.value = v || 0
           },
         }),
-        h('span', null, '分钟'),
+        h('span', { style: 'flex: none' }, '分钟'),
       ]),
     positiveText: '确定',
     negativeText: '取消',

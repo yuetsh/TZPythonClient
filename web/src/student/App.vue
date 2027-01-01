@@ -168,7 +168,7 @@
               <div v-else class="blanks">
                 <div v-for="(_, bi) in q.blank_count" :key="bi" class="blank-row">
                   <span class="blank-label">第 {{ bi + 1 }} 空</span>
-                  <n-input v-model:value="answers[q.id].blanks[bi]" :placeholder="`请输入第 ${bi + 1} 空的答案`" style="font-family: Consolas, 'Courier New', monospace; font-size: 16px" />
+                  <n-input v-model:value="answers[q.id].blanks[bi]" :placeholder="`请输入第 ${bi + 1} 空的答案`" style="font-family: Consolas, 'Courier New', monospace; font-size: 18px" />
                 </div>
               </div>
             </div>
@@ -823,7 +823,7 @@ onBeforeUnmount(() => {
 .q-stem { word-break: break-word; margin-bottom: 12px; font-size: 17px; line-height: 1.75; }
 .q-stem p { margin: .4em 0; }
 .q-stem img { max-width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--line); }
-.q-stem pre { background: #f8fafc; padding: 10px 12px; border-radius: 8px; overflow-x: auto; font-family: Consolas, "Courier New", monospace; font-size: 17px; line-height: 1.7; }
+.q-stem pre { background: #f8fafc; padding: 10px 12px; border-radius: 8px; overflow-x: auto; font-family: Consolas, "Courier New", monospace; font-size: 18px; line-height: 1.7; }
 .q-stem pre code { font-family: inherit; font-size: inherit; background: none; padding: 0; color: inherit; white-space: inherit; }
 .q-stem .tok-kw, .code-template .tok-kw { color: #7c3aed; }
 .q-stem .tok-str, .code-template .tok-str { color: #15803d; }
@@ -849,11 +849,11 @@ onBeforeUnmount(() => {
 .blank-row { display: flex; align-items: center; gap: 10px; }
 .blank-label { flex: none; font-size: 13px; color: var(--muted); width: 52px; }
 
-.code-template { padding: 12px 14px; background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; font-family: Consolas, "Courier New", monospace; font-size: 17px; line-height: 1.85; white-space: pre-wrap; word-break: break-word; overflow-x: auto; }
-.blank-input { font-family: inherit; font-size: 17px; padding: 1px 6px; border: 1px solid #93c5fd; border-radius: 4px; background: #fff; color: #1d4ed8; outline: none; min-width: 4ch; vertical-align: baseline; box-sizing: content-box; }
+.code-template { padding: 12px 14px; background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; font-family: Consolas, "Courier New", monospace; font-size: 19px; line-height: 1.85; white-space: pre-wrap; word-break: break-word; overflow-x: auto; }
+.blank-input { font-family: inherit; font-size: 19px; padding: 1px 6px; border: 1px solid #93c5fd; border-radius: 4px; background: #fff; color: #1d4ed8; outline: none; min-width: 4ch; vertical-align: baseline; box-sizing: content-box; }
 .blank-input:focus { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(37, 99, 235, .15); }
 .blank-input.filled { background: #eff6ff; }
-.blank-input::placeholder { color: #94a3b8; font-size: 12px; }
+.blank-input::placeholder { color: #94a3b8; font-size: 14px; }
 .blank-tip { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
 
 .program .prog-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; font-size: 13px; color: #475569; flex-wrap: wrap; }
@@ -881,8 +881,8 @@ onBeforeUnmount(() => {
   .q-stem pre { max-width: 100%; }
   .opts.row .opt { min-width: 0; flex: 1 1 100%; }
   .opt { padding: 9px 10px; }
-  .code-template { padding: 10px; font-size: 16px; line-height: 1.75; }
-  .q-stem pre { font-size: 16px; }
+  .code-template { padding: 10px; font-size: 17px; line-height: 1.75; }
+  .q-stem pre { font-size: 17px; }
   .blank-row { flex-direction: column; align-items: stretch; gap: 4px; }
   .blank-label { width: auto; }
   .login-wrap { padding: 14px; }

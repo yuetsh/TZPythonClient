@@ -6,7 +6,7 @@
       :extensions="extensions"
       :indent-with-tab="true"
       :tab-size="4"
-      :style="{ height, fontSize: '17px' }"
+      :style="{ height, fontSize: '19px' }"
     />
   </div>
 </template>

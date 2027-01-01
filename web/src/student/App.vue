@@ -164,7 +164,7 @@
 
             <!-- 代码填空 -->
             <div v-else-if="q.type === 'blank'" class="code-blanks">
-              <div v-if="q.code_template" class="code-template"><template v-for="(seg, si) in codeSegments(q)" :key="si"><span v-if="'text' in seg">{{ seg.text }}</span><input v-else class="blank-input" :class="{ filled: !!(answers[q.id].blanks[seg.blank] || '').trim() }" :style="{ width: Math.max(4, (answers[q.id].blanks[seg.blank] || '').length + 1) + 'ch' }" v-model="answers[q.id].blanks[seg.blank]" :placeholder="`第${seg.blank + 1}空`" spellcheck="false" autocomplete="off" autocapitalize="off" /></template></div>
+              <div v-if="q.code_template" class="code-template"><template v-for="(seg, si) in codeSegments(q)" :key="si"><span v-if="'text' in seg" v-html="highlightPython(seg.text)"></span><input v-else class="blank-input" :class="{ filled: !!(answers[q.id].blanks[seg.blank] || '').trim() }" :style="{ width: Math.max(4, (answers[q.id].blanks[seg.blank] || '').length + 1) + 'ch' }" v-model="answers[q.id].blanks[seg.blank]" :placeholder="`第${seg.blank + 1}空`" spellcheck="false" autocomplete="off" autocapitalize="off" /></template></div>
               <div v-else class="blanks">
                 <div v-for="(_, bi) in q.blank_count" :key="bi" class="blank-row">
                   <span class="blank-label">第 {{ bi + 1 }} 空</span>
@@ -239,7 +239,7 @@
 <script setup lang="ts">
 import { h, reactive, ref, computed, onMounted, onBeforeUnmount, watch, nextTick, defineAsyncComponent } from 'vue'
 import { api, ApiError, fmtDateTime } from '../shared/api'
-import { highlightStemHtml } from '../shared/highlight'
+import { highlightPython, highlightStemHtml } from '../shared/highlight'
 import { useFeedback } from '../shared/feedback'
 const CodeEditor = defineAsyncComponent(() => import('../shared/CodeEditor.vue'))
 
@@ -825,14 +825,14 @@ onBeforeUnmount(() => {
 .q-stem img { max-width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--line); }
 .q-stem pre { background: #f8fafc; padding: 10px; border-radius: 8px; overflow-x: auto; font-family: Consolas, "Courier New", monospace; line-height: 1.65; }
 .q-stem pre code { font-family: inherit; font-size: inherit; background: none; padding: 0; color: inherit; white-space: inherit; }
-.q-stem .tok-kw { color: #7c3aed; }
-.q-stem .tok-str { color: #15803d; }
-.q-stem .tok-com { color: #64748b; font-style: italic; }
-.q-stem .tok-num { color: #b91c1c; }
-.q-stem .tok-def { color: #b45309; font-weight: 600; }
-.q-stem .tok-fn { color: #1d4ed8; }
-.q-stem .tok-bi { color: #0f766e; }
-.q-stem .tok-op { color: #475569; }
+.q-stem .tok-kw, .code-template .tok-kw { color: #7c3aed; }
+.q-stem .tok-str, .code-template .tok-str { color: #15803d; }
+.q-stem .tok-com, .code-template .tok-com { color: #64748b; font-style: italic; }
+.q-stem .tok-num, .code-template .tok-num { color: #b91c1c; }
+.q-stem .tok-def, .code-template .tok-def { color: #b45309; font-weight: 600; }
+.q-stem .tok-fn, .code-template .tok-fn { color: #1d4ed8; }
+.q-stem .tok-bi, .code-template .tok-bi { color: #0f766e; }
+.q-stem .tok-op, .code-template .tok-op { color: #475569; }
 .q-stem table { width: auto; }
 
 .opts { display: flex; flex-direction: column; gap: 8px; }

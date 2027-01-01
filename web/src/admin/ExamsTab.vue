@@ -80,7 +80,8 @@
                 <td>{{ ss.submitted_count }} / {{ ss.submission_count }}</td>
                 <td>
                   <div class="actions">
-                    <n-button v-if="ss.status === 'scheduled'" size="small" @click="openSessionModal(null, ss)">编辑</n-button>
+                    <n-button v-if="ss.status === 'scheduled'" size="small" @click="openSessionSettings(ss)">编辑场次</n-button>
+                    <n-button v-if="ss.status === 'scheduled'" size="small" @click="openSessionStudents(ss)">考生名单</n-button>
                     <n-button v-if="ss.status === 'running'" size="small" @click="extendSession(ss)">延时</n-button>
                     <n-button v-if="ss.status !== 'ended'" size="small" type="error" secondary @click="endSession(ss)">结束</n-button>
                     <n-button v-if="ss.status !== 'running' && ss.submission_count === 0" size="small" type="error" secondary @click="deleteSession(ss)">删除</n-button>
@@ -302,8 +303,14 @@
       </div>
     </n-modal>
 
-    <!-- 新建 / 编辑场次 -->
-    <n-modal v-model:show="sessionModal.show" preset="card" :title="sessionModal.id ? '编辑场次' : `安排场次：${sessionModal.examTitle}`" :mask-closable="false" style="max-width: 720px; width: calc(100% - 32px)">
+    <!-- 新建场次 / 编辑场次信息 / 编辑考生名单 -->
+    <n-modal v-model:show="sessionModal.show" preset="card" :title="sessionModalTitle" :mask-closable="false" style="max-width: 720px; width: calc(100% - 32px)">
+      <div v-if="sessionMode === 'students'" class="preview-info" style="margin-bottom: 12px">
+        <div><span class="muted">试卷：</span><strong>{{ sessionModal.examTitle }}</strong></div>
+        <div><span class="muted">场次：</span>{{ sessionModal.name || '—' }}</div>
+        <div><span class="muted">时间：</span>{{ sessionTimeRangeText }}</div>
+      </div>
+      <template v-if="sessionMode !== 'students'">
       <div class="start-row">
         <label>场次名称</label>
         <n-input v-model:value="sessionModal.name" placeholder="如：上午第一场（留空自动命名）" :maxlength="60" />
@@ -338,6 +345,8 @@
         <label>结束时间</label>
         <span>{{ sessionEndText }}</span>
       </div>
+      </template>
+      <template v-if="sessionMode !== 'settings'">
       <div class="muted" style="margin: 4px 0 10px">
         考生名单（已选 <strong>{{ sessionModal.student_exam_nos.length }}</strong> 人）：只有名单内的学生能看到并参加本场考试；已提交过本试卷的考生标记“已提交”，默认不选中，如需补考可手动勾选
       </div>
@@ -369,14 +378,16 @@
           <div v-if="extraSessionStudents.length === 0 && filteredSessionStudents.length === 0" class="muted" style="padding: 12px">没有符合条件的学生</div>
         </n-checkbox-group>
       </div>
+      </template>
       <div class="row" style="justify-content: flex-end; margin-top: 16px">
         <n-button @click="sessionModal.show = false">取消</n-button>
-        <n-button type="primary" @click="requestSaveSession">{{ sessionModal.id ? '下一步：预览考生' : '下一步：预览本场考生' }}</n-button>
+        <n-button v-if="sessionMode === 'settings'" type="primary" :loading="sessionModal.saving" :disabled="sessionModal.saving" @click="saveSessionSettings">{{ sessionModal.saving ? '保存中…' : '保存' }}</n-button>
+        <n-button v-else type="primary" @click="requestSaveSession">{{ sessionMode === 'students' ? '下一步：预览考生' : '下一步：预览本场考生' }}</n-button>
       </div>
     </n-modal>
 
     <!-- 创建/保存前预览本场考生 -->
-    <n-modal v-model:show="sessionPreview.show" preset="card" :title="sessionModal.id ? '确认保存场次' : '确认创建并开考'" :mask-closable="!sessionModal.saving" style="max-width: 780px; width: calc(100% - 32px)">
+    <n-modal v-model:show="sessionPreview.show" preset="card" :title="sessionMode === 'students' ? '确认保存考生名单' : '确认创建并开考'" :mask-closable="!sessionModal.saving" style="max-width: 780px; width: calc(100% - 32px)">
       <div class="preview-info">
         <div><span class="muted">试卷：</span><strong>{{ sessionModal.examTitle }}</strong></div>
         <div><span class="muted">场次：</span>{{ sessionModal.name || '（留空自动命名）' }}</div>
@@ -403,11 +414,11 @@
           </tbody>
         </table>
       </div>
-      <div class="muted" style="font-size: 12px; margin-top: 10px">请核对以上考生名单与考试时间，确认后才会{{ sessionModal.id ? '保存修改' : '创建场次并开考' }}。</div>
+      <div class="muted" style="font-size: 12px; margin-top: 10px">请核对以上考生名单与考试时间，确认后才会{{ sessionMode === 'students' ? '保存考生名单' : '创建场次并开考' }}。</div>
       <template #footer>
         <div style="display: flex; justify-content: flex-end; gap: 10px">
           <n-button :disabled="sessionModal.saving" @click="sessionPreview.show = false">返回修改</n-button>
-          <n-button type="primary" :loading="sessionModal.saving" :disabled="sessionModal.saving" @click="saveSession">{{ sessionModal.saving ? '处理中…' : (sessionModal.id ? '确认保存' : '确认创建并开考') }}</n-button>
+          <n-button type="primary" :loading="sessionModal.saving" :disabled="sessionModal.saving" @click="saveSession">{{ sessionModal.saving ? '处理中…' : (sessionMode === 'students' ? '确认保存考生名单' : '确认创建并开考') }}</n-button>
         </div>
       </template>
     </n-modal>
@@ -461,6 +472,12 @@ const sessionModal = reactive<any>({
   name: '', room_id: '', startDate: null as number | null, startTime: '', student_exam_nos: [] as string[],
   extraStudents: [] as any[],
 })
+const sessionMode = ref<'full' | 'settings' | 'students'>('full')
+const sessionModalTitle = computed(() => {
+  if (sessionMode.value === 'settings') return '编辑场次'
+  if (sessionMode.value === 'students') return '编辑考生名单'
+  return `安排场次：${sessionModal.examTitle}`
+})
 const sessionPreview = reactive({
   show: false,
   students: [] as any[],
@@ -484,6 +501,12 @@ const sessionEndAt = computed(() => {
   return start > 0 && dur > 0 ? start + dur * 60000 : 0
 })
 const sessionEndText = computed(() => (sessionEndAt.value ? fmtShort(new Date(sessionEndAt.value).toISOString()) : '请先选择开始时间'))
+const sessionTimeRangeText = computed(() => {
+  const start = sessionStartAt.value
+  const end = sessionEndAt.value
+  if (!start || !end) return '—'
+  return `${fmtShort(new Date(start).toISOString())} 至 ${fmtShort(new Date(end).toISOString())}`
+})
 
 const schoolScopedStudents = computed(() =>
   sessionFilter.school ? students.value.filter((st) => (st.school || '').trim() === sessionFilter.school) : students.value,
@@ -908,38 +931,38 @@ async function loadSubmittedExamNos(examID: string) {
   }
 }
 
-async function openSessionModal(exam: any, sess?: any) {
+function resetSessionState() {
   sessionPreview.show = false
   sessionPreview.payload = null
   sessionPreview.students = []
   sessionFilter.q = ''
   sessionFilter.school = defaultSessionSchool()
   sessionFilter.class_ids = []
-  if (sess) {
-    try {
-      const full = await adminApi<any>('GET', `/api/admin/sessions/${sess.id}`)
-      await loadSubmittedExamNos(full.exam_id)
-      sessionModal.id = full.id
-      sessionModal.exam_id = full.exam_id
-      sessionModal.examTitle = full.exam_title
-      sessionModal.name = full.name || ''
-      sessionModal.room_id = full.room_id || ''
-      const st = new Date(full.start_at)
-      sessionModal.startDate = new Date(st.getFullYear(), st.getMonth(), st.getDate()).getTime()
-      sessionModal.startTime = `${String(st.getHours()).padStart(2, '0')}:${String(st.getMinutes()).padStart(2, '0')}`
-      const ms = new Date(full.end_at).getTime() - st.getTime()
-      sessionModal.duration = Math.max(1, Math.round(ms / 60000) || Number(sessionModal.duration || 60))
-      sessionModal.student_exam_nos = (full.student_exam_nos || []).slice()
-      // 保留已删除学生的姓名等信息，使其在名单中可见、可取消勾选
-      sessionModal.extraStudents = Array.isArray(full.students)
-        ? full.students.map((x: any) => ({ exam_no: x.exam_no, name: x.name, class_name: x.class_name }))
-        : []
-      sessionModal.show = true
-    } catch (err: any) {
-      fb.error(err.message || '加载场次失败')
-    }
-    return
-  }
+}
+
+async function loadSessionIntoModal(sess: any) {
+  const full = await adminApi<any>('GET', `/api/admin/sessions/${sess.id}`)
+  await loadSubmittedExamNos(full.exam_id)
+  sessionModal.id = full.id
+  sessionModal.exam_id = full.exam_id
+  sessionModal.examTitle = full.exam_title
+  sessionModal.name = full.name || ''
+  sessionModal.room_id = full.room_id || ''
+  const st = new Date(full.start_at)
+  sessionModal.startDate = new Date(st.getFullYear(), st.getMonth(), st.getDate()).getTime()
+  sessionModal.startTime = `${String(st.getHours()).padStart(2, '0')}:${String(st.getMinutes()).padStart(2, '0')}`
+  const ms = new Date(full.end_at).getTime() - st.getTime()
+  sessionModal.duration = Math.max(1, Math.round(ms / 60000) || Number(sessionModal.duration || 60))
+  sessionModal.student_exam_nos = (full.student_exam_nos || []).slice()
+  // 保留已删除学生的姓名等信息，使其在名单中可见、可取消勾选
+  sessionModal.extraStudents = Array.isArray(full.students)
+    ? full.students.map((x: any) => ({ exam_no: x.exam_no, name: x.name, class_name: x.class_name }))
+    : []
+}
+
+async function openSessionModal(exam: any) {
+  resetSessionState()
+  sessionMode.value = 'full'
   const now = Date.now()
   const duration = Number(exam.duration_min || 60)
   sessionModal.id = ''
@@ -961,6 +984,28 @@ async function openSessionModal(exam: any, sess?: any) {
   sessionModal.show = true
 }
 
+async function openSessionSettings(sess: any) {
+  resetSessionState()
+  sessionMode.value = 'settings'
+  try {
+    await loadSessionIntoModal(sess)
+    sessionModal.show = true
+  } catch (err: any) {
+    fb.error(err.message || '加载场次失败')
+  }
+}
+
+async function openSessionStudents(sess: any) {
+  resetSessionState()
+  sessionMode.value = 'students'
+  try {
+    await loadSessionIntoModal(sess)
+    sessionModal.show = true
+  } catch (err: any) {
+    fb.error(err.message || '加载场次失败')
+  }
+}
+
 function defaultSessionSchool() {
   if (!machineSchool.value) return ''
   return students.value.some((st) => (st.school || '').trim() === machineSchool.value) ? machineSchool.value : ''
@@ -978,21 +1023,62 @@ function removeHiddenSelected() {
   sessionModal.student_exam_nos = (sessionModal.student_exam_nos || []).filter((no: string) => visible.has(no))
 }
 
-function requestSaveSession() {
-  if (sessionModal.saving) return
+function validateSessionTime(): { startISO: string; endISO: string } | null {
   if (!sessionStartAt.value) {
     fb.error('请选择开始日期和时间')
-    return
+    return null
   }
   if (!sessionModal.duration || Number(sessionModal.duration) <= 0) {
     fb.error('请填写考试时长')
-    return
+    return null
   }
   const endAt = sessionEndAt.value
   if (!endAt || endAt <= sessionStartAt.value) {
     fb.error('结束时间必须晚于开始时间')
+    return null
+  }
+  return {
+    startISO: new Date(sessionStartAt.value).toISOString(),
+    endISO: new Date(endAt).toISOString(),
+  }
+}
+
+function buildSessionPayload(startISO: string, endISO: string) {
+  return {
+    exam_id: sessionModal.exam_id,
+    room_id: sessionModal.room_id,
+    name: sessionModal.name || '',
+    start_at: startISO,
+    end_at: endISO,
+    student_exam_nos: (sessionModal.student_exam_nos || []).slice(),
+  }
+}
+
+async function saveSessionSettings() {
+  if (sessionModal.saving) return
+  const times = validateSessionTime()
+  if (!times) return
+  if (!sessionModal.student_exam_nos || sessionModal.student_exam_nos.length === 0) {
+    fb.error('本场没有考生，请先在「考生名单」中添加考生')
     return
   }
+  sessionModal.saving = true
+  try {
+    await adminApi('PUT', `/api/admin/sessions/${sessionModal.id}`, buildSessionPayload(times.startISO, times.endISO))
+    sessionModal.show = false
+    await load()
+  } catch (err: any) {
+    fb.error(err.message || '保存场次失败')
+  } finally {
+    sessionModal.saving = false
+  }
+}
+
+function requestSaveSession() {
+  if (sessionModal.saving) return
+  const times = validateSessionTime()
+  if (!times) return
+  const { startISO, endISO } = times
   if (!sessionModal.student_exam_nos || sessionModal.student_exam_nos.length === 0) {
     fb.error('请至少选择一名考生')
     return
@@ -1009,18 +1095,9 @@ function requestSaveSession() {
     return
   }
   sessionPreview.students = students.value.filter((st: any) => selectedSet.has(st.exam_no))
-  const startISO = new Date(sessionStartAt.value).toISOString()
-  const endISO = new Date(endAt).toISOString()
   sessionPreview.startText = fmtDateTime(startISO)
   sessionPreview.endText = fmtDateTime(endISO)
-  sessionPreview.payload = {
-    exam_id: sessionModal.exam_id,
-    room_id: sessionModal.room_id,
-    name: sessionModal.name || '',
-    start_at: startISO,
-    end_at: endISO,
-    student_exam_nos: sessionModal.student_exam_nos.slice(),
-  }
+  sessionPreview.payload = buildSessionPayload(startISO, endISO)
   sessionPreview.show = true
 }
 

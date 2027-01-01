@@ -144,7 +144,7 @@
 
     <n-modal v-model:show="showClearStudents" preset="card" title="清空学生数据" style="max-width: 520px; width: calc(100% - 32px)">
       <n-alert type="error" :bordered="false" style="margin-bottom: 12px">
-        此操作不可恢复！将清空全部学生名单、班级、机房及学生会话；试卷、提交成绩、上传图片、上报日志与配置会保留。
+        此操作不可恢复！将清空全部学生名单、班级、其他机房及学生会话（保留本机当前设置的机房）；试卷、提交成绩、上传图片、上报日志与配置会保留。
       </n-alert>
       <div class="form-hint" style="margin-bottom: 8px">请输入「清空学生数据」以确认：</div>
       <n-input v-model:value="clearStudentsConfirm" placeholder="清空学生数据" autocomplete="off" />

@@ -2,6 +2,7 @@ package service
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"tzpython"
@@ -118,5 +119,39 @@ func TestResolveRoomAssignsSchoolOnFirstSetup(t *testing.T) {
 	rooms, err = svc.ListRooms()
 	if err != nil || len(rooms) != 2 {
 		t.Fatalf("rooms with legacy orphan = %+v err=%v", rooms, err)
+	}
+}
+
+func TestDeleteConfiguredMachineRoomRejected(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.Migrate(db, tzpython.MigrationsFS); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(db, dir, "test", nil)
+	now := nowStr()
+	for _, q := range []string{
+		`INSERT INTO rooms(id,school,name,created_at,updated_at) VALUES('r1','甲校','301','` + now + `','` + now + `')`,
+		`INSERT INTO rooms(id,school,name,created_at,updated_at) VALUES('r2','甲校','302','` + now + `','` + now + `')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+	}
+	if err := svc.UpdateGeneralSettings("r1", "甲校", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteRoom("r1"); err == nil || !strings.Contains(err.Error(), "当前设置的机房") {
+		t.Fatalf("delete configured room err = %v, want rejected", err)
+	}
+	if err := svc.DeleteRoom("r2"); err != nil {
+		t.Fatalf("delete other room: %v", err)
+	}
+	if info := svc.Info("test"); info.RoomName != "301" {
+		t.Fatalf("machine room after delete = %q, want 301", info.RoomName)
 	}
 }

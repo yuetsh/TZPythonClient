@@ -201,6 +201,9 @@ func (s *Service) RenameRoom(id, name, note string) error {
 }
 
 func (s *Service) DeleteRoom(id string) error {
+	if cur := strings.TrimSpace(s.getSettingRaw(settingRoomID)); cur != "" && cur == id {
+		return errors.New("该机房是本机当前设置的机房，不能删除")
+	}
 	var n int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM students WHERE room_id=?`, id).Scan(&n); err != nil {
 		return err

@@ -309,6 +309,7 @@ async function doClearAll() {
     showClear.value = false
     clearConfirm.value = ''
     await load()
+    emit('machine-changed')
     fb.dialog.success({
       title: '已删除所有数据',
       content: `班级 ${res.classes}、机房 ${res.rooms}、学生 ${res.students}、试卷 ${res.exams}、提交 ${res.submissions}、上传图片 ${res.uploads}、上报日志 ${res.report_logs} 已清空。`,

@@ -101,6 +101,7 @@ func TestClearStudentData(t *testing.T) {
 	stmts := []string{
 		`INSERT INTO classes(id,name,created_at,updated_at) VALUES('c1','一班','` + now + `','` + now + `')`,
 		`INSERT INTO rooms(id,name,created_at,updated_at) VALUES('r1','303','` + now + `','` + now + `')`,
+		`INSERT INTO rooms(id,name,created_at,updated_at) VALUES('r2','304','` + now + `','` + now + `')`,
 		`INSERT INTO students(exam_no,name,class_id,room_id,password_hash,updated_at) VALUES('S001','张三','c1','r1','x','` + now + `')`,
 		`INSERT INTO exams(id,title,paper_json,status,updated_at) VALUES('e1','测试','{"questions":[]}','draft','` + now + `')`,
 		`INSERT INTO submissions(id,exam_id,exam_no,status,created_at,updated_at) VALUES(1,'e1','S001','submitted','` + now + `','` + now + `')`,
@@ -130,11 +131,23 @@ func TestClearStudentData(t *testing.T) {
 	if res.Students != 1 || res.Classes != 1 || res.Rooms != 1 || res.StudentSess != 1 || res.LoginRecords != 1 {
 		t.Fatalf("unexpected clear result: %+v", res)
 	}
-	for _, tbl := range []string{"students", "classes", "rooms"} {
+	for _, tbl := range []string{"students", "classes"} {
 		var n int
 		if err := db.QueryRow(`SELECT COUNT(*) FROM ` + tbl).Scan(&n); err != nil || n != 0 {
 			t.Fatalf("%s not cleared: n=%d err=%v", tbl, n, err)
 		}
+	}
+	// 本机设置的机房保留，其他机房清空；顶部学校/机房不应变成未设置
+	var roomCount int
+	var keptRoom string
+	if err := db.QueryRow(`SELECT COUNT(*) FROM rooms`).Scan(&roomCount); err != nil || roomCount != 1 {
+		t.Fatalf("rooms after clear: count=%d err=%v, want 1", roomCount, err)
+	}
+	if err := db.QueryRow(`SELECT name FROM rooms WHERE id='r1'`).Scan(&keptRoom); err != nil || keptRoom != "303" {
+		t.Fatalf("configured room not kept: name=%q err=%v", keptRoom, err)
+	}
+	if opts := svc.LocalMachineOptions(); opts.School != "椒江二职" || opts.RoomName != "303" {
+		t.Fatalf("machine options after clear: school=%q room=%q", opts.School, opts.RoomName)
 	}
 	var studentSess, adminSess, studentFails, adminFails int
 	_ = db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE kind='student'`).Scan(&studentSess)

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // ClearResult 清空数据后返回各表删除的记录数。
@@ -109,12 +110,14 @@ type ClearStudentDataResult struct {
 	LoginRecords int64 `json:"login_attempts"`
 }
 
-// ClearStudentData 清空学生名单及其基础数据：学生、班级、机房、学生会话与学生会话登录失败记录。
-// 保留试卷、提交与成绩、上传图片、上报日志、管理员账号与本机/上报/AI 设置。
+// ClearStudentData 清空学生名单及其基础数据：学生、班级、除本机机房外的机房、学生会话与学生会话登录失败记录。
+// 保留本机设置的机房（否则顶部学校/机房会变成未设置）、试卷、提交与成绩、上传图片、上报日志、
+// 管理员账号与本机/上报/AI 设置。
 func (s *Service) ClearStudentData() (ClearStudentDataResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	roomID := strings.TrimSpace(s.getSettingRaw(settingRoomID))
 	tx, err := s.db.Begin()
 	if err != nil {
 		return ClearStudentDataResult{}, err
@@ -130,7 +133,6 @@ func (s *Service) ClearStudentData() (ClearStudentDataResult, error) {
 		{&rosterDeleted, `DELETE FROM exam_session_students`},
 		{&res.Students, `DELETE FROM students`},
 		{&res.Classes, `DELETE FROM classes`},
-		{&res.Rooms, `DELETE FROM rooms`},
 		{&res.StudentSess, `DELETE FROM sessions WHERE kind='student'`},
 		{&res.LoginRecords, `DELETE FROM login_attempts WHERE key LIKE 'su:%' OR key LIKE 'si:%'`},
 	} {
@@ -140,6 +142,16 @@ func (s *Service) ClearStudentData() (ClearStudentDataResult, error) {
 		}
 		*item.dst = n
 	}
+	var roomRes sql.Result
+	if roomID != "" {
+		roomRes, err = tx.Exec(`DELETE FROM rooms WHERE id<>?`, roomID)
+	} else {
+		roomRes, err = tx.Exec(`DELETE FROM rooms`)
+	}
+	if err != nil {
+		return ClearStudentDataResult{}, err
+	}
+	res.Rooms, _ = roomRes.RowsAffected()
 	if err := tx.Commit(); err != nil {
 		return ClearStudentDataResult{}, err
 	}

@@ -295,6 +295,55 @@ func TestListExamStudentsEndedSessionStatus(t *testing.T) {
 	}
 }
 
+func TestListExamStudentsHeartbeatTimeout(t *testing.T) {
+	svc, roomID := newSessionTestService(t)
+	exam := newTestExam(t, svc, "心跳检查")
+	now := time.Now().UTC()
+	if _, err := svc.CreateExamSession(SessionInput{
+		ExamID: exam.ID, RoomID: roomID("303"), Name: "进行中",
+		StartAt: fmtTime(now.Add(-1 * time.Minute)), EndAt: fmtTime(now.Add(30 * time.Minute)),
+		StudentExamNos: []string{"S001"},
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	statusOf := func() string {
+		list, err := svc.ListSubmissions(exam.ID, "", "all", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(list) != 1 {
+			t.Fatalf("expected 1 student, got %+v", list)
+		}
+		return list[0].Status
+	}
+	token, _, err := svc.StudentLogin("S001", "张三", "10.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := statusOf(); st != "online" {
+		t.Fatalf("after login = %s", st)
+	}
+	if err := svc.StudentSaveDraft("S001", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if st := statusOf(); st != "draft" {
+		t.Fatalf("after draft = %s", st)
+	}
+	// 关页/断网超过心跳窗口：即使在登录态也不再显示作答中
+	stale := fmtTime(now.Add(-studentOnlineWindow - 5*time.Second))
+	if _, err := svc.db.Exec(`UPDATE sessions SET last_seen_at=? WHERE kind='student' AND subject='S001'`, stale); err != nil {
+		t.Fatal(err)
+	}
+	if st := statusOf(); st != "draft_offline" {
+		t.Fatalf("after heartbeat timeout = %s", st)
+	}
+	// 恢复心跳（学生页内网轮询会持续刷新）后恢复作答中
+	svc.TouchSession("student", token)
+	if st := statusOf(); st != "draft" {
+		t.Fatalf("after heartbeat resumed = %s", st)
+	}
+}
+
 func TestListExamStudentsOnlineScopedToExam(t *testing.T) {
 	svc, roomID := newSessionTestService(t)
 	now := time.Now().UTC()

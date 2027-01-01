@@ -464,13 +464,14 @@ func (s *Service) blockedRunningRemovals(sessionID string, removed []string) (ma
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// sessions 表中 subject 为学生考号、expires_at 为该登录会话过期时间
-	sargs := make([]any, 0, len(removed)+1)
-	sargs = append(sargs, fmtTime(time.Now().UTC()))
+	// sessions 表中 subject 为学生考号、expires_at 为该登录会话过期时间、last_seen_at 为心跳时间
+	sargs := make([]any, 0, len(removed)+3)
+	now := time.Now().UTC()
+	sargs = append(sargs, fmtTime(now), fmtTime(now.Add(-studentOnlineWindow)))
 	for _, no := range removed {
 		sargs = append(sargs, no)
 	}
-	srows, err := s.db.Query(`SELECT subject FROM sessions WHERE kind='student' AND expires_at > ? AND subject IN (`+ph+`)`, sargs...)
+	srows, err := s.db.Query(`SELECT subject FROM sessions WHERE kind='student' AND expires_at > ? AND last_seen_at >= ? AND subject IN (`+ph+`)`, sargs...)
 	if err != nil {
 		return nil, err
 	}

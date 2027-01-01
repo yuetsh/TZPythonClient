@@ -277,6 +277,8 @@ func (s *Server) requireStudent(next http.Handler) http.Handler {
 			fail(w, http.StatusUnauthorized, 40101, "你的账号已在其他设备登录，请重新登录")
 			return
 		}
+		// 内网心跳：学生页轮询状态时顺带刷新最近活跃时间
+		s.svc.TouchSession("student", c.Value)
 		ctx := context.WithValue(r.Context(), ctxSubject, subject)
 		ctx = context.WithValue(ctx, ctxToken, c.Value)
 		next.ServeHTTP(w, r.WithContext(ctx))

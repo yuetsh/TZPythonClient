@@ -166,7 +166,8 @@ func (s *Service) listExamStudents(examID, sessionID, q string, includeSubmitted
 	now := time.Now().UTC()
 	nowUTC := fmtTime(now)
 	var onlineNos []string
-	if srows, qerr := s.db.Query(`SELECT subject FROM sessions WHERE kind='student' AND expires_at > ?`, nowUTC); qerr == nil {
+	if srows, qerr := s.db.Query(`SELECT subject FROM sessions WHERE kind='student' AND expires_at > ? AND last_seen_at >= ?`,
+		nowUTC, fmtTime(now.Add(-studentOnlineWindow))); qerr == nil {
 		for srows.Next() {
 			var no string
 			if srows.Scan(&no) == nil {

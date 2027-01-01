@@ -198,6 +198,10 @@ func (s *Service) UpdateGeneralSettings(roomID, school, pythonPath string) error
 
 // ---------- 会话 ----------
 
+// studentOnlineWindow 学生在线判定窗口：超过该时间未收到学生端任何请求（心跳）即视为离线。
+// 学生页每 5 秒在内网轮询一次状态；浏览器后台标签定时器最慢约每分钟触发一次，故留足余量。
+const studentOnlineWindow = 90 * time.Second
+
 func (s *Service) CreateSession(kind, subject, examID string, ttl time.Duration) (string, error) {
 	token := auth.RandomToken(32)
 	now := time.Now().UTC()
@@ -209,8 +213,8 @@ func (s *Service) CreateSession(kind, subject, examID string, ttl time.Duration)
 		tx.Rollback()
 		return "", err
 	}
-	if _, err := tx.Exec(`INSERT INTO sessions(token, kind, subject, exam_id, expires_at, created_at) VALUES(?,?,?,?,?,?)`,
-		token, kind, subject, examID, fmtTime(now.Add(ttl)), fmtTime(now)); err != nil {
+	if _, err := tx.Exec(`INSERT INTO sessions(token, kind, subject, exam_id, expires_at, last_seen_at, created_at) VALUES(?,?,?,?,?,?,?)`,
+		token, kind, subject, examID, fmtTime(now.Add(ttl)), fmtTime(now), fmtTime(now)); err != nil {
 		tx.Rollback()
 		return "", err
 	}
@@ -218,6 +222,17 @@ func (s *Service) CreateSession(kind, subject, examID string, ttl time.Duration)
 		return "", err
 	}
 	return token, nil
+}
+
+// TouchSession 刷新会话最近活跃时间（学生端每次已登录请求都会触发，作为内网心跳）。
+func (s *Service) TouchSession(kind, token string) {
+	if token == "" {
+		return
+	}
+	now := time.Now().UTC()
+	// 2 秒内已刷新过则跳过，减少高频轮询的写库次数
+	_, _ = s.db.Exec(`UPDATE sessions SET last_seen_at=? WHERE token=? AND kind=? AND last_seen_at < ?`,
+		fmtTime(now), token, kind, fmtTime(now.Add(-2*time.Second)))
 }
 
 func (s *Service) GetSession(kind, token string) (subject, examID string, ok bool) {

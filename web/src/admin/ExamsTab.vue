@@ -434,7 +434,7 @@
       <div class="row" style="justify-content: flex-end; margin-top: 16px">
         <n-button @click="sessionModal.show = false">取消</n-button>
         <template v-if="sessionMode === 'settings'">
-          <n-button type="primary" :loading="sessionModal.saving" :disabled="sessionModal.saving" @click="saveSessionSettings">{{ sessionModal.saving ? '保存中…' : '保存' }}</n-button>
+          <n-button type="primary" @click="requestSaveSettings">下一步：预览场次</n-button>
         </template>
         <template v-else-if="sessionMode === 'full'">
           <n-button v-if="createStep > 1" @click="createStep--">上一步</n-button>
@@ -447,7 +447,7 @@
     </n-modal>
 
     <!-- 创建/保存前预览本场考生 -->
-    <n-modal v-model:show="sessionPreview.show" preset="card" :title="sessionMode === 'students' ? '确认保存考生名单' : '确认创建并开考'" :mask-closable="!sessionModal.saving" style="max-width: 780px; width: calc(100% - 32px)">
+    <n-modal v-model:show="sessionPreview.show" preset="card" :title="sessionPreviewTitle" :mask-closable="!sessionModal.saving" style="max-width: 780px; width: calc(100% - 32px)">
       <div class="preview-info">
         <div><span class="muted">试卷：</span><strong>{{ sessionModal.examTitle }}</strong></div>
         <div><span class="muted">场次：</span>{{ sessionModal.name || '（留空自动命名）' }}</div>
@@ -474,11 +474,11 @@
           </tbody>
         </table>
       </div>
-      <div class="muted" style="font-size: 12px; margin-top: 10px">请核对以上考生名单与考试时间，确认后才会{{ sessionMode === 'students' ? '保存考生名单' : '创建场次并开考' }}。</div>
+      <div class="muted" style="font-size: 12px; margin-top: 10px">请核对以上考生名单与考试时间，确认后才会{{ sessionPreviewConfirmText }}。</div>
       <template #footer>
         <div style="display: flex; justify-content: flex-end; gap: 10px">
           <n-button :disabled="sessionModal.saving" @click="sessionPreview.show = false">返回修改</n-button>
-          <n-button type="primary" :loading="sessionModal.saving" :disabled="sessionModal.saving" @click="saveSession">{{ sessionModal.saving ? '处理中…' : (sessionMode === 'students' ? '确认保存考生名单' : '确认创建并开考') }}</n-button>
+          <n-button type="primary" :loading="sessionModal.saving" :disabled="sessionModal.saving" @click="saveSession">{{ sessionModal.saving ? '处理中…' : sessionPreviewButtonText }}</n-button>
         </div>
       </template>
     </n-modal>
@@ -545,6 +545,21 @@ const sessionPreview = reactive({
   startText: '',
   endText: '',
   payload: null as any,
+})
+const sessionPreviewTitle = computed(() => {
+  if (sessionMode.value === 'settings') return '确认保存场次'
+  if (sessionMode.value === 'students') return '确认保存考生名单'
+  return '确认创建并开考'
+})
+const sessionPreviewConfirmText = computed(() => {
+  if (sessionMode.value === 'settings') return '保存修改'
+  if (sessionMode.value === 'students') return '保存考生名单'
+  return '创建场次并开考'
+})
+const sessionPreviewButtonText = computed(() => {
+  if (sessionMode.value === 'settings') return '确认保存'
+  if (sessionMode.value === 'students') return '确认保存考生名单'
+  return '确认创建并开考'
 })
 const sessionFilter = reactive({ q: '', school: '', class_ids: [] as string[] })
 const machineSchool = ref('')
@@ -1140,7 +1155,16 @@ function buildSessionPayload(startISO: string, endISO: string) {
   }
 }
 
-async function saveSessionSettings() {
+function buildPreviewStudents(selectedSet: Set<string>) {
+  const list = students.value.filter((st: any) => selectedSet.has(st.exam_no))
+  const known = new Set(list.map((st: any) => st.exam_no))
+  for (const st of extraSessionStudents.value) {
+    if (selectedSet.has(st.exam_no) && !known.has(st.exam_no)) list.push(st)
+  }
+  return list
+}
+
+function requestSaveSettings() {
   if (sessionModal.saving) return
   const times = validateSessionTime()
   if (!times) return
@@ -1148,16 +1172,12 @@ async function saveSessionSettings() {
     fb.error('本场没有考生，请先在「考生名单」中添加考生')
     return
   }
-  sessionModal.saving = true
-  try {
-    await adminApi('PUT', `/api/admin/sessions/${sessionModal.id}`, buildSessionPayload(times.startISO, times.endISO))
-    sessionModal.show = false
-    await load()
-  } catch (err: any) {
-    fb.error(err.message || '保存场次失败')
-  } finally {
-    sessionModal.saving = false
-  }
+  const selectedSet = new Set<string>(sessionModal.student_exam_nos)
+  sessionPreview.students = buildPreviewStudents(selectedSet)
+  sessionPreview.startText = fmtDateTime(times.startISO)
+  sessionPreview.endText = fmtDateTime(times.endISO)
+  sessionPreview.payload = buildSessionPayload(times.startISO, times.endISO)
+  sessionPreview.show = true
 }
 
 function requestSaveSession() {
@@ -1180,7 +1200,7 @@ function requestSaveSession() {
     fb.error(`本场名单中有已禁用学生（${disabledSelected.map((st: any) => st.name || st.exam_no).join('、')}），请取消勾选后再保存`)
     return
   }
-  sessionPreview.students = students.value.filter((st: any) => selectedSet.has(st.exam_no))
+  sessionPreview.students = buildPreviewStudents(selectedSet)
   sessionPreview.startText = fmtDateTime(startISO)
   sessionPreview.endText = fmtDateTime(endISO)
   sessionPreview.payload = buildSessionPayload(startISO, endISO)

@@ -355,8 +355,15 @@ func (s *Service) submitLocked(ex *Exam, sessionID, examNo string, answers map[s
 			jobs = append(jobs, runJob{SubmissionID: subID, QuestionID: q.ID, Revision: revision})
 		} else {
 			sc := GradeObjective(q, answers[q.ID], paper.MultiplePartial)
-			_, _ = s.db.Exec(`INSERT INTO submission_scores(submission_id, question_id, qtype, max_score, score, status, source, updated_at)
-				VALUES(?,?,?,?,?,'auto','objective',?)`, subID, q.ID, q.Type, q.Score, sc, now)
+			// 代码填空题：文本答案未拿满分时，交给后台运行代码模板，按运行输出与参考答案比对判分
+			if q.Type == "blank" && blankCanRunGrade(q) && sc < q.Score-1e-6 {
+				_, _ = s.db.Exec(`INSERT INTO submission_scores(submission_id, question_id, qtype, max_score, score, status, source, updated_at)
+					VALUES(?,?,?,?,NULL,'pending_run','',?)`, subID, q.ID, q.Type, q.Score, now)
+				jobs = append(jobs, runJob{SubmissionID: subID, QuestionID: q.ID, Revision: revision})
+			} else {
+				_, _ = s.db.Exec(`INSERT INTO submission_scores(submission_id, question_id, qtype, max_score, score, status, source, updated_at)
+					VALUES(?,?,?,?,?,'auto','objective',?)`, subID, q.ID, q.Type, q.Score, sc, now)
+			}
 		}
 	}
 	s.recomputeLocked(subID, paper)

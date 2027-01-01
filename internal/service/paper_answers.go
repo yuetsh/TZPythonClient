@@ -182,20 +182,22 @@ func (s *Service) FetchCenterAnswers(examID, actor string) (int, error) {
 	// 用获取到的答案重新判定已有提交的客观题得分。
 	type subRow struct {
 		id      int64
+		rev     int
 		answers string
 	}
-	rows, err := s.db.Query(`SELECT id, answers_json FROM submissions WHERE exam_id=? AND status='submitted'`, examID)
+	rows, err := s.db.Query(`SELECT id, revision, answers_json FROM submissions WHERE exam_id=? AND status='submitted'`, examID)
 	if err != nil {
 		return 0, err
 	}
 	var subs []subRow
 	for rows.Next() {
 		var r subRow
-		if rows.Scan(&r.id, &r.answers) == nil {
+		if rows.Scan(&r.id, &r.rev, &r.answers) == nil {
 			subs = append(subs, r)
 		}
 	}
 	rows.Close()
+	var jobs []runJob
 	for _, sub := range subs {
 		var answers map[string]json.RawMessage
 		_ = json.Unmarshal([]byte(sub.answers), &answers)
@@ -204,10 +206,19 @@ func (s *Service) FetchCenterAnswers(examID, actor string) (int, error) {
 				continue
 			}
 			sc := GradeObjective(q, answers[q.ID], paper.MultiplePartial)
-			_, _ = s.db.Exec(`UPDATE submission_scores SET score=?, status='auto', source='objective', updated_at=? WHERE submission_id=? AND question_id=?`,
+			if q.Type == "blank" && blankCanRunGrade(q) && sc < q.Score-1e-6 {
+				_, _ = s.db.Exec(`UPDATE submission_scores SET score=NULL, status='pending_run', source='', comment='', updated_at=? WHERE submission_id=? AND question_id=?`,
+					now, sub.id, q.ID)
+				jobs = append(jobs, runJob{SubmissionID: sub.id, QuestionID: q.ID, Revision: sub.rev})
+				continue
+			}
+			_, _ = s.db.Exec(`UPDATE submission_scores SET score=?, status='auto', source='objective', comment='', updated_at=? WHERE submission_id=? AND question_id=?`,
 				sc, now, sub.id, q.ID)
 		}
 		s.recomputeLocked(sub.id, paper)
+	}
+	for _, j := range jobs {
+		s.enqueueRun(j)
 	}
 	s.Audit(actor, "exam_fetch_answers", fmt.Sprintf("%s regraded=%d", examID, len(subs)))
 	return len(subs), nil

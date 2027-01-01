@@ -204,7 +204,18 @@
                 <n-button size="small" type="error" secondary @click="q.blanks.splice(bi, 1)">删</n-button>
               </div>
               <div><n-button size="small" @click="addBlank(q)">+ 添加空</n-button></div>
+              <div class="muted" style="font-size: 12px">学生填写内容与答案文本不一致时，会用第一个可接受答案生成参考程序并比较运行输出，输出一致即判对。</div>
             </div>
+          </div>
+          <div class="form-row">
+            <label>运行时限（毫秒）</label>
+            <div class="ctl" style="max-width: 200px">
+              <n-input-number v-model:value="q.time_limit_ms" :min="100" :max="10000" :step="100" />
+            </div>
+          </div>
+          <div class="form-row" style="align-items: flex-start">
+            <label style="padding-top: 6px">运行输入 stdin</label>
+            <div class="ctl"><n-input v-model:value="q.run_input" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" placeholder="运行代码模板时提供给 input() 的输入，可留空" style="font-family: Consolas, monospace" /></div>
           </div>
         </template>
 
@@ -718,6 +729,8 @@ function makeQuestion(type: string, id: string): any {
   } else if (type === 'blank') {
     base.code_template = ''
     base.blanks = [{ accept: [], ignore_case: false }]
+    base.run_input = ''
+    base.time_limit_ms = 2000
   } else if (type === 'program') {
     base.language = 'python'
     base.starter_code = ''
@@ -851,6 +864,8 @@ async function openEdit(id: string) {
       } else if (q.type === 'blank') {
         nq.code_template = q.code_template || ''
         nq.blanks = (q.blanks || []).map((b: any) => ({ accept: (b.accept || []).slice(), ignore_case: !!b.ignore_case }))
+        nq.run_input = q.run_input || ''
+        nq.time_limit_ms = q.time_limit_ms || 2000
       } else if (q.type === 'program') {
         nq.language = 'python'
         nq.starter_code = q.starter_code || ''
@@ -888,6 +903,8 @@ async function saveExam() {
     } else if (q.type === 'blank') {
       base.code_template = q.code_template || ''
       base.blanks = (q.blanks || []).map((b: any) => ({ accept: b.accept || [], ignore_case: !!b.ignore_case }))
+      base.run_input = q.run_input || ''
+      base.time_limit_ms = Number(q.time_limit_ms) || 2000
     } else if (q.type === 'program') {
       base.language = 'python'
       base.starter_code = q.starter_code || ''

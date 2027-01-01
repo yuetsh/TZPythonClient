@@ -191,7 +191,7 @@
                 v-if="q.code_template"
                 v-model="runInputs[q.id]"
                 :result="runResults[q.id]"
-                input-hint="测试输入（可选）：代码里用到 input() 时，每行填写一个输入数据"
+                input-hint="测试输入（可选）：代码里用到 input() 时，每行填写一个输入数据；留空则使用题目已设置的输入"
                 placeholder="例如：4"
                 @run="runCode(q)"
               />

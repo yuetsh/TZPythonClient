@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 
 	"tzpython/internal/judge"
 	"tzpython/internal/model"
@@ -52,7 +53,9 @@ func (s *Service) processRun(job runJob) {
 		return
 	}
 	q := s.findQuestion(paper, job.QuestionID)
-	if q == nil || q.Type != "program" {
+	isProgram := q != nil && q.Type == "program"
+	isBlank := q != nil && q.Type == "blank" && strings.TrimSpace(q.CodeTemplate) != ""
+	if !isProgram && !isBlank {
 		s.mu.Unlock()
 		return
 	}
@@ -61,23 +64,55 @@ func (s *Service) processRun(job runJob) {
 		s.mu.Unlock()
 		return
 	}
-	var ans studentAnswerProgram
 	var all map[string]json.RawMessage
-	if json.Unmarshal([]byte(answersJSON), &all) == nil {
-		_ = json.Unmarshal(all[q.ID], &ans)
+	if json.Unmarshal([]byte(answersJSON), &all) != nil {
+		all = map[string]json.RawMessage{}
 	}
+	raw := all[q.ID]
+	qc := *q
 	python, pyErr := s.PythonPath()
 	if pyErr != nil {
 		python = ""
 	}
-	code, input, timeout := ans.Code, q.RunInput, q.TimeLimitMS
 	s.mu.Unlock()
 
-	res := judge.RunPython(context.Background(), python, code, input, timeout)
+	if isProgram {
+		var ans studentAnswerProgram
+		_ = json.Unmarshal(raw, &ans)
+		res := judge.RunPython(context.Background(), python, ans.Code, qc.RunInput, qc.TimeLimitMS)
+		s.finishProgramRun(job, qc, paper, res)
+		return
+	}
 
+	// 代码填空题：先按文本答案计算基础分；未拿满分时运行学生填写的模板，
+	// 若运行成功且输出与参考程序一致（如换了等价表达式/变量名），按满分计。
+	var ans studentAnswerBlanks
+	_ = json.Unmarshal(raw, &ans)
+	exact := GradeObjective(qc, raw, paper.MultiplePartial)
+	score, source, comment := exact, "objective", ""
+	if exact < qc.Score-1e-6 && blankAllFilled(qc, ans.Blanks) {
+		if refCode, ok := blankReferenceCode(qc); ok {
+			code := fillBlankTemplate(qc.CodeTemplate, ans.Blanks)
+			res := judge.RunPython(context.Background(), python, code, qc.RunInput, qc.TimeLimitMS)
+			if res.Status == "success" {
+				ref := judge.RunPython(context.Background(), python, refCode, qc.RunInput, qc.TimeLimitMS)
+				if ref.Status == "success" && normalizeRunOutput(res.Stdout) == normalizeRunOutput(ref.Stdout) {
+					score = round2(qc.Score)
+					source = "run_ok"
+					comment = "运行输出与参考答案一致"
+				}
+			}
+		}
+	}
+	s.finishBlankRun(job, qc, paper, score, source, comment)
+}
+
+func (s *Service) finishProgramRun(job runJob, q model.Question, paper *model.Paper, res judge.RunResult) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// 执行期间提交可能被终止或重置，需再次校验版本与状态
+	var rev int
+	var subStatus, st string
 	if err := s.db.QueryRow(`SELECT s.revision, s.status FROM submissions s WHERE s.id=?`, job.SubmissionID).Scan(&rev, &subStatus); err != nil || subStatus != "submitted" || rev != job.Revision {
 		return
 	}
@@ -100,6 +135,22 @@ func (s *Service) processRun(job runJob) {
 			WHERE submission_id=? AND question_id=?`, res.Status, now, job.SubmissionID, job.QuestionID)
 		s.recomputeLocked(job.SubmissionID, paper)
 	}
+}
+
+func (s *Service) finishBlankRun(job runJob, q model.Question, paper *model.Paper, score float64, source, comment string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var rev int
+	var subStatus, st string
+	if err := s.db.QueryRow(`SELECT s.revision, s.status FROM submissions s WHERE s.id=?`, job.SubmissionID).Scan(&rev, &subStatus); err != nil || subStatus != "submitted" || rev != job.Revision {
+		return
+	}
+	if err := s.db.QueryRow(`SELECT status FROM submission_scores WHERE submission_id=? AND question_id=?`, job.SubmissionID, job.QuestionID).Scan(&st); err != nil || st != "pending_run" {
+		return
+	}
+	_, _ = s.db.Exec(`UPDATE submission_scores SET score=?, status='auto', source=?, comment=?, run_status='', ai_error='', updated_at=?
+		WHERE submission_id=? AND question_id=?`, score, source, comment, nowStr(), job.SubmissionID, job.QuestionID)
+	s.recomputeLocked(job.SubmissionID, paper)
 }
 
 var _ = sql.ErrNoRows

@@ -132,6 +132,7 @@
                   <span class="muted">题目代码与作答：</span><template v-for="(seg, si) in codeSegments(q)" :key="si"><span v-if="'text' in seg" v-html="highlightPython(seg.text)"></span><span v-else class="blank-fill" :class="blankOk(q.blanks[seg.blank], rawBlank(q.id, seg.blank)) ? 'ok' : 'err'">{{ rawBlank(q.id, seg.blank) || '（空）' }}</span></template>
                 </div>
                 可接受答案：<span v-for="(b, bi) in q.blanks || []" :key="bi" style="margin-right: 10px; color: #15803d">第{{ bi + 1 }}空 {{ (b.accept || []).join(' / ') }}</span>
+                <div v-if="scoreOf(q.id) && scoreOf(q.id).source === 'run_ok'" style="color: #15803d; margin-top: 4px">{{ scoreOf(q.id).comment || '运行输出与参考答案一致' }}，按运行结果判对</div>
               </div>
             </div>
           </template>

@@ -114,6 +114,15 @@ func sanitizeAndValidatePaper(p *model.Paper, requireAnswers bool) error {
 			}
 		case "blank":
 			q.CodeTemplate = strings.TrimRight(q.CodeTemplate, "\r\n")
+			if q.TimeLimitMS <= 0 {
+				q.TimeLimitMS = 2000
+			}
+			if q.TimeLimitMS < 100 {
+				q.TimeLimitMS = 100
+			}
+			if q.TimeLimitMS > 10000 {
+				q.TimeLimitMS = 10000
+			}
 			if strings.TrimSpace(q.CodeTemplate) == "" {
 				return fmt.Errorf("代码填空题 %s 需要填写代码模板", q.ID)
 			}

@@ -238,6 +238,10 @@ func (s *Service) recomputeLocked(subID int64, paper *model.Paper) string {
 			default: // pending_grade / ai_suggested
 				hasUnfinalized = true
 			}
+		} else if r.status == "pending_run" {
+			// 代码填空题运行判分中
+			hasPendingRun = true
+			hasUnfinalized = true
 		} else if r.status != "auto" {
 			hasUnfinalized = true
 		}

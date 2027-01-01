@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -18,12 +17,31 @@ type runJob struct {
 	Revision     int
 }
 
-func (s *Service) enqueueRun(j runJob) {
+// 待判题目保存在数据库，通道只负责唤醒，不因集中交卷而丢任务。
+func (s *Service) wakeRunner() {
 	select {
-	case s.runCh <- j:
+	case s.runWake <- struct{}{}:
 	default:
-		s.logf("运行队列已满，丢弃任务 sub=%d q=%s", j.SubmissionID, j.QuestionID)
 	}
+}
+
+func (s *Service) pendingRuns() ([]runJob, error) {
+	rows, err := s.db.Query(`SELECT s.id, s.revision, sc.question_id FROM submission_scores sc
+		JOIN submissions s ON s.id=sc.submission_id
+		WHERE sc.status='pending_run' AND s.status='submitted' ORDER BY s.id, sc.question_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var jobs []runJob
+	for rows.Next() {
+		var j runJob
+		if err := rows.Scan(&j.SubmissionID, &j.Revision, &j.QuestionID); err != nil {
+			return nil, err
+		}
+		jobs = append(jobs, j)
+	}
+	return jobs, rows.Err()
 }
 
 func (s *Service) runWorker() {
@@ -32,8 +50,20 @@ func (s *Service) runWorker() {
 		select {
 		case <-s.stopCh:
 			return
-		case job := <-s.runCh:
-			s.processRun(job)
+		case <-s.runWake:
+		}
+		jobs, err := s.pendingRuns()
+		if err != nil {
+			s.logf("读取待判任务失败: %v", err)
+			continue
+		}
+		for _, job := range jobs {
+			select {
+			case <-s.stopCh:
+				return
+			default:
+				s.processRun(job)
+			}
 		}
 	}
 }
@@ -82,7 +112,7 @@ func (s *Service) processRun(job runJob) {
 		var ans studentAnswerProgram
 		_ = json.Unmarshal(raw, &ans)
 		out := gradeProgramByRun(python, qc, ans.Code)
-		s.finishProgramRun(job, qc, paper, out)
+		s.finishRun(job, paper, true, out)
 		return
 	}
 
@@ -96,9 +126,17 @@ func (s *Service) processRun(job runJob) {
 		if refCode, ok := blankReferenceCode(qc); ok {
 			code := fillBlankTemplate(qc.CodeTemplate, ans.Blanks)
 			res := judge.RunPython(context.Background(), python, code, qc.RunInput, qc.TimeLimitMS)
+			if res.SystemError {
+				s.finishRun(job, paper, false, judgeError(res.Stderr))
+				return
+			}
 			if res.Status == "success" {
 				ref := judge.RunPython(context.Background(), python, refCode, qc.RunInput, qc.TimeLimitMS)
-				if ref.Status == "success" && normalizeRunOutput(res.Stdout) == normalizeRunOutput(ref.Stdout) {
+				if ref.Status != "success" {
+					s.finishRun(job, paper, false, judgeError("参考程序运行失败，请检查试卷与运行环境"))
+					return
+				}
+				if normalizeRunOutput(res.Stdout) == normalizeRunOutput(ref.Stdout) {
 					score = round2(qc.Score)
 					source = "run_ok"
 					comment = "运行输出与参考答案一致"
@@ -106,25 +144,30 @@ func (s *Service) processRun(job runJob) {
 			}
 		}
 	}
-	s.finishBlankRun(job, qc, paper, score, source, comment)
+	s.finishRun(job, paper, false, programOutcome{Score: score, Source: source, Comment: comment})
 }
 
-// programOutcome 程序题运行判分结果。
+// programOutcome 程序题和代码填空题的运行判分结果。
 type programOutcome struct {
-	RunStatus  string
-	ExitCode   int
-	Stdout     string
-	Stderr     string
-	DurationMS int
-	Score      float64
-	Source     string // run_ok / run_partial / run_fail
-	Comment    string
+	RunStatus   string
+	ExitCode    int
+	Stdout      string
+	Stderr      string
+	DurationMS  int
+	Score       float64
+	Source      string
+	SystemError bool
+	Comment     string
+}
+
+func judgeError(message string) programOutcome {
+	return programOutcome{RunStatus: "error", ExitCode: -1, SystemError: true, Comment: message}
 }
 
 // gradeProgramByRun 按测试用例运行并比对输出（OJ 方式），按通过用例比例给分。
 func gradeProgramByRun(python string, q model.Question, code string) programOutcome {
 	if len(q.TestCases) == 0 {
-		return programOutcome{RunStatus: "error", ExitCode: -1, Source: "run_fail", Comment: "题目未配置测试用例，无法自动判分"}
+		return judgeError("题目未配置测试用例，请同步修正后的试卷")
 	}
 	total := len(q.TestCases)
 	passed := 0
@@ -134,6 +177,9 @@ func gradeProgramByRun(python string, q model.Question, code string) programOutc
 	for i, tc := range q.TestCases {
 		res := judge.RunPython(context.Background(), python, code, tc.Input, q.TimeLimitMS)
 		totalDur += res.DurationMS
+		if res.SystemError {
+			return judgeError(res.Stderr)
+		}
 		if res.Status == "success" && normalizeRunOutput(res.Stdout) == normalizeRunOutput(tc.Output) {
 			passed++
 			continue
@@ -191,44 +237,48 @@ func shortQuote(s string) string {
 	return q
 }
 
-func (s *Service) finishProgramRun(job runJob, q model.Question, paper *model.Paper, out programOutcome) {
+// 判分期间可能重新拉取了答案，只有仍然匹配的任务才允许更新成绩。
+func (s *Service) finishRun(job runJob, paper *model.Paper, program bool, out programOutcome) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// 执行期间提交可能被终止或重置，需再次校验版本与状态
-	var rev int
-	var subStatus, st string
-	if err := s.db.QueryRow(`SELECT s.revision, s.status FROM submissions s WHERE s.id=?`, job.SubmissionID).Scan(&rev, &subStatus); err != nil || subStatus != "submitted" || rev != job.Revision {
-		return
+	if err := s.saveRun(job, paper, program, out); err != nil {
+		s.logf("保存判题结果失败 sub=%d q=%s: %v", job.SubmissionID, job.QuestionID, err)
 	}
-	if err := s.db.QueryRow(`SELECT status FROM submission_scores WHERE submission_id=? AND question_id=?`, job.SubmissionID, job.QuestionID).Scan(&st); err != nil || st != "pending_run" {
-		return
+}
+
+func (s *Service) saveRun(job runJob, paper *model.Paper, program bool, out programOutcome) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	status := "auto"
+	if program {
+		status = "graded"
+	}
+	var score any = out.Score
+	if out.SystemError {
+		status, score = "judge_error", nil
 	}
 	now := nowStr()
-	_, _ = s.db.Exec(`INSERT INTO program_runs(submission_id, question_id, run_status, exit_code, stdout, stderr, duration_ms, ran_at)
-		VALUES(?,?,?,?,?,?,?,?)
-		ON CONFLICT(submission_id, question_id) DO UPDATE SET run_status=excluded.run_status, exit_code=excluded.exit_code,
-		stdout=excluded.stdout, stderr=excluded.stderr, duration_ms=excluded.duration_ms, ran_at=excluded.ran_at`,
-		job.SubmissionID, job.QuestionID, out.RunStatus, out.ExitCode, out.Stdout, out.Stderr, out.DurationMS, now)
-
-	_, _ = s.db.Exec(`UPDATE submission_scores SET status='graded', score=?, source=?, run_status=?, comment=?, updated_at=?
-		WHERE submission_id=? AND question_id=?`, out.Score, out.Source, out.RunStatus, out.Comment, now, job.SubmissionID, job.QuestionID)
-	s.recomputeLocked(job.SubmissionID, paper)
-}
-
-func (s *Service) finishBlankRun(job runJob, q model.Question, paper *model.Paper, score float64, source, comment string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var rev int
-	var subStatus, st string
-	if err := s.db.QueryRow(`SELECT s.revision, s.status FROM submissions s WHERE s.id=?`, job.SubmissionID).Scan(&rev, &subStatus); err != nil || subStatus != "submitted" || rev != job.Revision {
-		return
+	res, err := tx.Exec(`UPDATE submission_scores SET score=?, status=?, source=?, run_status=?, comment=?, updated_at=?
+		WHERE submission_id=? AND question_id=? AND status='pending_run'
+		AND EXISTS(SELECT 1 FROM submissions WHERE id=? AND status='submitted' AND revision=?)`,
+		score, status, out.Source, out.RunStatus, out.Comment, now, job.SubmissionID, job.QuestionID, job.SubmissionID, job.Revision)
+	if err != nil {
+		return err
 	}
-	if err := s.db.QueryRow(`SELECT status FROM submission_scores WHERE submission_id=? AND question_id=?`, job.SubmissionID, job.QuestionID).Scan(&st); err != nil || st != "pending_run" {
-		return
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err
 	}
-	_, _ = s.db.Exec(`UPDATE submission_scores SET score=?, status='auto', source=?, comment=?, run_status='', updated_at=?
-		WHERE submission_id=? AND question_id=?`, score, source, comment, nowStr(), job.SubmissionID, job.QuestionID)
-	s.recomputeLocked(job.SubmissionID, paper)
+	if program {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO program_runs(submission_id, question_id, run_status, exit_code, stdout, stderr, duration_ms, ran_at)
+			VALUES(?,?,?,?,?,?,?,?)`, job.SubmissionID, job.QuestionID, out.RunStatus, out.ExitCode, out.Stdout, out.Stderr, out.DurationMS, now); err != nil {
+			return err
+		}
+	}
+	if err := recompute(tx, job.SubmissionID, paper); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
-
-var _ = sql.ErrNoRows

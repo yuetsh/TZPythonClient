@@ -69,6 +69,9 @@ func sanitizeAndValidatePaper(p *model.Paper, requireAnswers bool) error {
 			return fmt.Errorf("题号重复：%s", q.ID)
 		}
 		seen[q.ID] = true
+		if q.Scoring != "" && q.Scoring != "full_credit" && q.Scoring != "void" {
+			return fmt.Errorf("题目 %s 的计分方式无效", q.ID)
+		}
 		if q.Score <= 0 {
 			return fmt.Errorf("题目 %s 分值必须大于 0", q.ID)
 		}
@@ -319,7 +322,9 @@ func (e *Exam) fillComputed() {
 		e.QuestionCount = len(e.Paper.Questions)
 		total := 0.0
 		for _, q := range e.Paper.Questions {
-			total += q.Score
+			if q.Scoring != "void" {
+				total += q.Score
+			}
 		}
 		e.TotalScore = round2(total)
 	}
@@ -388,12 +393,16 @@ func (s *Service) GetExam(id string) (*Exam, error) {
 }
 
 func (s *Service) SaveExam(in ExamInput, actor string) (*Exam, error) {
-	return s.saveExamWithSource(in, actor, "", "", "")
-}
-
-func (s *Service) saveExamWithSource(in ExamInput, actor, source, centerPaperID, centerUpdatedAt string) (*Exam, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.saveExamLocked(in, actor, "", "", "")
+}
+
+func (s *Service) saveExamLocked(in ExamInput, actor, source, centerPaperID, centerUpdatedAt string) (*Exam, error) {
+	centerUpdatedAt = strings.TrimSpace(centerUpdatedAt)
+	if source == ExamSourceCenter && centerUpdatedAt == "" {
+		return nil, errors.New("缺少试卷版本")
+	}
 	id := strings.TrimSpace(in.ID)
 	// 从数据中心重新拉取同一份试卷时，若本机已存在则原地更新，保持试卷 ID 与场次不变。
 	if id == "" && source == ExamSourceCenter && strings.TrimSpace(centerPaperID) != "" {
@@ -453,7 +462,7 @@ func (s *Service) saveExamWithSource(in ExamInput, actor, source, centerPaperID,
 			answersReady = 1
 		}
 		if _, err := s.db.Exec(`INSERT INTO exams(id, title, duration_min, paper_json, status, room_id, updated_at, source, center_paper_id, center_updated_at, answers_ready) VALUES(?,?,?,?,'draft',?,?,?,?,?,?)`,
-			id, in.Title, in.DurationMin, string(paperJSON), in.RoomID, now, source, centerPaperID, strings.TrimSpace(centerUpdatedAt), answersReady); err != nil {
+			id, in.Title, in.DurationMin, string(paperJSON), in.RoomID, now, source, centerPaperID, centerUpdatedAt, answersReady); err != nil {
 			return nil, err
 		}
 		s.Audit(actor, "exam_create", id+" "+in.Title)
@@ -465,18 +474,28 @@ func (s *Service) saveExamWithSource(in ExamInput, actor, source, centerPaperID,
 			return nil, errors.New("考试进行中且试卷结构发生变化（题目/题型/选项/填空数量不同），不能更新；考试期间只能同步题干、选项文字、分值等不改变作答结构的修正")
 		}
 		var subs int
-		_ = s.db.QueryRow(`SELECT COUNT(*) FROM submissions WHERE exam_id=?`, id).Scan(&subs)
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM submissions WHERE exam_id=?`, id).Scan(&subs); err != nil {
+			return nil, err
+		}
 		if subs > 0 && !compatible {
 			return nil, errors.New("该试卷已有学生作答记录且试卷结构发生变化（题目/题型/选项/填空数量不同），不能更新")
 		}
-		newCenterUpdatedAt := strings.TrimSpace(centerUpdatedAt)
-		if newCenterUpdatedAt == "" {
-			newCenterUpdatedAt = cur.CenterUpdatedAt
-		}
-		if _, err := s.db.Exec(`UPDATE exams SET title=?, duration_min=?, paper_json=?, center_updated_at=?, answers_ready=0, updated_at=? WHERE id=?`,
-			in.Title, in.DurationMin, string(paperJSON), newCenterUpdatedAt, now, id); err != nil {
+		tx, err := s.db.Begin()
+		if err != nil {
 			return nil, err
 		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(`UPDATE exams SET title=?, duration_min=?, paper_json=?, center_updated_at=?, answers_ready=0, updated_at=? WHERE id=?`,
+			in.Title, in.DurationMin, string(paperJSON), centerUpdatedAt, now, id); err != nil {
+			return nil, err
+		}
+		if _, err := regradeExam(tx, id, &in.Paper, gradingOptions{}); err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+		s.wakeRunner()
 		s.cleanupReplacedPaperImages(id, oldPaperJSON, string(paperJSON))
 		s.Audit(actor, "exam_resync", id+" "+in.Title)
 		return s.loadExam(id)

@@ -40,9 +40,11 @@ func TestPullAndImportCenterPapers(t *testing.T) {
 				}},
 			})
 		case "/api/papers/p1/download":
+			w.Header().Set("X-Paper-Updated-At", p1UpdatedAt)
 			w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "模拟卷.json"}))
 			_, _ = w.Write(paperJSON)
 		case "/api/papers/p2/download":
+			w.Header().Set("X-Paper-Updated-At", "v2")
 			w.Header().Set("Content-Disposition", `attachment; filename="fallback.zip"`)
 			_, _ = w.Write(paperZip)
 		default:
@@ -120,7 +122,7 @@ func TestPullAndImportCenterPapers(t *testing.T) {
 	// 已有学生作答时，结构兼容的修正（仅改题干/分值）仍可同步
 	now := nowStr()
 	if _, err := svc.db.Exec(`INSERT INTO submissions(session_id, exam_id, exam_no, answers_json, status, grading_status, revision, client_uuid, submitted_at, synced, created_at, updated_at)
-		VALUES('',?,'S001','{}','submitted','graded',1,'u1',?,0,?,?)`, e.ID, now, now, now); err != nil {
+		VALUES('',?,'S001','{}','submitted','waiting_answers',1,'u1',?,0,?,?)`, e.ID, now, now, now); err != nil {
 		t.Fatal(err)
 	}
 	paperJSON = []byte(`{
@@ -200,7 +202,8 @@ func TestPullCenterPaperReadOnlyAndFetchAnswersAfterExam(t *testing.T) {
 				}},
 			})
 		case "/api/papers/p1/download":
-			_, _ = w.Write(paperJSON) // 即使旧数据中心仍带答案，教师机导入也会丢弃
+			w.Header().Set("X-Paper-Updated-At", "v1")
+			_, _ = w.Write(paperJSON) // 导入时清除答案
 		case "/api/papers/p1/answers":
 			if r.Header.Get("Authorization") != "Bearer tok" {
 				w.WriteHeader(http.StatusUnauthorized)
@@ -210,7 +213,7 @@ func TestPullCenterPaperReadOnlyAndFetchAnswersAfterExam(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code": 0, "message": "ok",
 				"data": map[string]any{
-					"paper_id": "p1",
+					"paper_id": "p1", "updated_at": "v1",
 					"questions": []map[string]any{
 						{"id": "q1", "type": "single", "answer": []string{"A"}},
 						{"id": "q2", "type": "blank", "blanks": []map[string]any{{"accept": []string{"42"}}}},
@@ -256,22 +259,22 @@ func TestPullCenterPaperReadOnlyAndFetchAnswersAfterExam(t *testing.T) {
 		t.Fatal("expected error before sessions end")
 	}
 
-	// 安排并结束场次，模拟一名学生已提交（无答案时客观题先记 0）
+	// 模拟等待标准答案的提交。
 	now := nowStr()
 	if _, err := svc.db.Exec(`INSERT INTO exam_sessions(id, exam_id, room_id, name, start_at, end_at, status, created_at, updated_at) VALUES('s1',?,?,'场次1',? ,?,'ended',?,?)`,
 		e.ID, "", now, now, now, now); err != nil {
 		t.Fatal(err)
 	}
 	res, err := svc.db.Exec(`INSERT INTO submissions(session_id, exam_id, exam_no, answers_json, status, grading_status, revision, client_uuid, submitted_at, synced, created_at, updated_at)
-		VALUES('s1',?,'S001','{"q1":{"choice":"A"},"q2":{"blanks":["42"]}}','submitted','graded',1,'u1',?,0,?,?)`, e.ID, now, now, now)
+		VALUES('s1',?,'S001','{"q1":{"choice":"A"},"q2":{"blanks":["42"]}}','submitted','waiting_answers',1,'u1',?,0,?,?)`, e.ID, now, now, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	subID, _ := res.LastInsertId()
-	if _, err := svc.db.Exec(`INSERT INTO submission_scores(submission_id, question_id, qtype, max_score, score, status, source, updated_at) VALUES(?,?,?,?,0,'auto','objective',?)`, subID, "q1", "single", 5.0, now); err != nil {
+	if _, err := svc.db.Exec(`INSERT INTO submission_scores(submission_id, question_id, qtype, max_score, score, status, source, updated_at) VALUES(?,?,?,?,NULL,'waiting_answers','',?)`, subID, "q1", "single", 5.0, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.db.Exec(`INSERT INTO submission_scores(submission_id, question_id, qtype, max_score, score, status, source, updated_at) VALUES(?,?,?,?,0,'auto','objective',?)`, subID, "q2", "blank", 5.0, now); err != nil {
+	if _, err := svc.db.Exec(`INSERT INTO submission_scores(submission_id, question_id, qtype, max_score, score, status, source, updated_at) VALUES(?,?,?,?,NULL,'waiting_answers','',?)`, subID, "q2", "blank", 5.0, now); err != nil {
 		t.Fatal(err)
 	}
 
@@ -323,6 +326,7 @@ func TestResyncRunningPaperPropagatesToStudent(t *testing.T) {
 				}},
 			})
 		case "/api/papers/p1/download":
+			w.Header().Set("X-Paper-Updated-At", updatedAt)
 			_, _ = w.Write(paperJSON)
 		default:
 			http.NotFound(w, r)
@@ -384,5 +388,169 @@ func TestResyncRunningPaperPropagatesToStudent(t *testing.T) {
 	}
 	if string(got.Answers["q1"]) != `{"bool":true}` {
 		t.Fatalf("student draft answers lost: %s", got.Answers["q1"])
+	}
+}
+
+func TestCenterCorrectionPreservesImagesAndRegradesSubmittedWork(t *testing.T) {
+	s, room := newSessionTestService(t)
+	s.RefreshPython()
+	if _, err := s.PythonPath(); err != nil {
+		t.Skip(err)
+	}
+	paper := `{"title":"带图试卷","duration_min":30,"questions":[
+		{"id":"q1","type":"judge","score":5,"stem":"看图判断<img src='data:image/png;base64,` + tinyPNGBase64 + `'>"},
+		{"id":"q2","type":"program","score":10,"stem":"输出数字","language":"python","test_cases":[{"input":"","output":"1"}]}
+	]}`
+	pull := func(version, doc string) *Exam {
+		t.Helper()
+		e, err := s.importExamFileWithSource("paper.json", []byte(doc), "teacher", ExamSourceCenter, "p1", version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	first := pull("v1", paper)
+	now := time.Now()
+	_, err := s.CreateExamSession(SessionInput{
+		ExamID: first.ID, RoomID: room("303"), StartAt: fmtTime(now.Add(-time.Minute)), EndAt: fmtTime(now.Add(time.Hour)),
+		StudentExamNos: []string{"S001"},
+	}, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	answers := map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`), "q2": json.RawMessage(`{"code":"print(1)"}`)}
+	if _, _, err := s.StudentSubmit("S001", answers, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	runAndCheck := func(want float64) {
+		t.Helper()
+		jobs, err := s.pendingRuns()
+		if err != nil || len(jobs) != 1 {
+			t.Fatalf("pending: %+v, %v", jobs, err)
+		}
+		s.processRun(jobs[0])
+		d, err := s.GetSubmissionDetail(jobs[0].SubmissionID)
+		if err != nil || len(d.Scores) != 2 || d.Scores[1].Score == nil || *d.Scores[1].Score != want ||
+			d.GradingStatus != "waiting_answers" || d.TotalScore != nil || d.Synced {
+			t.Fatalf("expected program score %.2f and pending total: %+v, %v", want, d, err)
+		}
+	}
+	runAndCheck(10)
+	second := pull("v2", strings.Replace(paper, `"output":"1"`, `"output":"2"`, 1))
+	if first.Paper.Questions[0].Stem != second.Paper.Questions[0].Stem {
+		t.Fatal("a hidden test case change must not change the displayed image URL")
+	}
+	runAndCheck(0)
+	const gif = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
+	replaced := pull("v3", strings.Replace(paper, "data:image/png;base64,"+tinyPNGBase64, gif, 1))
+	if replaced.Paper.Questions[0].Stem == first.Paper.Questions[0].Stem || uploadCount(t, s.dataDir) != 1 {
+		t.Fatal("a changed image must get a new URL and replace the unused image")
+	}
+	if _, _, err := s.StudentSubmit("S001", answers, "", ""); err == nil {
+		t.Fatal("a correction must not unlock a submitted exam")
+	}
+}
+
+func TestDisputeRulesForEarlierAndLaterSubmissions(t *testing.T) {
+	s, room := newSessionTestService(t)
+	paper := `{"title":"统一处理","duration_min":30,"questions":[
+	    {"id":"a","type":"judge","score":5,"stem":"判断"},
+	    {"id":"b","type":"program","score":20,"stem":"编程","test_cases":[{"input":"","output":"2"}]},
+	    {"id":"c","type":"blank","score":10,"stem":"填空","code_template":"print({{1}})","blanks":[{"accept":[]}]}
+	]}`
+	pull := func(version, doc string) (*Exam, error) {
+		return s.importExamFileWithSource("paper.json", []byte(doc), "admin", ExamSourceCenter, "p", version)
+	}
+	if _, err := pull("", paper); err == nil {
+		t.Fatal("missing paper version accepted")
+	}
+	e, err := pull("v1", paper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	_, err = s.CreateExamSession(SessionInput{
+		ExamID: e.ID, RoomID: room("303"), StartAt: fmtTime(now.Add(-time.Minute)), EndAt: fmtTime(now.Add(time.Hour)),
+		StudentExamNos: []string{"S001", "S002"},
+	}, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.StudentSubmit("S001", map[string]json.RawMessage{"a": json.RawMessage(`{"bool":false}`)}, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := s.pendingRuns()
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("expected one pending program: %v %v", jobs, err)
+	}
+	fixed := strings.NewReplacer(`"id":"a"`, `"id":"a","scoring":"full_credit"`, `"id":"b"`, `"id":"b","scoring":"void"`, `"id":"c"`, `"id":"c","scoring":"full_credit"`).Replace(paper)
+	if _, err := pull("v2", strings.Replace(fixed, "void", "unknown", 1)); err == nil {
+		t.Fatal("accepted unknown rule")
+	}
+	if e, err := pull("v2", fixed); err != nil || e.TotalScore != 15 {
+		t.Fatalf("corrected paper: %+v %v", e, err)
+	}
+	s.processRun(jobs[0])
+	if _, _, err := s.StudentSubmit("S002", map[string]json.RawMessage{}, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	graded, err := s.ListSubmissions(e.ID, "", "graded", "")
+	if err != nil || len(graded) != 2 {
+		t.Fatalf("graded: %+v %v", graded, err)
+	}
+	for _, sub := range graded {
+		d, err := s.GetSubmissionDetail(sub.ID)
+		if err != nil || d.TotalScore == nil || *d.TotalScore != 15 || len(d.Runs) != 0 || len(d.Scores) != 3 ||
+			d.Scores[0].Source != "full_credit" || d.Scores[1].Score != nil || d.Scores[1].MaxScore != 0 || d.Scores[1].Source != "void" || d.Scores[2].Source != "full_credit" {
+			t.Fatalf("incorrect adjusted scores: %+v %v", d, err)
+		}
+	}
+	if data, err := s.ExportCSV(e.ID); err != nil || strings.Count(string(data), "作废") != 2 {
+		t.Fatalf("CSV: %s %v", data, err)
+	}
+	if e, err := pull("v3", paper); err != nil || e.TotalScore != 35 {
+		t.Fatalf("restored paper: %+v %v", e, err)
+	}
+	if pending, err := s.pendingRuns(); err != nil || len(pending) != 2 {
+		t.Fatalf("restored tasks: %v %v", pending, err)
+	}
+	d, err := s.GetSubmissionDetail(jobs[0].SubmissionID)
+	if err != nil || d.TotalScore != nil || string(d.Answers["a"]) != `{"bool":false}` {
+		t.Fatalf("answer after restoration: %+v %v", d, err)
+	}
+}
+
+func TestRejectMissingAnswerVersionAndMismatchedScoring(t *testing.T) {
+	s, _ := newSessionTestService(t)
+	e, err := s.importExamFileWithSource("test.json", []byte(`{"title":"计分规则","questions":[{"id":"q","type":"judge","stem":"判断","score":5,"scoring":"void"}]}`), "admin", ExamSourceCenter, "p1", "v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := nowStr()
+	if _, err := s.db.Exec(`INSERT INTO exam_sessions(id, exam_id, room_id, name, start_at, end_at, status, created_at, updated_at)
+		VALUES('s',?,'','已结束',?,?,'ended',?,?)`, e.ID, now, now, now, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ version, scoring, want string }{
+		{"", "void", "同步试卷"},
+		{"v1", "full_credit", "计分方式"},
+	} {
+		tc := tc
+		center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{
+				"paper_id": "p1", "updated_at": tc.version,
+				"questions": []map[string]any{{"id": "q", "type": "judge", "answer": true, "scoring": tc.scoring}},
+			}})
+		}))
+		defer center.Close()
+		if err := s.SaveReportConfig(ReportConfig{URL: center.URL + "/api/report", Token: "tok"}, "admin"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.FetchCenterAnswers(e.ID, "admin"); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("expected %q, got %v", tc.want, err)
+		}
+		if saved, err := s.loadExam(e.ID); err != nil || saved.AnswersReady || saved.Paper.Questions[0].Answer != nil {
+			t.Fatalf("invalid answers persisted: %+v %v", saved, err)
+		}
 	}
 }

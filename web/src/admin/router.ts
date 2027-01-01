@@ -10,7 +10,7 @@ export const adminTabs = [
   { key: 'overview', label: '概览', path: '/' },
   { key: 'students', label: '学生名单', path: '/students' },
   { key: 'exams', label: '试卷与考试', path: '/exams' },
-  { key: 'grading', label: '提交与阅卷', path: '/grading' },
+  { key: 'grading', label: '提交与成绩', path: '/grading' },
   { key: 'report', label: '数据中心上报', path: '/report' },
   { key: 'settings', label: '系统设置', path: '/settings' },
 ]

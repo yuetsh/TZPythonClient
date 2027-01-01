@@ -70,25 +70,34 @@
 
     <!-- 已登录 -->
     <template v-else>
-      <header ref="topbarRef" class="topbar">
-        <div class="tb-left">
-          <strong class="tb-title">{{ exam.title || '考试' }}</strong>
-          <span v-if="exam.session_name" class="tb-session">{{ exam.session_name }}</span>
-          <span class="tb-student">{{ exam.student_name }}｜{{ exam.exam_no }}</span>
+      <header ref="topbarRef" class="exam-header">
+        <div class="topbar">
+          <div class="tb-left">
+            <strong class="tb-title">{{ exam.title || '考试' }}</strong>
+            <span v-if="exam.session_name" class="tb-session">{{ exam.session_name }}</span>
+            <span class="tb-student">{{ exam.student_name }}｜{{ exam.exam_no }}</span>
+          </div>
+          <div class="tb-right">
+            <template v-if="exam.status === 'running' && !submitted">
+              <span class="save-status" :class="saveStatus">{{ saveText }}</span>
+              <button type="button" class="sheet-toggle" @click="sheetOpen = true">
+                答题卡<span v-if="totalQuestions">（{{ answeredCount }}/{{ totalQuestions }}）</span>
+              </button>
+            </template>
+            <span v-if="exam.status === 'running'" class="timer" :class="{ warn: remaining <= 300 }">{{ fmtTime(remaining) }}</span>
+            <span class="badge status-badge" :class="submitted ? 'ok' : ''">{{ submitted ? '已提交' : '未提交' }}</span>
+            <n-button v-if="exam.status === 'running' && !submitted" type="primary" size="small" :disabled="submitting" :loading="submitting" @click="submitNow(false)">
+              {{ submitting ? '提交中…' : '提交试卷' }}
+            </n-button>
+            <n-button size="small" @click="logout">退出</n-button>
+          </div>
         </div>
-        <div class="tb-right">
-          <template v-if="exam.status === 'running' && !submitted">
-            <span class="save-status" :class="saveStatus">{{ saveText }}</span>
-            <button type="button" class="sheet-toggle" @click="sheetOpen = true">
-              答题卡（{{ answeredCount }}/{{ totalQuestions }}）
-            </button>
-          </template>
-          <span v-if="exam.status === 'running'" class="timer" :class="{ warn: remaining <= 300 }">{{ fmtTime(remaining) }}</span>
-          <span class="badge status-badge" :class="submitted ? 'ok' : ''">{{ submitted ? '已提交' : '未提交' }}</span>
-          <n-button v-if="exam.status === 'running' && !submitted" type="primary" size="small" :disabled="submitting" :loading="submitting" @click="submitNow(false)">
-            {{ submitting ? '提交中…' : '提交试卷' }}
-          </n-button>
-          <n-button size="small" @click="logout">退出</n-button>
+        <div v-if="updatedQuestions.length && exam.status === 'running' && !submitted" class="paper-update" role="status">
+          <strong>试题已更新，请复查</strong>
+          <div class="updated-questions">
+            <n-button v-for="item in updatedQuestions" :key="item.id" size="small" @click="jumpTo(item.id)">第 {{ item.no }} 题</n-button>
+          </div>
+          <n-button size="small" @click="updatedQuestions = []">知道了</n-button>
         </div>
       </header>
 
@@ -115,7 +124,7 @@
 
         <div v-else-if="exam.status === 'ended'" class="center-box card msg-card">
           <h2>考试已结束</h2>
-          <p class="muted" v-if="submitted">你已提交，请等待老师阅卷。</p>
+          <p class="muted" v-if="submitted">试卷已提交，系统将自动判分。</p>
           <p class="muted" v-else>你没有提交答卷。</p>
           <n-button type="primary" style="margin-top: 14px" @click="logout">退出登录</n-button>
         </div>
@@ -124,7 +133,7 @@
           <div v-if="submitted" class="center-box card msg-card">
             <h2>试卷已提交</h2>
             <p class="muted">提交时间：{{ fmtDateTime(exam.submitted_at) }}</p>
-            <p class="muted">答案已锁定，不能修改，也不能再次提交。请等待老师阅卷。</p>
+            <p class="muted">答案已锁定，不能修改，也不能再次提交。系统将自动判分。</p>
           </div>
 
           <template v-else>
@@ -148,12 +157,17 @@
             <div class="q-head">
               <span class="q-no">{{ idx + 1 }}</span>
               <span class="q-type">{{ typeLabel(q.type) }}</span>
-              <span class="q-score">{{ q.score }} 分</span>
+              <span v-if="q.scoring === 'void'" class="q-score">已作废</span>
+              <span v-else class="q-score">{{ q.score }} 分</span>
             </div>
             <div class="q-stem" v-html="highlightStemHtml(q.stem)"></div>
 
+            <div v-if="q.scoring" class="scoring-note">
+              {{ q.scoring === 'void' ? '本题作废，不计入总分。' : `交卷后本题统一得 ${q.score} 分。` }}
+              无需作答，已填内容保留。
+            </div>
             <!-- 单选 -->
-            <div v-if="q.type === 'single'" class="opts">
+            <div v-else-if="q.type === 'single'" class="opts">
               <div v-for="o in q.options" :key="o.key" class="opt" :class="{ active: answers[q.id]?.choice === o.key }" @click="answers[q.id].choice = o.key">
                 <n-radio :checked="answers[q.id]?.choice === o.key" @update:checked="(v: boolean) => v && (answers[q.id].choice = o.key)" @click.stop />
                 <span class="opt-key">{{ o.key }}</span>
@@ -229,7 +243,8 @@
                 <button type="button" class="sheet-close" aria-label="关闭答题卡" @click="sheetOpen = false">×</button>
               </div>
               <div class="sheet-progress">
-                已答 <b>{{ answeredCount }}</b> / {{ totalQuestions }} 题
+                <template v-if="totalQuestions">已答 <b>{{ answeredCount }}</b> / {{ totalQuestions }} 题</template>
+                <template v-else>无需作答，请提交试卷</template>
               </div>
               <div v-for="grp in sheetGroups" :key="grp.type" class="sheet-group">
                 <div class="sheet-group-title">{{ grp.label }} <span>共 {{ grp.items.length }} 题</span></div>
@@ -239,8 +254,8 @@
                     :key="it.q.id"
                     type="button"
                     class="sheet-item"
-                    :class="{ done: isAnswered(it.q), current: activeQid === it.q.id }"
-                    :title="`第 ${it.no} 题（${grp.label}）${isAnswered(it.q) ? '已答' : '未答'}`"
+                    :class="{ exempt: it.q.scoring, done: !it.q.scoring && isAnswered(it.q), current: activeQid === it.q.id }"
+                    :title="`第 ${it.no} 题（${grp.label}）${it.q.scoring ? '无需作答' : isAnswered(it.q) ? '已答' : '未答'}`"
                     @click="jumpTo(it.q.id)"
                   >
                     {{ it.no }}
@@ -250,6 +265,7 @@
               <div class="sheet-legend">
                 <span><i class="lg done"></i>已答</span>
                 <span><i class="lg"></i>未答</span>
+                <span v-if="totalQuestions < exam.questions.length"><i class="lg exempt"></i>无需作答</span>
               </div>
             </aside>
           </div>
@@ -338,6 +354,7 @@ const saveStatus = ref('') // saving | saved | error | ''
 const submitted = computed(() => !!exam.value?.submitted)
 const sheetOpen = ref(false)
 const activeQid = ref('')
+const updatedQuestions = ref<{ id: string; no: number }[]>([])
 // 顶部栏在窄屏会换行变高，测量实际高度供吸顶栏与题卡滚动定位使用
 const topbarRef = ref<HTMLElement | null>(null)
 let topbarObserver: ResizeObserver | null = null
@@ -358,8 +375,9 @@ watch(topbarRef, (el) => {
     document.documentElement.style.removeProperty('--topbar-h')
   }
 })
-const totalQuestions = computed(() => (exam.value?.questions || []).length)
-const answeredCount = computed(() => (exam.value?.questions || []).filter((q: any) => isAnswered(q)).length)
+const requiredQuestions = computed(() => (exam.value?.questions || []).filter((q: any) => !q.scoring))
+const totalQuestions = computed(() => requiredQuestions.value.length)
+const answeredCount = computed(() => requiredQuestions.value.filter(isAnswered).length)
 const saveText = computed(() => {
   if (saveStatus.value === 'saving') return '正在保存…'
   if (saveStatus.value === 'saved') return '答案已自动保存'
@@ -618,10 +636,20 @@ async function loadExam(silent = false) {
   try {
     const data = await api<any>('GET', '/api/student/exam')
     const prevStatus = exam.value?.status
-    const wasSameExam = exam.value && exam.value.exam_id === data.exam_id
+    const wasSameExam = exam.value && exam.value.exam_id === data.exam_id && exam.value.session_id === data.session_id
     if (data.status === 'running' && (prevStatus !== 'running' || !wasSameExam)) {
+      updatedQuestions.value = []
       buildAnswers(data)
       autoSubmitted = false
+    } else if (data.status === 'running' && !data.submitted && data.paper_version !== exam.value.paper_version) {
+      // 同步时题号和顺序固定。只比较学生可见字段，保留尚未自动保存的输入。
+      const pending = new Set(updatedQuestions.value.map(item => item.id))
+      updatedQuestions.value = []
+      for (const [i, q] of data.questions.entries()) {
+        const changed = JSON.stringify(q) !== JSON.stringify(exam.value.questions[i])
+        if (changed || pending.has(q.id)) updatedQuestions.value.push({ id: q.id, no: i + 1 })
+        if (changed) delete runResults[q.id]
+      }
     }
     exam.value = data
     if (data.status === 'running') {
@@ -804,7 +832,7 @@ watch(
 function unansweredList() {
   const out: { no: number; label: string }[] = []
   for (const [i, q] of (exam.value?.questions || []).entries()) {
-    if (!isAnswered(q)) out.push({ no: i + 1, label: typeLabel(q.type) })
+    if (!q.scoring && !isAnswered(q)) out.push({ no: i + 1, label: typeLabel(q.type) })
   }
   return out
 }
@@ -813,9 +841,12 @@ function confirmSubmit(): Promise<boolean> {
   const missing = unansweredList()
   const content = () =>
     h('div', { style: 'line-height: 1.8' }, [
+      updatedQuestions.value.length
+        ? h('div', { style: 'color: #b45309' }, `第 ${updatedQuestions.value.map(item => item.no).join('、')} 题已更新，请确认已复查。`)
+        : null,
       missing.length
         ? h('div', { style: 'color: #b45309; font-weight: 700; margin-bottom: 4px' }, `还有 ${missing.length} 题未作答：`)
-        : h('div', { style: 'color: #15803d; margin-bottom: 4px' }, '所有题目均已作答。'),
+        : h('div', { style: 'color: #15803d; margin-bottom: 4px' }, totalQuestions.value ? '需作答的题目均已完成。' : '本卷无需作答，仍需交卷。'),
       missing.length
         ? h('div', { style: 'margin-bottom: 8px; word-break: break-word' }, missing.map((m) => `第 ${m.no} 题（${m.label}）`).join('、'))
         : null,
@@ -886,18 +917,20 @@ const runInputs = reactive<Record<string, string>>({})
 async function runCode(q: any) {
   if (runResults[q.id]?.running) return
   runResults[q.id] = { running: true }
+  const pending = runResults[q.id]
   try {
     const payload: any = { question_id: q.id, input: runInputs[q.id] || '' }
     if (q.type === 'program') payload.code = answers[q.id]?.code || ''
     else payload.blanks = (answers[q.id]?.blanks || []).map((x: any) => String(x ?? ''))
     const res = await api<any>('POST', '/api/student/run-code', payload)
-    runResults[q.id] = { running: false, ...res }
+    if (runResults[q.id] === pending) runResults[q.id] = { running: false, ...res }
   } catch (e: any) {
     if (e instanceof ApiError && (e.code === 40100 || e.code === 40101)) {
       runResults[q.id] = { running: false }
       onKicked(e.message)
       return
     }
+    if (runResults[q.id] !== pending) return
     runResults[q.id] = {
       running: false, status: 'error', exit_code: -1, duration_ms: 0,
       stdout: '', stderr: e.message || '试运行失败',
@@ -966,7 +999,7 @@ async function poll() {
       if (st.submitted && !exam.value.submitted) {
         await loadExam(true)
       } else if (st.paper_version && st.paper_version !== exam.value.paper_version) {
-        // 教师同步了数据中心试卷的最新内容，静默刷新题目（保留本机已作答内容）
+        // 教师同步了数据中心试卷的最新内容。
         await loadExam(true)
       }
     } else if (st.exam_status === 'ended') {
@@ -1071,7 +1104,12 @@ onBeforeUnmount(() => {
 .modal-card h2 { margin: 0 0 10px; }
 .modal-card p { color: var(--muted); margin: 0 0 20px; }
 
-.topbar { position: sticky; top: 0; z-index: 20; height: 58px; background: #fff; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; padding: 0 20px; gap: 12px; }
+.exam-header { position: sticky; top: 0; z-index: 20; background: #fff; border-bottom: 1px solid var(--line); }
+.topbar { height: 58px; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; gap: 12px; }
+.paper-update { display: flex; align-items: center; gap: 10px; padding: 8px 12px; font-size: 14px; color: #92400e; background: #fffbeb; border-top: 1px solid #fde68a; }
+.paper-update strong { flex: none; }
+.updated-questions { display: flex; gap: 6px; overflow-x: auto; margin-right: auto; }
+.updated-questions .n-button { flex: none; }
 .tb-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .tb-session { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #eff6ff; color: #1d4ed8; font-weight: 600; white-space: nowrap; }
 .tb-title { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1105,7 +1143,9 @@ onBeforeUnmount(() => {
 .sheet-item.done { background: #dcfce7; border-color: #86efac; color: #166534; }
 .sheet-item.current { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(37, 99, 235, .22); color: var(--primary); }
 .sheet-item.done.current { color: #166534; }
-.sheet-legend { display: flex; gap: 12px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+.scoring-note { padding: 10px 12px; background: #fffbeb; color: #92400e; border-radius: 8px; }
+.sheet-item.exempt, .lg.exempt { background: #fef3c7; color: #92400e; border-color: #fcd34d; }
+.sheet-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; font-size: 13px; color: var(--muted); }
 .sheet-legend span { display: inline-flex; align-items: center; gap: 4px; }
 .lg { display: inline-block; width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--line); background: #fff; }
 .lg.done { background: #dcfce7; border-color: #86efac; }

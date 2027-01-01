@@ -117,7 +117,7 @@ func (s *Service) Info(appName string) ServerInfo {
 	}
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM exams`).Scan(&info.ExamCount)
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM submissions WHERE status='submitted'`).Scan(&info.SubmissionCount)
-	_ = s.db.QueryRow(`SELECT COUNT(*) FROM submission_scores WHERE status IN ('pending_grade','ai_suggested','ai_pending','pending_run')`).Scan(&info.PendingGrade)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM submission_scores WHERE status IN ('pending_run','judge_error','waiting_answers')`).Scan(&info.PendingGrade)
 	info.CurrentSession = s.CurrentSession()
 	info.CurrentExam = s.CurrentExam()
 	if gs.RoomID != "" {

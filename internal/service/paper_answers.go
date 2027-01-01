@@ -1,6 +1,7 @@
 package service
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,6 +38,7 @@ func HidePaperAnswers(p *model.Paper) *model.Paper {
 }
 
 type centerAnswerItem struct {
+	Scoring   string            `json:"scoring,omitempty"`
 	ID        string            `json:"id"`
 	Type      string            `json:"type"`
 	Answer    json.RawMessage   `json:"answer,omitempty"`
@@ -45,6 +47,7 @@ type centerAnswerItem struct {
 }
 
 type centerAnswersDoc struct {
+	UpdatedAt string             `json:"updated_at"`
 	PaperID   string             `json:"paper_id"`
 	Questions []centerAnswerItem `json:"questions"`
 }
@@ -125,6 +128,12 @@ func (s *Service) FetchCenterAnswers(examID, actor string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	if doc.PaperID != exam.CenterPaperID {
+		return 0, errors.New("数据中心返回的试卷编号不匹配")
+	}
+	if doc.UpdatedAt == "" || doc.UpdatedAt != exam.CenterUpdatedAt {
+		return 0, errors.New("数据中心试卷已更新，请先同步试卷再获取答案")
+	}
 	byID := map[string]centerAnswerItem{}
 	for _, it := range doc.Questions {
 		byID[strings.TrimSpace(it.ID)] = it
@@ -139,9 +148,15 @@ func (s *Service) FetchCenterAnswers(examID, actor string) (int, error) {
 	if ok, err := s.centerAnswersAllowedLocked(examID); !ok {
 		return 0, err
 	}
+	if cur.PaperVersion != exam.PaperVersion || cur.CenterUpdatedAt != exam.CenterUpdatedAt {
+		return 0, errors.New("获取答案期间试卷已更新，请重试")
+	}
 	paper := cur.Paper
 	if paper == nil {
 		return 0, errors.New("试卷内容为空")
+	}
+	if len(doc.Questions) != len(paper.Questions) {
+		return 0, errors.New("数据中心答案与本地试卷的题目数量不一致，请先核对试卷")
 	}
 	for i := range paper.Questions {
 		q := &paper.Questions[i]
@@ -149,7 +164,10 @@ func (s *Service) FetchCenterAnswers(examID, actor string) (int, error) {
 		if !ok {
 			return 0, fmt.Errorf("数据中心未返回题目 %s 的答案", q.ID)
 		}
-		if it.Type != "" && it.Type != q.Type {
+		if it.Scoring != q.Scoring {
+			return 0, fmt.Errorf("题目 %s 的计分方式与数据中心不一致，请先同步试卷", q.ID)
+		}
+		if it.Type != q.Type {
 			return 0, fmt.Errorf("题目 %s 类型与数据中心不一致", q.ID)
 		}
 		switch q.Type {
@@ -175,52 +193,59 @@ func (s *Service) FetchCenterAnswers(examID, actor string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	now := nowStr()
-	if _, err := s.db.Exec(`UPDATE exams SET paper_json=?, answers_ready=1, updated_at=? WHERE id=?`, string(paperJSON), now, examID); err != nil {
-		return 0, err
-	}
-
-	// 用获取到的答案重新判定已有提交的客观题得分。
-	type subRow struct {
-		id      int64
-		rev     int
-		answers string
-	}
-	rows, err := s.db.Query(`SELECT id, revision, answers_json FROM submissions WHERE exam_id=? AND status='submitted'`, examID)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
 	}
-	var subs []subRow
-	for rows.Next() {
-		var r subRow
-		if rows.Scan(&r.id, &r.rev, &r.answers) == nil {
-			subs = append(subs, r)
-		}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE exams SET paper_json=?, answers_ready=1, updated_at=? WHERE id=?`, string(paperJSON), nowStr(), examID); err != nil {
+		return 0, err
 	}
-	rows.Close()
-	var jobs []runJob
+	n, err := regradeExam(tx, examID, paper, gradingOptions{answersReady: true, keepPrograms: !cur.AnswersReady})
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	s.wakeRunner()
+	s.Audit(actor, "exam_fetch_answers", fmt.Sprintf("%s regraded=%d", examID, n))
+	return n, nil
+}
+
+// regradeExam 在试卷变动的同一事务中更新成绩，旧版任务和上报回执不能覆盖新版本。
+func regradeExam(tx *sql.Tx, examID string, paper *model.Paper, opts gradingOptions) (int, error) {
+	rows, err := tx.Query(`SELECT id, answers_json FROM submissions WHERE exam_id=? AND status='submitted'`, examID)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	type submission struct {
+		id      int64
+		answers string
+	}
+	var subs []submission
+	for rows.Next() {
+		var sub submission
+		if err := rows.Scan(&sub.id, &sub.answers); err != nil {
+			return 0, err
+		}
+		subs = append(subs, sub)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
 	for _, sub := range subs {
 		var answers map[string]json.RawMessage
-		_ = json.Unmarshal([]byte(sub.answers), &answers)
-		for _, q := range paper.Questions {
-			if q.Type == "program" {
-				continue
-			}
-			sc := GradeObjective(q, answers[q.ID], paper.MultiplePartial)
-			if q.Type == "blank" && blankCanRunGrade(q) && sc < q.Score-1e-6 {
-				_, _ = s.db.Exec(`UPDATE submission_scores SET score=NULL, status='pending_run', source='', comment='', updated_at=? WHERE submission_id=? AND question_id=?`,
-					now, sub.id, q.ID)
-				jobs = append(jobs, runJob{SubmissionID: sub.id, QuestionID: q.ID, Revision: sub.rev})
-				continue
-			}
-			_, _ = s.db.Exec(`UPDATE submission_scores SET score=?, status='auto', source='objective', comment='', updated_at=? WHERE submission_id=? AND question_id=?`,
-				sc, now, sub.id, q.ID)
+		if err := json.Unmarshal([]byte(sub.answers), &answers); err != nil {
+			return 0, err
 		}
-		s.recomputeLocked(sub.id, paper)
+		if err := invalidateReport(tx, sub.id); err != nil {
+			return 0, err
+		}
+		if err := stageScores(tx, sub.id, paper, answers, opts); err != nil {
+			return 0, err
+		}
 	}
-	for _, j := range jobs {
-		s.enqueueRun(j)
-	}
-	s.Audit(actor, "exam_fetch_answers", fmt.Sprintf("%s regraded=%d", examID, len(subs)))
 	return len(subs), nil
 }

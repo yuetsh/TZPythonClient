@@ -23,6 +23,7 @@ type TestCase struct {
 }
 
 type Question struct {
+	Scoring      string            `json:"scoring,omitempty"` // 空为正常判分，full_credit 全员给分，void 作废
 	ID           string            `json:"id"`
 	Type         string            `json:"type"` // single / multiple / judge / blank / program
 	Stem         string            `json:"stem"` // 富文本 HTML（服务端清洗后）

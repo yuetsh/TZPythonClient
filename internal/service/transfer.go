@@ -17,7 +17,7 @@ import (
 )
 
 // 整机数据迁移包格式：一个 ZIP，内含 data.json（各业务表 + 少量本机设置）和 uploads/ 图片文件。
-// 用于“机房考试结束后来不及阅卷 → 导出全部数据 → 另一台电脑安装程序并导入 → 阅卷后上报数据中心”。
+// 用于换机继续判分和上报。
 const (
 	transferFormat        = "tzpython-data"
 	transferFormatVersion = 1
@@ -536,46 +536,6 @@ func (s *Service) ImportAllData(zipData []byte, actor string) (TransferImportRes
 		}
 	}
 
-	// 兼容旧版本迁移包：残留的 AI 处理中状态改为待人工阅卷，避免卡住。
-	aiPendingRows, err := tx.Query(`SELECT DISTINCT submission_id FROM submission_scores WHERE status='ai_pending'`)
-	if err != nil {
-		return TransferImportResult{}, err
-	}
-	var aiPendingSubs []int64
-	for aiPendingRows.Next() {
-		var id int64
-		if aiPendingRows.Scan(&id) == nil {
-			aiPendingSubs = append(aiPendingSubs, id)
-		}
-	}
-	aiPendingRows.Close()
-	if len(aiPendingSubs) > 0 {
-		if _, err := tx.Exec(`UPDATE submission_scores SET status='pending_grade' WHERE status='ai_pending'`); err != nil {
-			return TransferImportResult{}, err
-		}
-	}
-
-	// 记录待运行的程序题，导入后重新入队执行。
-	type pendingRun struct {
-		subID int64
-		rev   int
-		qid   string
-	}
-	var pendingRuns []pendingRun
-	prRows, err := tx.Query(`SELECT s.id, s.revision, sc.question_id FROM submission_scores sc
-		JOIN submissions s ON s.id = sc.submission_id
-		WHERE sc.status='pending_run' AND s.status='submitted'`)
-	if err != nil {
-		return TransferImportResult{}, err
-	}
-	for prRows.Next() {
-		var p pendingRun
-		if prRows.Scan(&p.subID, &p.rev, &p.qid) == nil {
-			pendingRuns = append(pendingRuns, p)
-		}
-	}
-	prRows.Close()
-
 	// 写入图片文件后再提交事务。
 	uploadDir := filepath.Join(s.dataDir, "uploads")
 	if err := os.MkdirAll(uploadDir, 0o755); err != nil {
@@ -598,16 +558,7 @@ func (s *Service) ImportAllData(zipData []byte, actor string) (TransferImportRes
 		}
 	}
 
-	// 重新计算受影响提交的阅卷状态并重新入队待运行题目。
-	for _, id := range aiPendingSubs {
-		if _, _, paper, perr := s.loadSubmissionPaperLocked(id); perr == nil {
-			s.recomputeLocked(id, paper)
-		}
-	}
-	for _, p := range pendingRuns {
-		s.enqueueRun(runJob{SubmissionID: p.subID, QuestionID: p.qid, Revision: p.rev})
-	}
-
+	s.wakeRunner()
 	s.Audit(actor, "data_import", fmt.Sprintf("exported_at=%s students=%d exams=%d submissions=%d uploads=%d",
 		pkg.ExportedAt, res.Students, res.Exams, res.Submissions, res.Uploads))
 	return res, nil

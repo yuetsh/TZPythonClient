@@ -42,7 +42,7 @@ func TestExportImportAllData(t *testing.T) {
 		`INSERT INTO exams(id,title,duration_min,paper_json,status,room_id,updated_at) VALUES('e1','迁移测试卷',30,'` + strings.ReplaceAll(paper, `'`, `''`) + `','ended','r1','` + now + `')`,
 		`INSERT INTO exam_sessions(id,exam_id,room_id,name,start_at,end_at,status,created_at,updated_at) VALUES('ss1','e1','r1','第一场','` + now + `','` + now + `','ended','` + now + `','` + now + `')`,
 		`INSERT INTO exam_session_students(session_id,exam_no) VALUES('ss1','S001')`,
-		`INSERT INTO submissions(id,session_id,exam_id,exam_no,answers_json,status,grading_status,total_score,objective_score,program_score,revision,client_uuid,submitted_at,synced,created_at,updated_at) VALUES(1,'ss1','e1','S001','{"q1":{"bool":true},"q2":{"code":"print(1)"}}','submitted','pending_grade',5,5,0,1,'uuid-1','` + now + `',0,'` + now + `','` + now + `')`,
+		`INSERT INTO submissions(id,session_id,exam_id,exam_no,answers_json,status,grading_status,total_score,objective_score,program_score,revision,client_uuid,submitted_at,synced,created_at,updated_at) VALUES(1,'ss1','e1','S001','{"q1":{"bool":true},"q2":{"code":"print(1)"}}','submitted','grading',NULL,NULL,NULL,1,'uuid-1','` + now + `',0,'` + now + `','` + now + `')`,
 		`INSERT INTO submission_scores(submission_id,question_id,qtype,max_score,score,status,source,updated_at) VALUES(1,'q1','judge',5,5,'auto','objective','` + now + `')`,
 		`INSERT INTO submission_scores(submission_id,question_id,qtype,max_score,score,status,source,updated_at) VALUES(1,'q2','program',10,NULL,'pending_run','','` + now + `')`,
 		`INSERT INTO report_logs(kind,payload_id,count,status,created_at) VALUES('submissions','batch-1',1,'ok','` + now + `')`,
@@ -162,10 +162,11 @@ func TestExportImportAllData(t *testing.T) {
 	}
 
 	// 待运行的程序题重新入队，便于换机后继续运行判分
-	if len(dst.runCh) != 1 {
-		t.Fatalf("pending run jobs = %d, want 1", len(dst.runCh))
+	jobs, err := dst.pendingRuns()
+	if err != nil || len(jobs) != 1 || len(dst.runWake) != 1 {
+		t.Fatalf("pending jobs = %v err=%v", jobs, err)
 	}
-	job := <-dst.runCh
+	job := jobs[0]
 	if job.SubmissionID != 1 || job.QuestionID != "q2" || job.Revision != 1 {
 		t.Fatalf("pending run job = %+v", job)
 	}

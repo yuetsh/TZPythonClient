@@ -184,99 +184,6 @@ func cleanAnswers(p *model.Paper, answers map[string]json.RawMessage) map[string
 	return out
 }
 
-// recomputeLocked 根据每题判分记录重新汇总总分与阅卷状态。调用方需持有 s.mu。
-func (s *Service) recomputeLocked(subID int64, paper *model.Paper) string {
-	type scRow struct {
-		qtype  string
-		score  sql.NullFloat64
-		status string
-	}
-	rows, err := s.db.Query(`SELECT question_id, qtype, score, status FROM submission_scores WHERE submission_id=?`, subID)
-	m := map[string]scRow{}
-	if err == nil {
-		for rows.Next() {
-			var qid string
-			var r scRow
-			if rows.Scan(&qid, &r.qtype, &r.score, &r.status) == nil {
-				m[qid] = r
-			}
-		}
-		rows.Close()
-	}
-	var obj, prog, total float64
-	hasPendingRun, hasAIPending, hasUnfinalized := false, false, false
-	for _, q := range paper.Questions {
-		r, ok := m[q.ID]
-		if !ok {
-			hasUnfinalized = true
-			continue
-		}
-		final := false
-		if q.Type == "program" {
-			final = r.status == "graded" || r.status == "run_fail"
-		} else {
-			final = r.status == "auto"
-		}
-		if final && r.score.Valid {
-			total += r.score.Float64
-			if q.Type == "program" {
-				prog += r.score.Float64
-			} else {
-				obj += r.score.Float64
-			}
-		}
-		if q.Type == "program" {
-			switch r.status {
-			case "graded", "run_fail":
-				// 已出最终分
-			case "pending_run":
-				hasPendingRun = true
-				hasUnfinalized = true
-			case "ai_pending": // 兼容历史数据
-				hasAIPending = true
-				hasUnfinalized = true
-			default: // pending_grade / ai_suggested（兼容历史数据）
-				hasUnfinalized = true
-			}
-		} else if r.status == "pending_run" {
-			// 代码填空题运行判分中
-			hasPendingRun = true
-			hasUnfinalized = true
-		} else if r.status != "auto" {
-			hasUnfinalized = true
-		}
-	}
-	gs := "graded"
-	if hasPendingRun || hasAIPending {
-		gs = "grading"
-	} else if hasUnfinalized {
-		gs = "pending_grade"
-	}
-	_, _ = s.db.Exec(`UPDATE submissions SET grading_status=?, total_score=?, objective_score=?, program_score=?, updated_at=? WHERE id=?`,
-		gs, round2(total), round2(obj), round2(prog), nowStr(), subID)
-	return gs
-}
-
-type GradeInput struct {
-	QuestionID string  `json:"question_id"`
-	Score      float64 `json:"score"`
-	Comment    string  `json:"comment"`
-}
-
-func (s *Service) loadSubmissionPaperLocked(subID int64) (examID, examNo string, paper *model.Paper, err error) {
-	var paperJSON string
-	err = s.db.QueryRow(`SELECT s.exam_id, s.exam_no, e.paper_json FROM submissions s JOIN exams e ON e.id=s.exam_id WHERE s.id=?`, subID).
-		Scan(&examID, &examNo, &paperJSON)
-	if err != nil {
-		return "", "", nil, errNotFound
-	}
-	paper, err = model.ParsePaper(paperJSON)
-	if err != nil {
-		return "", "", nil, err
-	}
-	return
-}
-
 func (s *Service) findQuestion(p *model.Paper, qid string) *model.Question {
 	if p == nil {
 		return nil
@@ -289,34 +196,172 @@ func (s *Service) findQuestion(p *model.Paper, qid string) *model.Question {
 	return nil
 }
 
-// ManualGrade 教师人工评分。
-func (s *Service) ManualGrade(subID int64, in GradeInput, actor string) error {
+type gradingOptions struct {
+	answersReady bool
+	keepPrograms bool
+}
+
+// stageScores 将整份提交的计分结果与待运行任务一起写入事务。
+// 首次取答案时，程序题已按同一份试卷的用例判分，无需重复执行。
+func stageScores(tx *sql.Tx, id int64, paper *model.Paper, answers map[string]json.RawMessage, opts gradingOptions) error {
+	now := nowStr()
+	for _, q := range paper.Questions {
+		if opts.keepPrograms && q.Type == "program" {
+			continue
+		}
+		var score any
+		status, source, comment := "waiting_answers", "", ""
+		maxScore := q.Score
+		if q.Scoring == "void" {
+			maxScore, status, source, comment = 0, "graded", "void", "本题作废，不计入试卷满分和个人总分"
+		} else if q.Scoring == "full_credit" {
+			score, status, source, comment = round2(q.Score), "graded", "full_credit", "全员给分，未作答也得本题满分"
+		} else if q.Type == "program" {
+			status = "pending_run"
+		} else if opts.answersReady {
+			points := GradeObjective(q, answers[q.ID], paper.MultiplePartial)
+			if q.Type == "blank" && blankCanRunGrade(q) && points < q.Score-1e-6 {
+				status = "pending_run"
+			} else {
+				score, status, source = points, "auto", "objective"
+			}
+		}
+		_, err := tx.Exec(`INSERT INTO submission_scores(submission_id, question_id, qtype, max_score, score, status, source, comment, updated_at)
+			VALUES(?,?,?,?,?,?,?,?,?)
+			ON CONFLICT(submission_id,question_id) DO UPDATE SET
+			max_score=excluded.max_score, score=excluded.score, status=excluded.status, source=excluded.source,
+			run_status='', comment=excluded.comment, updated_at=excluded.updated_at`,
+			id, q.ID, q.Type, maxScore, score, status, source, comment, now)
+		if err != nil {
+			return err
+		}
+		if q.Type == "program" {
+			if _, err = tx.Exec(`DELETE FROM program_runs WHERE submission_id=? AND question_id=?`, id, q.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return recompute(tx, id, paper)
+}
+
+// recompute 只有所有题目都已出分才写入总分，避免把判题异常当成零分。
+func recompute(tx *sql.Tx, id int64, paper *model.Paper) error {
+	rows, err := tx.Query(`SELECT question_id, score, status FROM submission_scores WHERE submission_id=?`, id)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type result struct {
+		status string
+		score  sql.NullFloat64
+	}
+	scores := make(map[string]result)
+	for rows.Next() {
+		var qid string
+		var r result
+		if err := rows.Scan(&qid, &r.score, &r.status); err != nil {
+			return err
+		}
+		scores[qid] = r
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var obj, prog float64
+	var pending, waiting, failed bool
+	for _, q := range paper.Questions {
+		if q.Scoring == "void" {
+			continue
+		}
+		r := scores[q.ID]
+		switch r.status {
+		case "pending_run":
+			pending = true
+		case "waiting_answers":
+			waiting = true
+		case "auto", "graded":
+			if !r.score.Valid {
+				failed = true
+			} else if q.Type == "program" {
+				prog += r.score.Float64
+			} else {
+				obj += r.score.Float64
+			}
+		default:
+			failed = true
+		}
+	}
+	status := "graded"
+	switch {
+	case failed:
+		status = "judge_error"
+	case waiting:
+		status = "waiting_answers"
+	case pending:
+		status = "grading"
+	}
+	var total, objective, program any
+	if status == "graded" {
+		total, objective, program = round2(obj+prog), round2(obj), round2(prog)
+	}
+	_, err = tx.Exec(`UPDATE submissions SET grading_status=?, total_score=?, objective_score=?, program_score=?, updated_at=? WHERE id=?`,
+		status, total, objective, program, nowStr(), id)
+	return err
+}
+
+// RetryGrading 仅重试异常任务。试卷和学生答案由服务端读取，不接受指定成绩。
+func (s *Service) RetryGrading(id int64, actor string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var status string
-	if err := s.db.QueryRow(`SELECT status FROM submissions WHERE id=?`, subID).Scan(&status); err != nil {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var raw string
+	err = tx.QueryRow(`SELECT e.paper_json FROM submissions s JOIN exams e ON e.id=s.exam_id
+		WHERE s.id=? AND s.status='submitted'`, id).Scan(&raw)
+	if err == sql.ErrNoRows {
 		return errNotFound
 	}
-	_, _, paper, err := s.loadSubmissionPaperLocked(subID)
 	if err != nil {
 		return err
 	}
-	q := s.findQuestion(paper, in.QuestionID)
-	if q == nil {
-		return errors.New("题目不存在")
-	}
-	if in.Score < 0 || in.Score > q.Score {
-		return fmt.Errorf("分数必须在 0 到 %g 之间", q.Score)
-	}
-	res, err := s.db.Exec(`UPDATE submission_scores SET score=?, status='graded', source='human', comment=?, ai_error='', updated_at=?
-		WHERE submission_id=? AND question_id=?`, round2(in.Score), strings.TrimSpace(in.Comment), nowStr(), subID, in.QuestionID)
+	paper, err := model.ParsePaper(raw)
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return errors.New("该题尚未生成判分记录")
+	res, err := tx.Exec(`UPDATE submission_scores SET status='pending_run', score=NULL, source='', comment='', run_status='', updated_at=?
+		WHERE submission_id=? AND qtype IN ('program','blank') AND status='judge_error'`, nowStr(), id)
+	if err != nil {
+		return err
 	}
-	s.recomputeLocked(subID, paper)
-	s.Audit(actor, "manual_grade", fmt.Sprintf("sub=%d q=%s score=%g", subID, in.QuestionID, in.Score))
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return errors.New("没有可重试的异常题目")
+	}
+	if _, err = tx.Exec(`DELETE FROM program_runs WHERE submission_id=? AND question_id IN
+		(SELECT question_id FROM submission_scores WHERE submission_id=? AND status='pending_run')`, id, id); err != nil {
+		return err
+	}
+	if err = invalidateReport(tx, id); err != nil {
+		return err
+	}
+	if err = recompute(tx, id, paper); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.wakeRunner()
+	s.Audit(actor, "retry_grading", fmt.Sprintf("sub=%d questions=%d", id, n))
 	return nil
+}
+
+func invalidateReport(tx *sql.Tx, id int64) error {
+	_, err := tx.Exec(`UPDATE submissions SET revision=revision+1, synced=0, sync_error='' WHERE id=?`, id)
+	return err
 }

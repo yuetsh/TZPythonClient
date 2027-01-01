@@ -17,7 +17,7 @@
         <table>
           <thead>
             <tr>
-              <th style="width: 56px">序号</th><th>准考证号</th><th>姓名</th><th>班级</th><th>场次</th><th>状态</th><th>阅卷状态</th><th>总分</th><th>客观题</th><th>程序题</th><th>提交时间</th><th>上报</th><th>操作</th>
+              <th style="width: 56px">序号</th><th>准考证号</th><th>姓名</th><th>班级</th><th>场次</th><th>状态</th><th>判分状态</th><th>总分</th><th>客观题</th><th>程序题</th><th>提交时间</th><th>上报</th><th>操作</th>
             </tr>
           </thead>
           <tbody>
@@ -44,7 +44,7 @@
               </td>
               <td>
                 <n-button v-if="s.id && s.status !== 'unsubmitted' && s.status !== undefined" size="small" type="primary" @click="openDetail(s)">
-                  {{ s.status === 'submitted' ? '查看 / 阅卷' : '查看' }}
+                  查看
                 </n-button>
                 <span v-else class="muted">-</span>
               </td>
@@ -83,6 +83,13 @@
           该试卷来自数据中心，正确答案不在本机显示；客观题由考后从数据中心获取的答案自动判分。
         </n-alert>
 
+        <n-alert v-if="canRetry" type="warning" :bordered="false" style="margin-bottom: 12px">
+          <div class="row">
+            <span>部分题目判题异常，暂不计算总分。请检查运行环境或试卷配置后重试。</span>
+            <n-button size="small" :loading="retrying" @click="retryGrading">重新判题</n-button>
+          </div>
+        </n-alert>
+
         <div class="q-toolbar">
           <span class="muted" style="font-size: 13px">共 {{ (selected.paper?.questions || []).length }} 题</span>
           <span style="flex: 1"></span>
@@ -95,9 +102,10 @@
             <span class="q-no-sm">{{ qi + 1 }}</span>
             <span class="tag">{{ typeLabel(q.type) }}</span>
             <span v-if="stemBrief(q.stem)" class="q-stem-brief" :title="stemBrief(q.stem)">{{ stemBrief(q.stem) }}</span>
-            <span class="muted" style="white-space: nowrap">{{ q.score }} 分</span>
+            <span class="muted" style="white-space: nowrap">{{ q.scoring === 'void' ? '原 ' : '' }}{{ q.score }} 分</span>
             <span style="flex: 1"></span>
-            <template v-if="q.type !== 'program'">
+            <span v-if="q.scoring" class="badge warn">{{ q.scoring === 'void' ? '作废' : '全员给分' }}</span>
+            <template v-else-if="q.type !== 'program'">
               <span v-if="scoreOf(q.id) && objVerdictText(q)" class="verdict" :class="objVerdictClass(q)">{{ objVerdictText(q) }}</span>
               <span v-if="scoreOf(q.id) && objState(q) === 'partial'" class="muted" style="font-size: 13px">得分 {{ scoreOf(q.id).score }} 分</span>
               <span v-if="scoreOf(q.id) && !objVerdictText(q)" class="badge" :class="scoreBadge(scoreOf(q.id))">{{ scoreStatusLabel(scoreOf(q.id)) }}</span>
@@ -133,7 +141,6 @@
                   <span class="muted">题目代码与作答：</span><template v-for="(seg, si) in codeSegments(q)" :key="si"><span v-if="'text' in seg" v-html="highlightPython(seg.text)"></span><span v-else class="blank-fill" :class="blankOk(q.blanks[seg.blank], rawBlank(q.id, seg.blank)) ? 'ok' : 'err'">{{ rawBlank(q.id, seg.blank) || '（空）' }}</span></template>
                 </div>
                 可接受答案：<span v-for="(b, bi) in q.blanks || []" :key="bi" style="margin-right: 10px; color: #15803d">第{{ bi + 1 }}空 {{ (b.accept || []).join(' / ') }}</span>
-                <div v-if="scoreOf(q.id) && scoreOf(q.id).source === 'run_ok'" style="color: #15803d; margin-top: 4px">{{ scoreOf(q.id).comment || '运行输出与参考答案一致' }}，按运行结果判对</div>
               </div>
             </div>
           </template>
@@ -156,7 +163,7 @@
             <div v-if="!selected.answers_hidden && q.reference" class="muted" style="font-size: 13px; margin-top: 6px; white-space: pre-wrap">参考答案 / 评分要点：{{ q.reference }}</div>
 
             <!-- 运行结果 -->
-            <template v-if="runOf(q.id)">
+            <template v-if="!q.scoring && runOf(q.id)">
               <div class="row" style="margin-top: 10px">
                 <span class="muted">运行结果：</span>
                 <span class="badge" :class="runOf(q.id).run_status === 'success' ? 'ok' : 'err'">{{ runStatusLabel(runOf(q.id).run_status) }}</span>
@@ -173,22 +180,10 @@
             </template>
             <div v-else-if="scoreOf(q.id) && scoreOf(q.id).status === 'pending_run'" class="alert info" style="margin-top: 10px">排队运行中，稍后自动刷新…</div>
 
-            <div v-if="scoreOf(q.id) && scoreOf(q.id).comment" class="alert info" style="margin-top: 10px">{{ scoreOf(q.id).comment }}</div>
-
-            <!-- 人工评分 -->
-            <div v-if="scoreOf(q.id) && ['pending_grade', 'graded'].includes(scoreOf(q.id).status)" class="grade-form">
-              <div class="row">
-                <span class="muted" style="font-size: 13px">人工评分：</span>
-                <n-input-number :value="gradeInputs[q.id].score" :min="0" :max="q.score" :step="0.5" style="width: 110px" placeholder="分数" @update:value="(v: number | null) => setGradeScore(q.id, v)" />
-                <span class="muted">/ {{ q.score }} 分</span>
-                <n-input :value="gradeInputs[q.id].comment" placeholder="评语（可选）" style="flex: 1; min-width: 180px" @update:value="(v: string) => setGradeComment(q.id, v)" />
-                <n-button size="small" type="primary" :loading="grading === q.id" :disabled="grading === q.id" @click="submitGrade(q, q.id)">
-                  {{ grading === q.id ? '保存中…' : '保存评分' }}
-                </n-button>
-              </div>
-              <div v-if="scoreOf(q.id).status === 'graded' && scoreOf(q.id).source === 'human' && scoreOf(q.id).comment" class="muted" style="font-size: 12px; margin-top: 4px">人工评语：{{ scoreOf(q.id).comment }}</div>
-            </div>
           </template>
+          <div v-if="scoreOf(q.id)?.comment" class="judge-message" :class="{ failed: scoreOf(q.id).status === 'judge_error' }">
+            {{ scoreOf(q.id).comment }}
+          </div>
           </div>
         </div>
       </div>
@@ -232,8 +227,10 @@ const sessionOptions = computed(() => {
 const statusOptions = [
   { label: '全部考生', value: 'all' },
   { label: '全部已提交', value: '' },
-  { label: '待运行 / 待阅卷', value: 'pending' },
-  { label: '已完成阅卷', value: 'graded' },
+  { label: '未完成判分', value: 'pending' },
+  { label: '判题异常', value: 'judge_error' },
+  { label: '等待答案', value: 'waiting_answers' },
+  { label: '已完成判分', value: 'graded' },
   { label: '未提交学生', value: 'unsubmitted' },
 ]
 const examId = ref(props.initialExamId || '')
@@ -249,9 +246,10 @@ const emptyText = computed(() => {
 })
 const error = ref('')
 const selected = ref<any>(null)
-const grading = ref('')
-const gradeInputs = reactive<Record<string, { score: any; comment: string }>>({})
-const dirty = reactive(new Set<string>())
+const retrying = ref(false)
+const canRetry = computed(() => selected.value?.scores?.some((s: any) =>
+  s.status === 'judge_error' && ['program', 'blank'].includes(s.qtype),
+))
 const expandedQ = reactive(new Set<string>())
 
 function toggleQuestion(qid: string) {
@@ -299,23 +297,22 @@ function studentStatusClass(s: string) {
   return ''
 }
 function gradeLabel(s: string) {
-  const m: Record<string, string> = { none: '未提交', grading: '判分中', pending_grade: '待阅卷', graded: '已完成' }
+  const m: Record<string, string> = { none: '未提交', grading: '判分中', waiting_answers: '等待答案', judge_error: '判题异常', graded: '已完成' }
   return m[s] || s || '-'
 }
 function gradeClass(s: string) {
-  return s === 'graded' ? 'ok' : s === 'pending_grade' ? 'warn' : s === 'grading' ? 'info' : ''
+  return s === 'graded' ? 'ok' : ['judge_error', 'waiting_answers'].includes(s) ? 'warn' : s === 'grading' ? 'info' : ''
 }
 function scoreStatusLabel(sc: any) {
   if (!sc) return ''
   if (sc.status === 'auto') return '自动判分'
   if (sc.status === 'pending_run') return '排队运行中'
-  if (sc.status === 'run_fail') return '运行未通过'
-  if (sc.status === 'pending_grade') return '待阅卷'
+  if (sc.status === 'waiting_answers') return '等待答案'
+  if (sc.status === 'judge_error') return '判题异常'
   if (sc.status === 'graded') {
     if (sc.source === 'run_ok') return '运行通过（满分）'
     if (sc.source === 'run_partial') return '部分通过'
     if (sc.source === 'run_fail') return '运行未通过'
-    if (sc.source === 'human') return '已评分（人工）'
     return '已评分'
   }
   return sc.status
@@ -327,7 +324,7 @@ function scoreBadge(sc: any) {
     if (sc.source === 'run_partial') return 'warn'
     return 'ok'
   }
-  if (sc.status === 'run_fail') return 'err'
+  if (sc.status === 'judge_error') return 'err'
   return 'warn'
 }
 function runStatusLabel(s: string) {
@@ -399,7 +396,7 @@ function objEmpty(q: any): boolean {
 }
 function objState(q: any): 'correct' | 'partial' | 'wrong' | 'empty' | '' {
   const sc = scoreOf(q.id)
-  if (!sc) return ''
+  if (q.scoring || !sc || !['auto', 'graded'].includes(sc.status)) return ''
   if (objEmpty(q)) return 'empty'
   if (sc.score === null || sc.score === undefined) return ''
   if (sc.score >= q.score - 1e-6) return 'correct'
@@ -471,21 +468,8 @@ function onSearchEnter() {
   loadList()
 }
 
-function initGradeInputs(d: any) {
-  for (const qq of d.paper?.questions || []) {
-    if (qq.type !== 'program') continue
-    if (dirty.has(qq.id)) continue
-    const sc = (d.scores || []).find((s: any) => s.question_id === qq.id)
-    gradeInputs[qq.id] = {
-      score: sc && sc.status !== 'pending_run' && sc.score !== null && sc.score !== undefined ? sc.score : null,
-      comment: sc && sc.comment ? sc.comment : '',
-    }
-  }
-}
-
 function applyDetail(d: any) {
   selected.value = d
-  initGradeInputs(d)
   scheduleDetailRefresh()
 }
 
@@ -511,8 +495,6 @@ function scheduleDetailRefresh() {
 async function openDetail(row: any) {
   if (!row.id) return
   try {
-    for (const k of Object.keys(gradeInputs)) delete gradeInputs[k]
-    dirty.clear()
     expandedQ.clear()
     const d = await adminApi<any>('GET', `/api/admin/submissions/${row.id}`)
     applyDetail(d)
@@ -528,39 +510,22 @@ function closeDetail() {
   loadList()
 }
 
-function setGradeScore(qid: string, v: number | null) {
-  gradeInputs[qid].score = v
-  dirty.add(qid)
-}
-
-function setGradeComment(qid: string, v: string) {
-  gradeInputs[qid].comment = v
-  dirty.add(qid)
-}
-
-async function submitGrade(qq: any, qid: string) {
-  const input = gradeInputs[qid]
-  if (!input || input.score === '' || input.score === null) {
-    fb.warn('请输入分数')
-    return
-  }
-  const score = Number(input.score)
-  if (isNaN(score) || score < 0 || score > qq.score) {
-    fb.warn(`分数必须在 0 到 ${qq.score} 之间`)
-    return
-  }
-  grading.value = qid
+async function retryGrading() {
+  if (!selected.value || !canRetry.value || retrying.value) return
+  const id = selected.value.id
+  retrying.value = true
+  clearTimeout(detailTimer)
   try {
-    const d = await adminApi<any>('POST', `/api/admin/submissions/${selected.value.id}/grade`, { question_id: qid, score, comment: input.comment || '' })
-    dirty.delete(qid)
-    applyDetail(d)
+    const d = await adminApi<any>('POST', `/api/admin/submissions/${id}/retry`, {})
+    if (selected.value?.id === id) applyDetail(d)
+    fb.ok('异常题目已重新排队')
   } catch (e: any) {
-    fb.error(e.message || '保存评分失败')
+    fb.error(e.message || '重新判题失败')
+    scheduleDetailRefresh()
   } finally {
-    grading.value = ''
+    retrying.value = false
   }
 }
-
 
 function onStatusFilterChange(val: string) {
   statusFilter.value = val || ''
@@ -646,5 +611,6 @@ onBeforeUnmount(() => {
 .blank-fill { display: inline-block; padding: 0 3px; margin: 0; border-radius: 4px; font-weight: 700; font-size: 16px; line-height: 1.5; vertical-align: baseline; }
 .blank-fill.ok { color: #15803d; background: #dcfce7; border: 1px solid #86efac; }
 .blank-fill.err { color: #b91c1c; background: #fee2e2; border: 1px solid #fca5a5; }
-.grade-form { background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
+.judge-message { margin-top: 10px; color: var(--muted); overflow-wrap: anywhere; }
+.judge-message.failed { color: var(--err); }
 </style>

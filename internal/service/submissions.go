@@ -20,8 +20,6 @@ type ScoreRow struct {
 	Status     string   `json:"status"`
 	Source     string   `json:"source"`
 	Comment    string   `json:"comment"`
-	Model      string   `json:"model"`
-	AIError    string   `json:"ai_error"` // 兼容旧库字段，AI 阅卷已移除
 	RunStatus  string   `json:"run_status"`
 	UpdatedAt  string   `json:"updated_at"`
 }
@@ -101,7 +99,7 @@ func (s *Service) ListSubmissions(examID, sessionID, status, q string) ([]Submis
 	switch status {
 	case "":
 	case "pending":
-		sqlStr += ` AND s.grading_status IN ('pending_grade','grading')`
+		sqlStr += ` AND s.grading_status IN ('grading','judge_error','waiting_answers')`
 	case "unsubmitted":
 		return s.listExamStudents(examID, sessionID, q, false)
 	case "all":
@@ -376,7 +374,7 @@ func (s *Service) listExamStudents(examID, sessionID, q string, includeSubmitted
 }
 
 func (s *Service) loadScores(subID int64) []ScoreRow {
-	rows, err := s.db.Query(`SELECT question_id, qtype, max_score, score, status, source, comment, model, ai_error, run_status, updated_at
+	rows, err := s.db.Query(`SELECT question_id, qtype, max_score, score, status, source, comment, run_status, updated_at
 		FROM submission_scores WHERE submission_id=? ORDER BY question_id`, subID)
 	if err != nil {
 		return []ScoreRow{}
@@ -386,7 +384,7 @@ func (s *Service) loadScores(subID int64) []ScoreRow {
 	for rows.Next() {
 		var r ScoreRow
 		var sc sql.NullFloat64
-		if err := rows.Scan(&r.QuestionID, &r.QType, &r.MaxScore, &sc, &r.Status, &r.Source, &r.Comment, &r.Model, &r.AIError, &r.RunStatus, &r.UpdatedAt); err == nil {
+		if err := rows.Scan(&r.QuestionID, &r.QType, &r.MaxScore, &sc, &r.Status, &r.Source, &r.Comment, &r.RunStatus, &r.UpdatedAt); err == nil {
 			r.Score = nullFloat(sc)
 			out = append(out, r)
 		}
@@ -451,7 +449,7 @@ func (s *Service) GetSubmissionDetail(id int64) (*SubmissionDetail, error) {
 type ReportConfig struct {
 	URL      string `json:"url"`
 	Token    string `json:"token"`
-	Mode     string `json:"mode"` // 固定为 after_grading（阅卷后上报），保留字段兼容旧配置
+	Mode     string `json:"mode"` // 固定为 after_grading（判分后上报），保留字段兼容旧配置
 	RoomID   string `json:"room_id"`
 	School   string `json:"school"`
 	RoomName string `json:"room_name"`

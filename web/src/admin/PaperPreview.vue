@@ -13,7 +13,9 @@
         <span class="q-no">{{ qi + 1 }}</span>
         <strong class="mono">{{ q.id }}</strong>
         <span class="tag">{{ typeLabel(q.type) }}</span>
-        <span class="muted">{{ q.score }} 分</span>
+        <span v-if="q.scoring === 'void'" class="badge warn">作废（原 {{ q.score }} 分）</span>
+        <span v-else-if="q.scoring === 'full_credit'" class="badge warn">全员给分 {{ q.score }} 分</span>
+        <span v-else class="muted">{{ q.score }} 分</span>
       </div>
 
       <div class="qstem-view" v-html="highlightStemHtml(q.stem)"></div>
@@ -67,7 +69,7 @@ const props = defineProps<{ paper: any }>()
 
 const totalScore = computed(() => {
   let s = 0
-  for (const q of props.paper?.questions || []) s += Number(q.score) || 0
+  for (const q of props.paper?.questions || []) if (q.scoring !== 'void') s += Number(q.score) || 0
   return Math.round(s * 100) / 100
 })
 

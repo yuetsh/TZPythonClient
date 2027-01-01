@@ -109,7 +109,7 @@ pre.out-block { background: #f8fafc; color: #1f2937; padding: 10px 12px; border-
 .rte-body table { border-collapse: collapse; }
 .rte-body td, .rte-body th { border: 1px solid #cbd5e1; padding: 4px 8px; }
 
-/* 题目展示（阅卷） */
+/* 题目与成绩展示 */
 .qstem-view { line-height: 1.7; word-break: break-word; }
 .qstem-view p { margin: .35em 0; }
 .qstem-view img { max-width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--line); }

@@ -74,8 +74,6 @@ CREATE TABLE IF NOT EXISTS submission_scores (
   status TEXT NOT NULL,
   source TEXT NOT NULL DEFAULT '',
   comment TEXT NOT NULL DEFAULT '',
-  model TEXT NOT NULL DEFAULT '',
-  ai_error TEXT NOT NULL DEFAULT '',
   run_status TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL,
   PRIMARY KEY (submission_id, question_id)

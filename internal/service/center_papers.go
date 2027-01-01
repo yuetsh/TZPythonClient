@@ -14,12 +14,14 @@ import (
 
 // CenterPaper 是数据中心试卷库中的一份可拉取试卷。
 type CenterPaper struct {
-	ID        string `json:"id"`
-	Title     string `json:"title"`
-	Filename  string `json:"filename"`
-	Size      int64  `json:"size"`
-	UpdatedAt string `json:"updated_at"`
-	CreatedAt string `json:"created_at"`
+	FullCreditCount int    `json:"full_credit_count,omitempty"`
+	VoidCount       int    `json:"void_count,omitempty"`
+	ID              string `json:"id"`
+	Title           string `json:"title"`
+	Filename        string `json:"filename"`
+	Size            int64  `json:"size"`
+	UpdatedAt       string `json:"updated_at"`
+	CreatedAt       string `json:"created_at"`
 }
 
 func (s *Service) centerRequest(method, path string, timeout time.Duration) (*http.Response, error) {
@@ -150,19 +152,6 @@ func (s *Service) ImportCenterPaper(id, actor string) (*Exam, error) {
 		}
 		filename = "center-paper-" + id + ext
 	}
-	return s.importExamFileWithSource(filename, data, actor, ExamSourceCenter, id, s.centerPaperUpdatedAt(id))
-}
-
-// centerPaperUpdatedAt 从数据中心试卷列表获取该试卷的更新时间（获取失败时返回空字符串，不影响拉取）。
-func (s *Service) centerPaperUpdatedAt(id string) string {
-	list, err := s.PullCenterPapers()
-	if err != nil {
-		return ""
-	}
-	for _, p := range list {
-		if p.ID == id {
-			return strings.TrimSpace(p.UpdatedAt)
-		}
-	}
-	return ""
+	updatedAt := resp.Header.Get("X-Paper-Updated-At")
+	return s.importExamFileWithSource(filename, data, actor, ExamSourceCenter, id, updatedAt)
 }

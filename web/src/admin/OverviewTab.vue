@@ -24,7 +24,7 @@
       <div class="stat-card"><div class="num">{{ info.class_count }}</div><div class="lbl">班级数</div></div>
       <div class="stat-card"><div class="num">{{ info.exam_count }}</div><div class="lbl">试卷数</div></div>
       <div class="stat-card"><div class="num">{{ info.submission_count }}</div><div class="lbl">已提交答卷</div></div>
-      <div class="stat-card"><div class="num" :style="{ color: info.pending_grade > 0 ? 'var(--warn)' : '' }">{{ info.pending_grade }}</div><div class="lbl">待阅/待运行题目</div></div>
+      <div class="stat-card"><div class="num" :style="{ color: info.pending_grade > 0 ? 'var(--warn)' : '' }">{{ info.pending_grade }}</div><div class="lbl">未完成判分题目</div></div>
     </div>
 
     <div class="panel" v-if="info">
@@ -56,7 +56,7 @@
         </div>
         <div class="row" v-else>
           <span class="muted">已结束｜已提交 {{ info.current_session.submitted_count }} 份</span>
-          <n-button size="small" @click="emit('navigate', 'grading')">查看提交与阅卷</n-button>
+          <n-button size="small" @click="emit('navigate', 'grading')">查看提交与成绩</n-button>
         </div>
       </template>
       <template v-else-if="info.current_exam">

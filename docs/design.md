@@ -25,7 +25,7 @@
 | 多选 | `multiple` | 自动判分（全对得分；`multiple_partial=true` 时少选得一半、错选 0 分） |
 | 判断 | `judge` | 自动判分 |
 | 代码填空 | `blank` | 自动判分：按空逐空比对 `accept`；未拿满分时后台将学生填空代入模板运行，与参考程序输出比对，一致则满分；提交时/结束取答案后异步 `pending_run` |
-| 程序题 | `program` | 仅 Python：OJ 方式逐个运行 `test_cases`，按通过用例比例给分，自动完成 `graded`；支持人工复核改分 |
+| 程序题 | `program` | 仅 Python：OJ 方式逐个运行 `test_cases`，按通过用例比例给分，自动完成 `graded` |
 
 ### 1.3 非目标
 
@@ -42,7 +42,7 @@
 3. 每人每场只有一条提交记录、只能提交一次：提交前二次确认；提交后答案锁定。
 4. 考试通过「场次」组织：一份试卷可按机房/时间/名单安排多场；同机房或同一考生时间不可重叠。
 5. 试卷可来自本地新建或数据中心拉取：中心来源试卷在教师机只读、无答案，机房绑定后考后凭机房令牌从数据中心取回答案再判分。
-6. 程序题使用 OJ 测试用例自动判分，不再使用 AI 阅卷（原 AI 阅卷代码与界面已移除，历史数据库字段保留兼容）。
+6. 程序题使用 OJ 测试用例自动判分。
 7. 上报为**手动触发**（管理台「数据中心上报 → 立即上报」），不再有后台定时自动上报。
 
 ---
@@ -115,7 +115,7 @@
 | 静态资源 | `embed.FS` | 前端构建产物打进 exe |
 | Python 运行时 | Python 3.8.10 embeddable amd64 zip | 3.8 是最后一个支持 Win7 的 Python；首次启动解压 |
 | 前端 | Vue 3 + Vite + TypeScript + Naive UI | `build.target: 'chrome91'`；TipTap 富文本 + CodeMirror 代码编辑器 |
-| 前端形态 | 学生端 / 管理台 两个入口 | 学生端轻量；管理台包含概览/学生名单/试卷与考试/提交与阅卷/数据中心上报/系统设置 |
+| 前端形态 | 学生端 / 管理台 两个入口 | 学生端轻量；管理台包含概览/学生名单/试卷与考试/提交与成绩/数据中心上报/系统设置 |
 
 ---
 
@@ -151,7 +151,7 @@ tzpython/
 │   │   ├── sessions.go         # 场次安排、冲突检查、延时、结束、自动结束与答案触发
 │   │   ├── student_exam.go     # 学生登录、场次解析、草稿、提交
 │   │   ├── student_run.go      # 学生试运行（并发限制）
-│   │   ├── grading.go          # 客观题/填空判分、人工评分、总分汇总
+│   │   ├── grading.go          # 客观题/填空判分、异常重试、总分汇总
 │   │   ├── blank_run.go        # 代码填空运行判分工具
 │   │   ├── worker.go           # 程序题/填空运行队列（单 worker）
 │   │   ├── submissions.go      # 提交列表/详情、上报配置、上报日志
@@ -210,10 +210,10 @@ PRAGMA busy_timeout=5000;
 - `exam_session_students(session_id, exam_no)`：场次考生名单
 - `submissions(id, session_id, exam_id, exam_no, answers_json, status, grading_status, total_score, objective_score, program_score, revision, client_uuid, started_at, submitted_at, ip, ua, synced, sync_error, created_at, updated_at)`：
   - 唯一键 `(session_id, exam_no)`；`status` 为 `draft` / `submitted`
-  - `grading_status`：`none` / `grading`（存在待运行题）/ `pending_grade`（待人工）/ `graded`
-- `submission_scores(submission_id, question_id, qtype, max_score, score, status, source, comment, model, ai_error, run_status, updated_at)`：
-  - 客观题/填空最终状态 `auto`，程序题 `graded`（兼容历史 `run_fail`），后台等待 `pending_run`，人工改分 `graded` + `source=human`
-  - `model`、`ai_error` 为历史保留字段（AI 阅卷已移除）
+  - `grading_status` 支持 `none`、`waiting_answers`（等待中心答案）、`grading`（判分中）、`judge_error`（异常）、`graded`（已完成）
+- `submission_scores(submission_id, question_id, qtype, max_score, score, status, source, comment, run_status, updated_at)`：
+  - 客观题/填空最终状态为 `auto`，程序题为 `graded`。未出分状态有 `waiting_answers`、`pending_run` 和 `judge_error`。
+  - `scoring=full_credit` 或 `void` 优先于题型规则，直接写入同名 `source` 和 `graded` 状态。作废题不参与总分汇总。
 - `program_runs(submission_id, question_id, run_status, exit_code, stdout, stderr, duration_ms, ran_at)`：保存程序题首个失败用例或填空运行输出
 - `sessions(token PK, kind, subject, exam_id, expires_at, created_at, last_seen_at)`：学生/管理员会话，唯一键 `(kind, subject)` 保证同账号单会话；`last_seen_at` 用于在线心跳
 - `admins(username PK, password_hash, must_change)`：管理员/教师账号
@@ -316,12 +316,12 @@ PRAGMA busy_timeout=5000;
   - 考试进行中且结构不兼容 → 拒绝；已有任何作答记录（含草稿）且结构不兼容 → 拒绝
   - 兼容时原地更新标题、时长、试卷内容，`answers_ready` 重置为 0、`center_updated_at` 更新；已有草稿保留
   - 更新后清理不再被任何试卷引用的旧题干图片
-  - 前端在存在进行中场次时二次确认；学生端通过 `paper_version` 约 5 秒内自动刷新题目
+  - 考试中或已有交卷时，管理台在同步前提示影响范围。同一卷所有场次的自动成绩都需重判，程序题按新用例重新运行。学生端约每 5 秒轮询并提示更新的可见题目，已交卷仍锁定。系统未保留每名学生所见的试卷快照。
 - **取回答案**：
   - 接口 `POST /api/admin/exams/{id}/fetch-answers`；自动触发：场次结束时若试卷为 `source=center`、`answers_ready=0` 且所有场次已结束，后台尝试调用一次
   - 前提：必须已完成机房绑定（中心 `/api/papers/{id}/answers` 需有效 Bearer 机房令牌）；至少安排过一个场次且所有场次均已结束
-  - 取回后按题目 ID/题型/填空数量/答案完整性校验；程序题只取回 `reference`；合并后整卷重新完整校验，失败不落库
-  - 成功后写回 `paper_json`、`answers_ready=1`，对已提交记录的非程序题按新答案重新判分（填空可运行判分时重新入队），程序题分数不动，重算总分与阅卷状态
+  - 验证试卷 ID 及版本。下载文件的 `X-Paper-Updated-At` 与答案响应的 `updated_at` 须存在且一致。再次检查场次与本地版本，逐题校验 ID、题型、填空数量及答案完整性。程序题仅合并 `reference`。
+  - 在同一事务中写回 `paper_json`、`answers_ready=1` 并重判本机已提交的答卷。首次取答案复用本版程序题结果，已取过答案时再次获取将重跑程序题。每次重判递增 `revision` 并重置上报状态，后台任务及上报回执均核对提交版本。
   - 上报门槛：中心来源试卷必须 `answers_ready=1` 才会上报
   - 注意：同步兼容更新会把 `answers_ready` 重置为 0；如果所有场次已经结束，不会自动再次取答案，需手动点击获取
 
@@ -367,9 +367,9 @@ PRAGMA busy_timeout=5000;
 
 ### 6.8 判分与后台任务
 
-**后台任务**（`Service.Start` 启动 3 个 goroutine）：
-- `runWorker`：单 worker 串行处理运行队列（容量 512），执行程序题/代码填空运行判分
-- `recoverPendingRuns`：启动时把 `status=pending_run` 的已提交记录重新入队
+**后台任务**（`Service.Start` 启动 2 个 goroutine）
+- `runWorker` 串行处理数据库中已提交答卷的 `pending_run` 题目。通道只用于唤醒。
+- 启动、提交、重判或迁移导入后唤醒，另每 30 秒检查一次遗留任务。
 - `tickLoop`：每 2 秒检查场次超时并自动结束；每 30 秒清理过期会话
 - 上报**没有**后台定时任务，仅由管理台手动触发 `PushNow`
 
@@ -383,20 +383,20 @@ PRAGMA busy_timeout=5000;
 **代码填空运行判分**：
 - 提交时若 `blankCanRunGrade`（有模板、每空都有非空 `accept`）且文本得分 < 满分 → 置 `pending_run` 入队
 - worker 先计算文本兜底分 `exact`；仅当学生每空都非空且能构造参考程序（每空取第一个非空 `accept`）时，分别运行学生代入程序与参考程序（题目的 `run_input`、`time_limit_ms`）
-- 两者均成功且输出归一化一致 → 满分，`source=run_ok`，评语“运行输出与参考答案一致”；否则保留文本得分，`source=objective`
+- 学生代码运行成功且输出与参考程序一致时给满分，标记 `source=run_ok`。学生代码运行失败或输出不一致保留文本分。环境异常或参考程序运行失败标记 `judge_error`。
 - 输出归一化：统一换行、去掉每行行尾空格/Tab、去掉末尾空行；不忽略行内空格/中间空行/大小写
 
 **程序题 OJ**：
 - 提交后所有程序题置 `pending_run` 入队；逐个用例运行，stdin 为用例输入，时限 `time_limit_ms`
-- 命中黑名单直接 `error`；`success` 且 stdout 归一化 == 期望输出归一化则通过；其余（`wrong_answer`/`failed`/`timeout`/`error`）失败，但继续跑完其余用例统计通过数
+- 输出不一致、学生代码报错、超时或命中黑名单计为该用例失败，继续测试其他用例。运行环境故障则中止本题判分。
 - `program_runs` 保存首个失败用例的状态/退出码/stdout/stderr，`duration_ms` 为全部用例累计耗时
-- 全部通过：满分 `source=run_ok`；部分通过：`round2(score*passed/total)` `source=run_partial`；0 通过：0 分 `source=run_fail`；均置 `status=graded`，不再需要人工阅卷
+- 全部通过：满分 `source=run_ok`；部分通过：`round2(score*passed/total)` `source=run_partial`；0 通过：0 分 `source=run_fail`；均置 `status=graded`
 - 执行环境：临时目录写 `main.py` 运行；精简环境变量；stdout/stderr 各截断 64KB；超时强杀；黑名单正则在 `internal/judge/judge.go`
 - worker 完成时校验 submission 状态/version 与 score 仍为 `pending_run`，避免过期任务覆盖
 
-**人工评分**：
-- 任意时间可对任意题目改分（0 ≤ score ≤ max_score），写 `source=human`、`status=graded`、评语，重算总分
-- 总分汇总 `recomputeLocked`：仅最终分状态计入总分（客观/填空 `auto`、程序题 `graded`/历史 `run_fail`）；有 `pending_run`（或历史 `ai_pending`）→ `grading`；其他未最终分（历史 `pending_grade`/`ai_suggested`）→ `pending_grade`；全部最终 → `graded`；分别累计 `objective_score`、`program_score`、`total_score`
+**异常重试与汇总**
+- 「提交与成绩」显示判分说明。修复环境后可重试异常程序题或代码填空题，使用服务器保存的试卷与作答。试卷有误时先同步中心修订版。
+- `recompute` 按判题异常、等待答案、运行中、已完成的优先级汇总状态。只有所有题目已出分，才写入 `objective_score`、`program_score` 和 `total_score`，否则三者均为 NULL。
 
 ### 6.9 上报与数据中心对接
 
@@ -426,7 +426,7 @@ PRAGMA busy_timeout=5000;
   - `uploads/` 题干图片
 - **数据迁移导入** `POST /api/admin/data/import`（≤300 MB，`confirm=导入数据`）：
   - 覆盖全部业务表与 `school`/`room_id`/`report_config`；保留管理员账号、管理员会话与 `python_path`
-  - 兼容旧迁移包残留 `ai_pending` 状态转为 `pending_grade`
+  - 导入后自动恢复数据库中待运行的任务
   - 导入后重新入队 `pending_run` 题目；处理图片替换并在成功后清理旧图；失败回滚
 - **清空全部数据** `POST /api/admin/clear-data`（`confirm=DELETE_ALL`）：
   - 删除班级、机房、学生、试卷、场次及名单、提交/得分/运行、上传图片（记录 + 磁盘文件）、上报日志、学生会话与登录失败记录；重置 `school`/`room_id`；重置 `submissions`/`report_logs` 自增
@@ -465,7 +465,7 @@ PRAGMA busy_timeout=5000;
   - 基础：`info`、`settings`、`settings/backup`、`machine/options`、`clear-data`、`clear-students`
   - 名单：`classes*`、`rooms*`、`students*`、`students/center*`
   - 试卷与场次：`exams*`、`exams/center`、`exams/import-center`、`exams/{id}/fetch-answers`、`exams/{id}/submitted-exam-nos`、`sessions*`
-  - 阅卷与导出：`submissions*`、`submissions/{id}/grade`、`export/submissions.csv|json`
+  - 成绩与导出使用 `submissions*`、`submissions/{id}/retry`、`export/submissions.csv|json`
   - 上报与数据：`report/config`、`report/push`、`report/logs`、`report/directory`、`data/export`、`data/import`
 - 静态资源：`/` 学生端、`/admin` 管理台、`/files/*` 题干图片
 
@@ -474,9 +474,7 @@ PRAGMA busy_timeout=5000;
 ## 9. 历史兼容与已移除功能
 
 - **AI 阅卷已移除**：原 `internal/grader`（DeepSeek 客户端）、`internal/service/ai.go`、AI 配置/测试接口、`adopt-ai` 接口与前端 AI 面板均已删除；程序题统一由 OJ 测试用例判分
-- 历史数据库字段保留：`submission_scores.model`、`submission_scores.ai_error`、`status` 中的 `ai_pending`/`ai_suggested` 仅为兼容旧库/旧迁移包：
-  - 导入旧迁移包时 `ai_pending` 转为 `pending_grade`
-  - 汇总逻辑把 `ai_pending` 视为运行中、`ai_suggested` 视为待人工
+- 教师机不提供人工评分接口，争议题由数据中心统一设置并在教师机同步后重判。
 - 原 `/admin/ai` 前端路由重定向到 `/admin/report`（「数据中心上报」）
 - 原 `teacher_name` 上报字段已从教师机配置移除；中心仍兼容接收旧版本教师机上报的 `teacher_name`
 
@@ -499,7 +497,7 @@ PRAGMA busy_timeout=5000;
 ## 11. 已知边界与注意事项
 
 1. 场次自动结束任务每 2 秒执行，到点后 `sessionState` 即使尚未落库也会返回 ended；学生端到点后的提交会被拒绝（`graceSeconds=30` 实际无法放宽到点后提交）。
-2. 中心来源试卷未取回答案前，客观题按无答案判 0 分；上报前必须 `answers_ready=1`。未完成机房绑定则无法取答案，也无法上报。
+2. 中心卷的客观题在取回答案前处于等待状态，整卷成绩留空。上报要求 `answers_ready=1`，未完成机房绑定无法取答案和上报。
 3. 同步兼容更新会重置 `answers_ready=0`；若全部场次已结束不会自动重取，需要手动获取。
 4. 程序题黑名单为正则匹配，注释/字符串中出现 `open(`、`os.`、`import os` 等也会被判失败。
 5. `clear-students` 会删除其他机房并清空全部场次考生名单，但保留场次本身与提交成绩。

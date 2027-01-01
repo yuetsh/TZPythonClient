@@ -131,7 +131,7 @@ func (s *Service) ExportCSV(examID string) ([]byte, error) {
 	var buf bytes.Buffer
 	buf.WriteString("\xef\xbb\xbf")
 	w := csv.NewWriter(&buf)
-	header := []string{"学校", "班级", "姓名", "准考证号", "机房", "场次", "提交时间", "版本", "总分", "客观题得分", "程序题得分", "阅卷状态", "上报状态"}
+	header := []string{"学校", "班级", "姓名", "准考证号", "机房", "场次", "提交时间", "版本", "总分", "客观题得分", "程序题得分", "判分状态", "上报状态"}
 	if exam.Paper != nil {
 		for _, q := range exam.Paper.Questions {
 			header = append(header, q.ID+"_得分", q.ID+"_作答")
@@ -163,7 +163,11 @@ func (s *Service) ExportCSV(examID string) ([]byte, error) {
 				if sc, ok := scoreMap[q.ID]; ok {
 					sp = sc.Score
 				}
-				rec = append(rec, fmtScore(sp), formatAnswer(q, answers[q.ID]))
+				value := fmtScore(sp)
+				if q.Scoring == "void" {
+					value = "作废"
+				}
+				rec = append(rec, value, formatAnswer(q, answers[q.ID]))
 			}
 		}
 		_ = w.Write(rec)

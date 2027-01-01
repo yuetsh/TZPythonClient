@@ -20,12 +20,13 @@ const (
 )
 
 type RunResult struct {
-	Status     string // success / failed / timeout / error
-	ExitCode   int
-	Stdout     string
-	Stderr     string
-	DurationMS int
-	Reason     string // 附加说明（如命中黑名单、Python 缺失）
+	SystemError bool   // 运行环境异常，不属于学生代码错误
+	Status      string // success / failed / timeout / error
+	ExitCode    int
+	Stdout      string
+	Stderr      string
+	DurationMS  int
+	Reason      string // 附加说明（如命中黑名单、Python 缺失）
 }
 
 var blockedPatterns = []*regexp.Regexp{
@@ -105,7 +106,7 @@ func RunPython(ctx context.Context, python, code, input string, timeoutMS int) R
 		return RunResult{Status: "error", ExitCode: -1, Stderr: reason, Reason: reason}
 	}
 	if python == "" {
-		return RunResult{Status: "error", ExitCode: -1, Stderr: "未找到 Python 运行环境", Reason: "未找到 Python 运行环境"}
+		return RunResult{SystemError: true, Status: "error", ExitCode: -1, Stderr: "未找到 Python 运行环境", Reason: "未找到 Python 运行环境"}
 	}
 	if timeoutMS <= 0 {
 		timeoutMS = DefaultTimeLimitMS
@@ -116,12 +117,12 @@ func RunPython(ctx context.Context, python, code, input string, timeoutMS int) R
 
 	tmp, err := os.MkdirTemp("", "tzpython-run-*")
 	if err != nil {
-		return RunResult{Status: "error", ExitCode: -1, Stderr: "创建临时目录失败: " + err.Error()}
+		return RunResult{SystemError: true, Status: "error", ExitCode: -1, Stderr: "创建临时目录失败: " + err.Error()}
 	}
 	defer os.RemoveAll(tmp)
 	mainPy := filepath.Join(tmp, "main.py")
 	if err := os.WriteFile(mainPy, []byte(code), 0o600); err != nil {
-		return RunResult{Status: "error", ExitCode: -1, Stderr: "写入代码文件失败: " + err.Error()}
+		return RunResult{SystemError: true, Status: "error", ExitCode: -1, Stderr: "写入代码文件失败: " + err.Error()}
 	}
 
 	tctx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMS)*time.Millisecond)
@@ -174,10 +175,11 @@ func RunPython(ctx context.Context, python, code, input string, timeoutMS int) R
 		res.ExitCode = ee.ExitCode()
 		return res
 	}
+	res.SystemError = true
 	res.Status = "error"
 	res.ExitCode = -1
 	if res.Stderr == "" {
-		res.Stderr = runErr.Error()
+		res.Stderr = "无法启动 Python，请检查解释器路径和执行权限。"
 	}
 	res.Reason = runErr.Error()
 	return res

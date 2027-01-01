@@ -600,7 +600,7 @@ func (s *Server) adminExtendSession(w http.ResponseWriter, r *http.Request) {
 	ok(w, e)
 }
 
-// ---------- 提交 / 阅卷 ----------
+// ---------- 提交 / 成绩 ----------
 
 func (s *Server) adminListSubmissions(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -631,18 +631,13 @@ func (s *Server) adminGetSubmission(w http.ResponseWriter, r *http.Request) {
 	ok(w, d)
 }
 
-func (s *Server) adminManualGrade(w http.ResponseWriter, r *http.Request) {
+func (s *Server) adminRetryGrading(w http.ResponseWriter, r *http.Request) {
 	id, valid := parseID(chi.URLParam(r, "id"))
 	if !valid {
 		fail(w, http.StatusBadRequest, 40001, "无效的提交 ID")
 		return
 	}
-	var in service.GradeInput
-	if err := readJSON(r, &in); err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	if err := s.svc.ManualGrade(id, in, subjectOf(r)); err != nil {
+	if err := s.svc.RetryGrading(id, subjectOf(r)); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}

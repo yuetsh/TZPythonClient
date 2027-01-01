@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -28,7 +29,6 @@ type ReportScore struct {
 	Stdout     string   `json:"stdout,omitempty"`
 	Stderr     string   `json:"stderr,omitempty"`
 	Comment    string   `json:"comment,omitempty"`
-	Model      string   `json:"model,omitempty"`
 }
 
 type ReportRecord struct {
@@ -49,7 +49,7 @@ type ReportRecord struct {
 	UA          string                     `json:"ua"`
 	Answers     map[string]json.RawMessage `json:"answers"`
 	Scores      []ReportScore              `json:"scores"`
-	TotalScore  float64                    `json:"total_score"`
+	TotalScore  *float64                   `json:"total_score"`
 }
 
 type ReportBatch struct {
@@ -78,13 +78,15 @@ var pushMu sync.Mutex
 // buildReportRecords 生成某场考试（可选指定考试场次）的提交记录。
 // onlyUnsynced=true 时只取指定场次中未上报且符合上报时机的记录（用于推送）；false 取全部已提交记录（用于导出）。
 func (s *Service) buildReportRecords(examID, sessionID string, cfg ReportConfig, onlyUnsynced bool) ([]ReportRecord, []int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var title string
 	if err := s.db.QueryRow(`SELECT title FROM exams WHERE id=?`, examID).Scan(&title); err != nil {
-		return nil, nil, errNotFound
+		return nil, nil, err
 	}
 	roomID := s.reportRoomID(cfg)
 	sqlStr := `SELECT s.id, s.client_uuid, s.revision, s.exam_no, COALESCE(st.school,''), COALESCE(st.name,''), COALESCE(c.name,''),
-		COALESCE(s.submitted_at,''), s.updated_at, s.ip, s.ua, s.answers_json, COALESCE(s.total_score,0),
+		COALESCE(s.submitted_at,''), s.updated_at, s.ip, s.ua, s.answers_json, s.total_score,
 		COALESCE(s.session_id,''), COALESCE(es.name,'')
 		FROM submissions s
 		LEFT JOIN exam_sessions es ON es.id = s.session_id
@@ -95,7 +97,7 @@ func (s *Service) buildReportRecords(examID, sessionID string, cfg ReportConfig,
 	if onlyUnsynced {
 		sqlStr += ` AND s.synced=0 AND COALESCE(s.session_id,'')=?`
 		args = append(args, sessionID)
-		sqlStr += ` AND s.grading_status='graded'`
+		sqlStr += ` AND s.grading_status='graded' AND EXISTS(SELECT 1 FROM exams WHERE id=s.exam_id AND (source<>'center' OR answers_ready=1))`
 	} else if sessionID != "" {
 		sqlStr += ` AND s.session_id=?`
 		args = append(args, sessionID)
@@ -111,7 +113,7 @@ func (s *Service) buildReportRecords(examID, sessionID string, cfg ReportConfig,
 		submittedAt, updatedAt, ip, ua, answers     string
 		sessionID, sessionName                      string
 		revision                                    int
-		total                                       float64
+		total                                       *float64
 	}
 	var subs []rawSub
 	for rows.Next() {
@@ -152,7 +154,7 @@ func (s *Service) reportScores(subID int64) []ReportScore {
 	for _, sc := range scores {
 		rs := ReportScore{
 			QuestionID: sc.QuestionID, QType: sc.QType, MaxScore: sc.MaxScore, Score: sc.Score,
-			Source: sc.Source, Comment: sc.Comment, Model: sc.Model,
+			Source: sc.Source, Comment: sc.Comment,
 		}
 		if run, ok := runs[sc.QuestionID]; ok {
 			rs.RunStatus = run.RunStatus
@@ -174,7 +176,7 @@ func (s *Service) PushNow() (int, error) {
 	s.tryCompleteRoomBinding("system")
 	cfg := s.GetReportConfig()
 	if strings.TrimSpace(cfg.URL) == "" {
-		return 0, errors.New("未配置上报地址")
+		cfg.URL = DefaultReportURL
 	}
 	if strings.TrimSpace(cfg.Token) == "" {
 		return 0, errors.New("请先在「数据中心上报」页完成机房绑定")
@@ -187,7 +189,7 @@ func (s *Service) PushNow() (int, error) {
 		return 0, err
 	}
 	if ungraded > 0 {
-		return 0, fmt.Errorf("还有 %d 份试卷未完成阅卷，请等待全部阅卷完成后再上报", ungraded)
+		return 0, fmt.Errorf("还有 %d 份试卷未完成判分，请在「提交与成绩」中检查判题状态", ungraded)
 	}
 	total := 0
 	for {
@@ -195,7 +197,10 @@ func (s *Service) PushNow() (int, error) {
 		q := `SELECT s.exam_id, COALESCE(s.session_id,'') FROM submissions s JOIN exams e ON e.id=s.exam_id WHERE s.status='submitted' AND s.synced=0 AND s.grading_status='graded' AND (e.source<>'center' OR e.answers_ready=1)`
 		q += ` GROUP BY s.exam_id, COALESCE(s.session_id,'') ORDER BY MAX(s.id) DESC LIMIT 1`
 		if err := s.db.QueryRow(q).Scan(&examID, &sessionID); err != nil {
-			break // 没有需要上报的数据
+			if errors.Is(err, sql.ErrNoRows) {
+				break
+			}
+			return total, err
 		}
 		if sessionID != "" {
 			_ = s.db.QueryRow(`SELECT COALESCE(name,'') FROM exam_sessions WHERE id=?`, sessionID).Scan(&sessionName)
@@ -246,15 +251,21 @@ func (s *Service) PushNow() (int, error) {
 			if len(failMsg) > 500 {
 				failMsg = failMsg[:500]
 			}
-			for _, id := range ids {
-				_, _ = s.db.Exec(`UPDATE submissions SET sync_error=? WHERE id=?`, failMsg, id)
+			for i, id := range ids {
+				_, _ = s.db.Exec(`UPDATE submissions SET sync_error=? WHERE id=? AND revision=? AND client_uuid=?`, failMsg, id, records[i].Revision, records[i].ClientUUID)
 			}
 			_, _ = s.db.Exec(`INSERT INTO report_logs(kind, payload_id, count, status, error, created_at) VALUES('submissions',?,?,'failed',?,?)`,
 				batch.BatchID, len(ids), failMsg, now)
 			return total, errors.New("上报失败：" + failMsg)
 		}
-		for _, id := range ids {
-			_, _ = s.db.Exec(`UPDATE submissions SET synced=1, sync_error='' WHERE id=?`, id)
+		for i, id := range ids {
+			res, err := s.db.Exec(`UPDATE submissions SET synced=1, sync_error='' WHERE id=? AND revision=? AND client_uuid=?`, id, records[i].Revision, records[i].ClientUUID)
+			if err != nil {
+				return total, err
+			}
+			if n, err := res.RowsAffected(); err != nil || n == 0 {
+				return total, errors.New("上报期间成绩已更新，请在判分完成后重新上报")
+			}
 		}
 		_, _ = s.db.Exec(`INSERT INTO report_logs(kind, payload_id, count, status, error, created_at) VALUES('submissions',?,?,'ok','',?)`,
 			batch.BatchID, len(ids), now)

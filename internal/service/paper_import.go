@@ -3,6 +3,7 @@ package service
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"html"
 	"io"
 	"net/url"
+	"os"
 	"path"
 	"regexp"
 	"strings"
@@ -49,6 +51,7 @@ type paperImportCtx struct {
 	zipBase    map[string]string
 	zipBaseDup map[string]bool
 	cache      map[string]string
+	images     map[[sha256.Size]byte]string
 	uploaded   []string
 }
 
@@ -260,6 +263,12 @@ func (s *Service) importExamJSON(fallbackTitle string, data []byte, ctx *paperIm
 	for i := range paper.Questions {
 		addNamed(paper.Questions[i].Images)
 	}
+	// 从查找旧图到保存试卷持有同一把锁，避免并发同步删除已复用的图片。
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if source == ExamSourceCenter && centerPaperID != "" {
+		ctx.indexPaperImages(centerPaperID)
+	}
 	for i := range paper.Questions {
 		q := &paper.Questions[i]
 		label := fmt.Sprintf("第 %d 题", i+1)
@@ -289,7 +298,7 @@ func (s *Service) importExamJSON(fallbackTitle string, data []byte, ctx *paperIm
 		// 数据中心下发的试卷不保留正确答案，答案仅在考后向数据中心获取用于判分。
 		paper = *HidePaperAnswers(&paper)
 	}
-	return s.saveExamWithSource(ExamInput{
+	return s.saveExamLocked(ExamInput{
 		Title:       title,
 		DurationMin: dur,
 		RoomID:      strings.TrimSpace(raw.RoomID),
@@ -442,16 +451,52 @@ func (c *paperImportCtx) lookupZipImage(src string) (*zipImageFile, string, bool
 	return nil, "", false
 }
 
+// 复用同卷中内容未变的配图，避免学生端把随机生成的新图片地址当作题目勘误。
+func (c *paperImportCtx) indexPaperImages(paperID string) {
+	c.images = make(map[[sha256.Size]byte]string)
+	var doc string
+	if err := c.svc.db.QueryRow(`SELECT paper_json FROM exams WHERE center_paper_id=?`, paperID).Scan(&doc); err != nil {
+		return
+	}
+	seen := make(map[string]bool)
+	for _, u := range uploadedURLRe.FindAllString(doc, -1) {
+		if seen[u] {
+			continue
+		}
+		seen[u] = true
+		if file, ok := c.svc.UploadFilePath(strings.TrimPrefix(u, "/files/")); ok {
+			if data, err := os.ReadFile(file); err == nil {
+				c.images[sha256.Sum256(data)] = u
+			}
+		}
+	}
+}
+
+func (c *paperImportCtx) saveImage(name string, data []byte) (string, error) {
+	digest := sha256.Sum256(data)
+	if u, ok := c.images[digest]; ok {
+		return u, nil
+	}
+	u, err := c.svc.SaveUpload(name, data)
+	if err != nil {
+		return "", err
+	}
+	if c.images != nil {
+		c.images[digest] = u
+	}
+	c.uploaded = append(c.uploaded, u)
+	return u, nil
+}
+
 func (c *paperImportCtx) uploadZipImage(key string, img *zipImageFile) (string, error) {
 	if u, ok := c.cache["zip:"+key]; ok {
 		return u, nil
 	}
-	u, err := c.svc.SaveUpload(img.name, img.data)
+	u, err := c.saveImage(img.name, img.data)
 	if err != nil {
 		return "", fmt.Errorf("图片 %s 无效：%v", img.name, err)
 	}
 	c.cache["zip:"+key] = u
-	c.uploaded = append(c.uploaded, u)
 	return u, nil
 }
 
@@ -463,12 +508,11 @@ func (c *paperImportCtx) uploadDataURI(raw string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	u, err := c.svc.SaveUpload(name, data)
+	u, err := c.saveImage(name, data)
 	if err != nil {
 		return "", err
 	}
 	c.cache[raw] = u
-	c.uploaded = append(c.uploaded, u)
 	return u, nil
 }
 

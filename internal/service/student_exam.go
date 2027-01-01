@@ -12,6 +12,7 @@ import (
 )
 
 type StudentQuestion struct {
+	Scoring      string         `json:"scoring,omitempty"`
 	ID           string         `json:"id"`
 	Type         string         `json:"type"`
 	Stem         string         `json:"stem"`
@@ -147,7 +148,7 @@ func studentQuestions(p *model.Paper) []StudentQuestion {
 			ID:    q.ID,
 			Type:  q.Type,
 			Stem:  q.Stem,
-			Score: q.Score,
+			Score: q.Score, Scoring: q.Scoring,
 		}
 		switch q.Type {
 		case "single", "multiple":
@@ -304,18 +305,21 @@ func (s *Service) submitLocked(ex *Exam, sessionID, examNo string, answers map[s
 	var subID int64
 	var curStatus, curAnswers, clientUUID string
 	var curRev int
-	err = s.db.QueryRow(`SELECT id, status, answers_json, revision, client_uuid FROM submissions WHERE session_id=? AND exam_no=?`, sessionID, examNo).
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, "", err
+	}
+	defer tx.Rollback()
+	err = tx.QueryRow(`SELECT id, status, answers_json, revision, client_uuid FROM submissions WHERE session_id=? AND exam_no=?`, sessionID, examNo).
 		Scan(&subID, &curStatus, &curAnswers, &curRev, &clientUUID)
-	isNew := false
 	if err == sql.ErrNoRows {
-		isNew = true
 		clientUUID = auth.NewUUID()
 		if answers == nil {
 			answers = map[string]json.RawMessage{}
 		}
 		b, _ := json.Marshal(answers)
 		revision = 1
-		res, ierr := s.db.Exec(`INSERT INTO submissions(session_id, exam_id, exam_no, answers_json, status, grading_status, revision, client_uuid, started_at, submitted_at, ip, ua, synced, created_at, updated_at)
+		res, ierr := tx.Exec(`INSERT INTO submissions(session_id, exam_id, exam_no, answers_json, status, grading_status, revision, client_uuid, started_at, submitted_at, ip, ua, synced, created_at, updated_at)
 			VALUES(?,?,?,?,'submitted','grading',?,?,?,?,?,?,0,?,?)`,
 			sessionID, ex.ID, examNo, string(b), revision, clientUUID, now, now, ip, ua, now, now)
 		if ierr != nil {
@@ -341,39 +345,18 @@ func (s *Service) submitLocked(ex *Exam, sessionID, examNo string, answers map[s
 		}
 		revision = curRev + 1
 		b, _ := json.Marshal(answers)
-		if _, uerr := s.db.Exec(`UPDATE submissions SET answers_json=?, status='submitted', grading_status='grading', revision=?, client_uuid=?, submitted_at=?, ip=?, ua=?, synced=0, sync_error='', updated_at=? WHERE id=?`,
+		if _, uerr := tx.Exec(`UPDATE submissions SET answers_json=?, status='submitted', grading_status='grading', revision=?, client_uuid=?, submitted_at=?, ip=?, ua=?, synced=0, sync_error='', updated_at=? WHERE id=?`,
 			string(b), revision, clientUUID, now, ip, ua, now, subID); uerr != nil {
 			return 0, "", uerr
 		}
 	}
-	_, _ = s.db.Exec(`DELETE FROM submission_scores WHERE submission_id=?`, subID)
-	_, _ = s.db.Exec(`DELETE FROM program_runs WHERE submission_id=?`, subID)
-
-	var jobs []runJob
-	for _, q := range paper.Questions {
-		if q.Type == "program" {
-			_, _ = s.db.Exec(`INSERT INTO submission_scores(submission_id, question_id, qtype, max_score, score, status, source, updated_at)
-				VALUES(?,?,?,?,NULL,'pending_run','',?)`, subID, q.ID, q.Type, q.Score, now)
-			jobs = append(jobs, runJob{SubmissionID: subID, QuestionID: q.ID, Revision: revision})
-		} else {
-			sc := GradeObjective(q, answers[q.ID], paper.MultiplePartial)
-			// 代码填空题：文本答案未拿满分时，交给后台运行代码模板，按运行输出与参考答案比对判分
-			if q.Type == "blank" && blankCanRunGrade(q) && sc < q.Score-1e-6 {
-				_, _ = s.db.Exec(`INSERT INTO submission_scores(submission_id, question_id, qtype, max_score, score, status, source, updated_at)
-					VALUES(?,?,?,?,NULL,'pending_run','',?)`, subID, q.ID, q.Type, q.Score, now)
-				jobs = append(jobs, runJob{SubmissionID: subID, QuestionID: q.ID, Revision: revision})
-			} else {
-				_, _ = s.db.Exec(`INSERT INTO submission_scores(submission_id, question_id, qtype, max_score, score, status, source, updated_at)
-					VALUES(?,?,?,?,?,'auto','objective',?)`, subID, q.ID, q.Type, q.Score, sc, now)
-			}
-		}
+	if err = stageScores(tx, subID, paper, answers, gradingOptions{answersReady: ex.Source != ExamSourceCenter || ex.AnswersReady}); err != nil {
+		return 0, "", err
 	}
-	s.recomputeLocked(subID, paper)
-	for _, j := range jobs {
-		s.enqueueRun(j)
+	if err = tx.Commit(); err != nil {
+		return 0, "", err
 	}
-	_ = isNew
-	_ = auto
+	s.wakeRunner()
 	return revision, submittedAt, nil
 }
 

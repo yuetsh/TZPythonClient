@@ -124,7 +124,7 @@ func (s *Server) routes() {
 
 			r.Get("/submissions", s.adminListSubmissions)
 			r.Get("/submissions/{id}", s.adminGetSubmission)
-			r.Post("/submissions/{id}/grade", s.adminManualGrade)
+			r.Post("/submissions/{id}/retry", s.adminRetryGrading)
 
 			r.Get("/export/submissions.csv", s.adminExportCSV)
 			r.Get("/export/submissions.json", s.adminExportJSON)

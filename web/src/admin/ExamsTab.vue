@@ -34,9 +34,9 @@
                 <td>
                   <div class="actions">
                     <n-button v-if="e.source === 'center'" size="small" @click="openPreview(e.id)">预览</n-button>
-                    <n-button v-if="e.source === 'center' && !e.answers_ready && e.status === 'ended'" size="small" :loading="fetchingAnswersId === e.id" :disabled="!!fetchingAnswersId" @click="fetchAnswers(e)">获取答案并判分</n-button>
+                    <n-button v-if="e.source === 'center' && e.status === 'ended'" size="small" :loading="fetchingAnswersId === e.id" :disabled="!!fetchingAnswersId" @click="fetchAnswers(e)">{{ e.answers_ready ? '重新获取答案并判分' : '获取答案并判分' }}</n-button>
                     <n-button size="small" type="primary" @click="openSessionModal(e)">安排场次</n-button>
-                    <n-button v-if="e.status === 'ended' || e.submitted_count > 0" size="small" @click="emit('goto-grading', e.id)">阅卷 / 成绩</n-button>
+                    <n-button v-if="e.status === 'ended' || e.submitted_count > 0" size="small" @click="emit('goto-grading', e.id)">查看成绩</n-button>
                     <n-button v-if="e.status !== 'running' && e.submission_count === 0 && !e.session_count" size="small" type="error" secondary @click="deleteExam(e)">删除</n-button>
                   </div>
                 </td>
@@ -120,7 +120,9 @@
           <tbody>
             <tr v-for="(p, idx) in centerModal.papers" :key="p.id">
               <td class="muted">{{ idx + 1 }}</td>
-              <td><strong>{{ p.title }}</strong></td>
+              <td><strong>{{ p.title }}</strong>
+                <div v-if="p.full_credit_count || p.void_count" class="muted">全员给分 {{ p.full_credit_count || 0 }} 题 · 作废 {{ p.void_count || 0 }} 题</div>
+              </td>
               <td class="muted break">{{ p.filename }}</td>
               <td class="muted" style="white-space: nowrap">{{ fmtSize(p.size) }}</td>
               <td class="muted" style="font-size: 12px; white-space: nowrap">{{ fmtDateTime(p.updated_at) }}</td>
@@ -539,11 +541,12 @@ async function openPreview(id: string) {
 
 async function fetchAnswers(e: any) {
   if (fetchingAnswersId.value) return
+  if (e.answers_ready && !(await fb.confirm('将根据中心答案和本机已同步的测试用例重新判分，争议题按全卷统一规则处理。完成后请重新上报成绩。', '重新获取答案并判分？'))) return
   fetchingAnswersId.value = e.id
   try {
     const res = await adminApi<any>('POST', `/api/admin/exams/${e.id}/fetch-answers`, {})
     await load()
-    fb.ok(`已从数据中心获取答案并完成判分${res && typeof res.regraded === 'number' ? `（重新判分 ${res.regraded} 份提交）` : ''}`)
+    fb.ok(`已获取答案并启动自动判分${res && typeof res.regraded === 'number' ? `（重新判分 ${res.regraded} 份提交）` : ''}`)
   } catch (err: any) {
     fb.error('获取答案失败：' + (err.message || '未知错误'))
   } finally {
@@ -590,31 +593,35 @@ function hasCenterUpdate(p: any) {
 
 async function pullCenterPaper(p: any) {
   if (centerModal.pullingId) return
-  const local = localExamFor(p)
-  const existed = !!local
+  const existing = localExamFor(p)
   centerModal.pullingId = p.id
-  if (local && local.status === 'running') {
-    const ok = await fb.confirm(
-      `试卷「${local.title}」当前正在考试中，同步后会立即把数据中心的最新内容推送给正在作答的学生（约 5 秒内自动刷新题目，已作答内容不受影响；若结构发生变化将被拒绝）。\n\n确认仍要同步这份试卷吗？`,
-      '考试进行中，确认同步试卷？',
-    )
-    if (!ok) {
-      centerModal.pullingId = ''
-      return
-    }
-  }
   try {
+    const local = existing && await adminApi<any>('GET', `/api/admin/exams/${existing.id}`)
+    if (local && (local.status === 'running' || local.submitted_count > 0)) {
+      const notes = []
+      if (p.full_credit_count || p.void_count) {
+        notes.push(`新版全员给分 ${p.full_credit_count || 0} 题，作废 ${p.void_count || 0} 题。`)
+      }
+      if (local.status === 'running') {
+        notes.push('在线学生端约 5 秒后刷新，保留已填答案。请通知学生复查修改的题目，必要时延时。')
+      }
+      if (local.submitted_count > 0) {
+        notes.push(`本机各场次已有 ${local.submitted_count} 份交卷，学生无法再作答。同步后将按新版重新判分，需重新上报。若题意有变，请先确认统一处理办法。`)
+      }
+      const ok = await fb.confirm(notes.join('\n\n'), `确认同步「${local.title}」？`)
+      if (!ok) return
+    }
     const saved = await adminApi<any>('POST', '/api/admin/exams/import-center', { id: p.id })
     centerModal.show = false
     await load()
-    if (existed) {
-      const extra = local?.answers_ready ? '原已获取的答案已重置，请在考试全部结束后重新点击“获取答案并判分”。' : ''
+    if (existing) {
+      const extra = local?.status === 'ended' ? '请点击“获取答案并判分”，判分完成后重新上报。' : ''
       fb.ok(`已同步数据中心试卷「${saved.title}」的最新内容：共 ${saved.question_count} 题，总分 ${saved.total_score} 分。${extra}`)
     } else {
       fb.ok(`已从数据中心拉取试卷「${saved.title}」：共 ${saved.question_count} 题，总分 ${saved.total_score} 分。可在列表中点击“预览”查看，或点击“安排场次”设置考试。`)
     }
   } catch (e: any) {
-    fb.error((existed ? '同步试卷失败：' : '拉取试卷失败：') + (e.message || '未知错误'))
+    fb.error((existing ? '同步试卷失败：' : '拉取试卷失败：') + (e.message || '未知错误'))
   } finally {
     centerModal.pullingId = ''
   }

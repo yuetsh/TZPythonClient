@@ -45,7 +45,7 @@ type Service struct {
 	logf    func(format string, args ...any)
 
 	mu       sync.Mutex // 保护考试状态与提交相关的读-改-写
-	runCh    chan runJob
+	runWake  chan struct{}
 	runSem   chan struct{} // 学生试运行并发限制
 	stopCh   chan struct{}
 	stopOnce sync.Once
@@ -65,7 +65,7 @@ func New(db *sql.DB, dataDir, version string, logf func(string, ...any)) *Servic
 		dataDir: dataDir,
 		version: version,
 		logf:    logf,
-		runCh:   make(chan runJob, 512),
+		runWake: make(chan struct{}, 1),
 		runSem:  make(chan struct{}, 8),
 		stopCh:  make(chan struct{}),
 	}
@@ -101,36 +101,10 @@ func (s *Service) PythonPath() (string, error) {
 
 // Start 启动后台 worker：程序运行队列与考试超时检查。
 func (s *Service) Start() {
-	s.wg.Add(3)
+	s.wg.Add(2)
 	go s.runWorker()
-	go s.recoverPendingRuns()
+	s.wakeRunner()
 	go s.tickLoop()
-}
-
-// recoverPendingRuns 启动时把上次未跑完的待运行判分任务重新入队（如程序题、代码填空题）。
-func (s *Service) recoverPendingRuns() {
-	defer s.wg.Done()
-	rows, err := s.db.Query(`SELECT s.id, s.revision, sc.question_id FROM submission_scores sc
-		JOIN submissions s ON s.id=sc.submission_id
-		WHERE sc.status='pending_run' AND s.status='submitted'`)
-	if err != nil {
-		return
-	}
-	var jobs []runJob
-	for rows.Next() {
-		var j runJob
-		if rows.Scan(&j.SubmissionID, &j.Revision, &j.QuestionID) == nil {
-			jobs = append(jobs, j)
-		}
-	}
-	rows.Close()
-	for _, j := range jobs {
-		select {
-		case s.runCh <- j:
-		case <-s.stopCh:
-			return
-		}
-	}
 }
 
 func (s *Service) Stop() {
@@ -151,6 +125,7 @@ func (s *Service) tickLoop() {
 		case <-t1.C:
 			s.checkSessionTimeouts()
 		case <-t2.C:
+			s.wakeRunner() // 重试临时数据库故障遗留的待运行任务
 			_, _ = s.db.Exec(`DELETE FROM sessions WHERE expires_at < ?`, nowStr())
 		}
 	}

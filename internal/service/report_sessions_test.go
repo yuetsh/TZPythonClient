@@ -119,7 +119,7 @@ func TestPushNowBySessionAndExport(t *testing.T) {
 
 func TestPushNowRequiresAllGraded(t *testing.T) {
 	svc, roomID := newSessionTestService(t)
-	exam := newTestExam(t, svc, "未全部阅卷检查")
+	exam := newTestExam(t, svc, "未全部判分检查")
 	now := time.Now().UTC()
 	start, end := fmtTime(now.Add(-time.Minute)), fmtTime(now.Add(10*time.Minute))
 
@@ -144,18 +144,18 @@ func TestPushNowRequiresAllGraded(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 模拟仍有试卷未完成阅卷
-	if _, err := svc.db.Exec(`UPDATE submissions SET grading_status='pending_grade' WHERE exam_no='S001'`); err != nil {
+	// 模拟仍有试卷未完成判分
+	if _, err := svc.db.Exec(`UPDATE submissions SET grading_status='grading' WHERE exam_no='S001'`); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := svc.PushNow(); err == nil || n != 0 || !strings.Contains(err.Error(), "未完成阅卷") {
-		t.Fatalf("PushNow with ungraded = %d, %v; want error 未完成阅卷", n, err)
+	if n, err := svc.PushNow(); err == nil || n != 0 || !strings.Contains(err.Error(), "未完成判分") {
+		t.Fatalf("PushNow with ungraded = %d, %v; want error 未完成判分", n, err)
 	}
 	if called != 0 {
 		t.Fatalf("center should not be called when ungraded, called=%d", called)
 	}
 
-	// 全部阅卷完成后允许上报
+	// 全部判分完成后允许上报
 	if _, err := svc.db.Exec(`UPDATE submissions SET grading_status='graded' WHERE exam_no='S001'`); err != nil {
 		t.Fatal(err)
 	}

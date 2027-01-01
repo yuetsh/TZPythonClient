@@ -106,14 +106,14 @@
 | POST | `/api/admin/exams/import-center` | `{"id"}`：从数据中心下载该试卷（`GET {中心}/api/papers/{id}/download`，`.json` 或 `.zip`）并走本机导入流程，返回新建的试卷；找不到（404）或下载/导入失败返回 400 |
 | GET/DELETE | `/api/admin/exams/{id}` | 详情 / 删除（已有提交时拒绝） |
 | GET | `/api/admin/exams/{id}/submitted-exam-nos` | 该试卷已有提交记录的考号列表（跨场次），安排场次时已提交考生默认不选中 |
-| POST | `/api/admin/exams/{id}/fetch-answers` | 从数据中心取回该中心来源试卷的答案并重算历史提交（仅 `source=center`、已完成机房绑定、至少安排过一场且所有场次均已结束）；返回 `{regraded}` |
+| POST | `/api/admin/exams/{id}/fetch-answers` | 中心卷已完成机房绑定且本机至少一场、所有场次均已结束时可用。校验试卷编号、版本、计分方式和题目结构，按新答案重判，返回 `{regraded}`。若答案已就绪，再次获取也会重跑程序题。完成后须重新上报 |
 | GET/POST | `/api/admin/sessions` | 考试场次列表 / 新建场次 `{exam_id, room_id, name, start_at, end_at, student_nos:[...]}`（同机房时间不可重叠，同一考生时间不可重叠；名单可为空，后续再补；空名称自动生成「第 N 场」） |
 | GET/PUT/DELETE | `/api/admin/sessions/{id}` | 场次详情 / 修改 / 删除（有提交时拒绝）；场次进行中时 PUT 仅允许调整考生名单：可新增考生，不能移除已登录或已有提交/草稿记录的考生，场次名称与时间不变；已结束场次不能修改 |
 | POST | `/api/admin/sessions/{id}/end` | 结束场次（自动提交有草稿的未交卷学生） |
 | POST | `/api/admin/sessions/{id}/extend` | `{"minutes"}` 延时 |
-| GET | `/api/admin/submissions?exam_id=&session_id=&status=&q=` | 提交列表；`status` 可为 `pending`（待人工/运行中）、`graded`、`unsubmitted`（未提交的名单学生）、`all`（全部考生，含已提交/作答中/已退出但有草稿/缺考/已禁用/已删除/已登录未作答/未登录未作答状态）；`session_id` 可按场次筛选。`unsubmitted`/`all` 汇总该考试所有场次的考生名单并返回 `session_name`，未传 `exam_id` 时返回空列表。在线状态按学生端内网心跳判定：学生页每 5 秒轮询已登录接口即刷新心跳，超过 90 秒无请求即视为离线 |
+| GET | `/api/admin/submissions?exam_id=&session_id=&status=&q=` | 提交列表；`status` 可为 `pending`（所有未完成判分的提交）、`grading`（判分中）、`waiting_answers`（等待答案）、`judge_error`（判题异常）、`graded`、`unsubmitted`（未提交的名单学生）、`all`（全部考生，含已提交/作答中/已退出但有草稿/缺考/已禁用/已删除/已登录未作答/未登录未作答状态）；`session_id` 可按场次筛选。`unsubmitted`/`all` 汇总该考试所有场次的考生名单并返回 `session_name`，未传 `exam_id` 时返回空列表。在线状态按学生端内网心跳判定：学生页每 5 秒轮询已登录接口即刷新心跳，超过 90 秒无请求即视为离线 |
 | GET | `/api/admin/submissions/{id}` | 提交详情：答案、`paper`、`scores`、`runs` |
-| POST | `/api/admin/submissions/{id}/grade` | `{"question_id","score","comment"}` 人工评分 |
+| POST | `/api/admin/submissions/{id}/retry` | 重试指定答卷中判题异常的程序题及代码填空题。无需请求参数，使用已保存的作答，返回提交详情。无可重试题目时返回 400。 |
 | GET | `/api/admin/export/submissions.csv?exam_id=` | 导出 CSV（UTF-8 BOM） |
 | GET | `/api/admin/export/submissions.json?exam_id=` | 导出 JSON（`{"exam_id","records":[...]}`，与上报记录同构） |
 | GET | `/api/admin/data/export` | 下载整机数据迁移包（`tzpython-data-<时间>.zip`）：含 `data.json`（班级/机房/学生/试卷/场次及考生/提交/判分/运行记录/上传记录/上报日志/审计日志 + 本机学校机房、上报配置）与 `uploads/` 题干图片，用于换机继续阅卷；注意上报配置与机房绑定含机房令牌 |
@@ -164,7 +164,7 @@
 ```
 - `multiple_partial=true` 时多选少选（无错选）得一半分，错选 0 分。
 - 代码填空题（`blank`）需提供 `code_template`，用 `{{1}}`、`{{2}}` … 标识第 1、2 空；每个空序号必须恰好出现一次，且数量与 `blanks` 数量一致；学生端会在代码模板的空位直接显示输入框，答案仍按 `{"blanks":[...]}` 提交并逐空比对 `accept`。可另配 `run_input`（stdin）与 `time_limit_ms`；若学生填写内容与 `accept` 文本不一致但未拿满分，后台会将填写内容代入模板运行，并与用每空第一个可接受答案生成的参考程序比较输出，输出一致则判满分，否则仍按逐空比对给分。
-- 程序题 `language` 固定 `python`，`time_limit_ms` 默认 2000，最大 10000；`test_cases` 必填（至少 1 个，最多 20 个，每个用例输入和期望输出不能同时为空，各不超过 64KB），按 OJ 方式逐个用例运行，输出比较忽略行尾空格与末尾空行，按通过用例比例给分（全部通过为满分；部分通过按比例；运行失败/超时/输出不一致 0 分）。
+- 程序题 `language` 固定 `python`，`time_limit_ms` 默认 2000，最大 10000；`test_cases` 必填（至少 1 个，最多 20 个，每个用例输入和期望输出不能同时为空，各不超过 64KB），按 OJ 方式逐个用例运行，输出比较忽略行尾空格与末尾空行，按通过用例比例给分（全部通过为满分；部分通过按比例；学生程序报错、超时、输出不一致记作该用例失败，判题环境异常暂不出分）。
 
 ### 名单导入格式
 
@@ -180,7 +180,7 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 
 ## 4. 数据上报契约（本程序 → 外部中心）
 
-配置 `report.url` 后，**手动**点击「数据中心上报 → 立即上报」（`POST /api/admin/report/push`）才推送；上报前会先检查是否全部阅卷完成（存在未同步且未完成阅卷的提交时返回错误并拒绝上报），仅推送已阅卷完成（`grading_status='graded'`）的未同步提交（中心来源试卷还需 `answers_ready=1`）。后台没有定时自动上报任务。
+手动点击「数据中心上报 → 立即上报」（`POST /api/admin/report/push`）推送未同步的成绩。地址留空时使用默认中心。中心卷未取回答案时跳过该卷。其余待上报答卷如有未完成判分的记录，会拒绝本次上报。后台没有定时上报。重判后原提交的 `revision` 递增，需再次手动上报。未出分时 JSON 导出的 `total_score` 为 `null`。
 
 按场次逐批上报：每次取出尚未同步数据中的一个场次（同一试卷的不同场次分开成批，兼容旧数据无场次时以 `exam_id` 作为场次键），合成一批 POST JSON，直到没有未同步记录：
 
@@ -213,8 +213,8 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
       "answers": { "q1": {"choice":"B"}, "q5": {"code":"..."} },
       "scores": [
         {"question_id":"q1","qtype":"single","max_score":5,"score":5,"source":"objective"},
-        {"question_id":"q5","qtype":"program","max_score":30,"score":25,"source":"human",
-         "run_status":"success","stdout":"42\n","stderr":"","comment":"..."}
+        {"question_id":"q5","qtype":"program","max_score":30,"score":25,"source":"run_partial",
+         "run_status":"wrong_answer","stdout":"42\n","stderr":"","comment":"..."}
       ],
       "total_score": 55
     }
@@ -236,6 +236,10 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 - 非 2xx 或网络错误：记录 `sync_error` 与失败日志，提交保持未同步，待下次手动“立即上报”重试（同一时间只允许一个上报任务，重复触发返回“正在上报中，请稍候”）。
 - 中心端按 `(room_id, session_id, exam_no)` 做 upsert，`client_uuid` 用于幂等去重；`session_id` 缺省时回退为 `exam_id`。
 - 失败时不会丢失本地数据；也可随时用“导出成绩 JSON/CSV”导出成绩。
-- **换机阅卷**：考试结束后来不及阅卷时，可在“系统设置 → 数据迁移”下载整机数据包，到另一台电脑安装程序并完成首次设置后导入该数据包，继续阅卷；阅卷完成后按上述上报配置推送到数据中心（数据包内已包含本机学校机房、上报配置与机房绑定，导入后可直接使用）。数据包内含机房令牌，请妥善保管。
+- **换机判分**：考试结束后来不及判分时，可在“系统设置 → 数据迁移”下载整机数据包，到另一台电脑安装程序并完成首次设置后导入该数据包，继续判分，判分完成后按上述上报配置推送到数据中心（数据包内已包含本机学校机房、上报配置与机房绑定，导入后可直接使用）。数据包内含机房令牌，请妥善保管。
 
-> 说明：AI 阅卷（DeepSeek）已于当前版本移除，`/api/admin/ai/*`、`/api/admin/submissions/{id}/adopt-ai` 接口不再提供；历史库中 `model`、`ai_error` 字段与 `ai_pending`/`ai_suggested` 状态仅作兼容展示/迁移处理。
+### 争议题的计分字段
+
+试卷、学生题目和答案响应采用相同的 `scoring` 字段。省略或空字符串按正常规则判分，`full_credit` 给所有已提交记录该题满分，`void` 将该题从满分与总分中剔除。其他值拒绝保存。下载响应头 `X-Paper-Updated-At` 与答案 `updated_at` 均必填且须一致。
+
+上报与 JSON 导出的题目 `source` 使用相应的 `full_credit` 或 `void`。作废题 `score` 为 `null`、`max_score` 为 0，原始分值仍保存在试卷中。两类争议题都不进入后台运行队列。

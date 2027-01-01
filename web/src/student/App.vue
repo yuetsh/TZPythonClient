@@ -906,6 +906,9 @@ async function poll() {
       }
       if (st.submitted && !exam.value.submitted) {
         await loadExam(true)
+      } else if (st.paper_updated_at && st.paper_updated_at !== exam.value.paper_updated_at) {
+        // 教师同步了数据中心试卷的最新内容，静默刷新题目（保留本机已作答内容）
+        await loadExam(true)
       }
     } else if (st.exam_status === 'ended') {
       if (prev !== 'ended') {

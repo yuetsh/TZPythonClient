@@ -116,7 +116,7 @@
       <n-alert v-if="centerModal.error" type="error" :bordered="false" style="margin-bottom: 12px">{{ centerModal.error }}</n-alert>
 
       <div class="muted" style="font-size: 13px; margin-bottom: 10px">
-        试卷由数据中心「试卷库」统一维护，拉取后直接导入本机试卷列表（草稿状态）。
+        试卷由数据中心「试卷库」统一维护，拉取后直接导入本机试卷列表（草稿状态）。数据中心修改过的试卷会标记「有更新」，点击「更新」即可同步；考试进行中也可同步仅修改题干/选项文字/分值等不改变题目结构的修正，学生端会自动刷新题目。
       </div>
       <div class="table-wrap">
         <table>
@@ -128,8 +128,17 @@
               <td class="muted break">{{ p.filename }}</td>
               <td class="muted" style="white-space: nowrap">{{ fmtSize(p.size) }}</td>
               <td class="muted" style="font-size: 12px; white-space: nowrap">{{ fmtDateTime(p.updated_at) }}</td>
-              <td>
-                <span v-if="isCenterPulled(p)" class="tag" title="已拉取到本机，如需重新拉取请先删除本机对应试卷">已拉取</span>
+              <td style="white-space: nowrap">
+                <template v-if="localExamFor(p)">
+                  <n-button
+                    size="small"
+                    :type="hasCenterUpdate(p) ? 'warning' : 'default'"
+                    :loading="centerModal.pullingId === p.id"
+                    :disabled="!!centerModal.pullingId"
+                    @click="pullCenterPaper(p)"
+                  >{{ hasCenterUpdate(p) ? '更新' : '重新拉取' }}</n-button>
+                  <span v-if="hasCenterUpdate(p)" class="tag" style="margin-left: 4px">有更新</span>
+                </template>
                 <n-button v-else size="small" type="primary" :loading="centerModal.pullingId === p.id" :disabled="!!centerModal.pullingId" @click="pullCenterPaper(p)">拉取</n-button>
               </td>
             </tr>
@@ -573,18 +582,31 @@ async function loadCenterPapers() {
   }
 }
 
-function isCenterPulled(p: any) {
-  return exams.value.some((e) => e.source === 'center' && e.center_paper_id === p.id)
+function localExamFor(p: any) {
+  return exams.value.find((e) => e.source === 'center' && e.center_paper_id === p.id)
+}
+
+function hasCenterUpdate(p: any) {
+  const local = localExamFor(p)
+  if (!local) return false
+  const centerAt = (p.updated_at || '').trim()
+  if (!centerAt) return false
+  return (local.center_updated_at || '') !== centerAt
 }
 
 async function pullCenterPaper(p: any) {
   if (centerModal.pullingId) return
+  const existed = !!localExamFor(p)
   centerModal.pullingId = p.id
   try {
-    const created = await adminApi<any>('POST', '/api/admin/exams/import-center', { id: p.id })
+    const saved = await adminApi<any>('POST', '/api/admin/exams/import-center', { id: p.id })
     centerModal.show = false
     await load()
-    fb.ok(`已从数据中心拉取试卷「${created.title}」：共 ${created.question_count} 题，总分 ${created.total_score} 分。可在列表中点击“预览”查看，或点击“安排场次”设置考试。`)
+    if (existed) {
+      fb.ok(`已同步数据中心试卷「${saved.title}」的最新内容：共 ${saved.question_count} 题，总分 ${saved.total_score} 分。`)
+    } else {
+      fb.ok(`已从数据中心拉取试卷「${saved.title}」：共 ${saved.question_count} 题，总分 ${saved.total_score} 分。可在列表中点击“预览”查看，或点击“安排场次”设置考试。`)
+    }
   } catch (e: any) {
     fb.error('拉取试卷失败：' + (e.message || '未知错误'))
   } finally {

@@ -1,7 +1,6 @@
 package service
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -108,16 +107,12 @@ func (s *Service) PullCenterPapers() ([]CenterPaper, error) {
 	return out, nil
 }
 
-// ImportCenterPaper 从数据中心下载指定试卷并导入为本机试卷（同一份试卷不能重复拉取）。
+// ImportCenterPaper 从数据中心下载指定试卷并导入为本机试卷；
+// 若本机已拉取过同一份试卷，则在允许时用中心最新内容原地更新（不可重复创建）。
 func (s *Service) ImportCenterPaper(id, actor string) (*Exam, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return nil, errors.New("请选择要拉取的试卷")
-	}
-	if title, err := s.findExamByCenterPaperID(id); err != nil {
-		return nil, err
-	} else if title != "" {
-		return nil, duplicateCenterPaperError(title)
 	}
 	resp, err := s.centerRequest(http.MethodGet, "/api/papers/"+url.PathEscape(id)+"/download", 60*time.Second)
 	if err != nil {
@@ -154,25 +149,19 @@ func (s *Service) ImportCenterPaper(id, actor string) (*Exam, error) {
 		}
 		filename = "center-paper-" + id + ext
 	}
-	return s.importExamFileWithSource(filename, data, actor, ExamSourceCenter, id)
+	return s.importExamFileWithSource(filename, data, actor, ExamSourceCenter, id, s.centerPaperUpdatedAt(id))
 }
 
-func duplicateCenterPaperError(title string) error {
-	if title == "" {
-		return errors.New("该试卷已从数据中心拉取过，不能重复拉取；如需重新拉取请先删除本机对应试卷")
-	}
-	return fmt.Errorf("该试卷已从数据中心拉取过（本机试卷「%s」），不能重复拉取；如需重新拉取请先删除该试卷", title)
-}
-
-// findExamByCenterPaperID 返回本机已拉取的同一份数据中心试卷标题；未拉取过时返回空字符串。
-func (s *Service) findExamByCenterPaperID(centerPaperID string) (string, error) {
-	var title string
-	err := s.db.QueryRow(`SELECT title FROM exams WHERE center_paper_id=? AND center_paper_id<>'' LIMIT 1`, centerPaperID).Scan(&title)
+// centerPaperUpdatedAt 从数据中心试卷列表获取该试卷的更新时间（获取失败时返回空字符串，不影响拉取）。
+func (s *Service) centerPaperUpdatedAt(id string) string {
+	list, err := s.PullCenterPapers()
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", nil
-		}
-		return "", err
+		return ""
 	}
-	return title, nil
+	for _, p := range list {
+		if p.ID == id {
+			return strings.TrimSpace(p.UpdatedAt)
+		}
+	}
+	return ""
 }

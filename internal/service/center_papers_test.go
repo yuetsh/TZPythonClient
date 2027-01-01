@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"tzpython"
 	"tzpython/internal/model"
@@ -22,6 +23,7 @@ func TestPullAndImportCenterPapers(t *testing.T) {
 	    {"id": "q1", "type": "judge", "stem": "<p>1+1=2</p>", "score": 5, "answer": true}
 	  ]}
 	}`)
+	p1UpdatedAt := "2026-12-31T00:00:00Z"
 	paperZip := makeZip(t, map[string][]byte{
 		"paper/paper.json":      []byte(`{"title":"压缩包试卷","paper":{"questions":[{"id":"q1","type":"judge","stem":"<p>zip</p>","score":5,"answer":false}]}}`),
 		"paper/images/fig1.png": []byte("not-a-real-png"),
@@ -33,7 +35,7 @@ func TestPullAndImportCenterPapers(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code": 0, "message": "ok",
 				"data": map[string]any{"papers": []map[string]any{
-					{"id": "p1", "title": "数据中心模拟卷", "filename": "模拟卷.json", "size": len(paperJSON), "updated_at": "2026-12-31T00:00:00Z"},
+					{"id": "p1", "title": "数据中心模拟卷", "filename": "模拟卷.json", "size": len(paperJSON), "updated_at": p1UpdatedAt},
 					{"id": "p2", "title": "压缩包试卷", "filename": "压缩卷.zip", "size": len(paperZip), "updated_at": "2026-12-31T00:00:00Z"},
 				}},
 			})
@@ -86,9 +88,78 @@ func TestPullAndImportCenterPapers(t *testing.T) {
 		t.Fatalf("imported center paper should not keep answers: %+v", e.Paper)
 	}
 
-	// 同一份试卷不能重复拉取
-	if _, err := svc.ImportCenterPaper("p1", "teacher"); err == nil || !strings.Contains(err.Error(), "已从数据中心拉取过") {
-		t.Fatalf("duplicate pull error = %v", err)
+	// 数据中心修改后重新拉取：原地更新同一份本机试卷，不产生重复记录
+	paperJSON = []byte(`{
+	  "title": "数据中心模拟卷（修订）",
+	  "duration_min": 50,
+	  "paper": {"questions": [
+	    {"id": "q1", "type": "judge", "stem": "<p>1+1=2（修订）</p>", "score": 10, "answer": true}
+	  ]}
+	}`)
+	p1UpdatedAt = "2027-01-01T08:00:00Z"
+	updated, err := svc.ImportCenterPaper("p1", "teacher")
+	if err != nil {
+		t.Fatalf("resync pull error = %v", err)
+	}
+	if updated.ID != e.ID || updated.Title != "数据中心模拟卷（修订）" || updated.DurationMin != 50 || updated.TotalScore != 10 {
+		t.Fatalf("resynced exam unexpected: %+v", updated)
+	}
+	if updated.CenterUpdatedAt != p1UpdatedAt || updated.AnswersReady {
+		t.Fatalf("resynced center_updated_at/answers_ready unexpected: %+v", updated)
+	}
+	if updated.Paper == nil || len(updated.Paper.Questions) != 1 || updated.Paper.Questions[0].Answer != nil {
+		t.Fatalf("resynced paper should be hidden answers: %+v", updated.Paper)
+	}
+	var examCount int
+	if err := svc.db.QueryRow(`SELECT COUNT(*) FROM exams WHERE center_paper_id='p1'`).Scan(&examCount); err != nil {
+		t.Fatal(err)
+	}
+	if examCount != 1 {
+		t.Fatalf("center paper p1 exam count=%d, want 1", examCount)
+	}
+	// 已有学生作答时，结构兼容的修正（仅改题干/分值）仍可同步
+	now := nowStr()
+	if _, err := svc.db.Exec(`INSERT INTO submissions(session_id, exam_id, exam_no, answers_json, status, grading_status, revision, client_uuid, submitted_at, synced, created_at, updated_at)
+		VALUES('',?,'S001','{}','submitted','graded',1,'u1',?,0,?,?)`, e.ID, now, now, now); err != nil {
+		t.Fatal(err)
+	}
+	paperJSON = []byte(`{
+	  "title": "数据中心模拟卷（二次修订）",
+	  "duration_min": 50,
+	  "paper": {"questions": [
+	    {"id": "q1", "type": "judge", "stem": "<p>1+1=2（二次修订）</p>", "score": 12, "answer": true}
+	  ]}
+	}`)
+	p1UpdatedAt = "2027-01-01T09:00:00Z"
+	updated, err = svc.ImportCenterPaper("p1", "teacher")
+	if err != nil {
+		t.Fatalf("compatible resync with submissions error = %v", err)
+	}
+	if updated.Title != "数据中心模拟卷（二次修订）" || updated.TotalScore != 12 || updated.CenterUpdatedAt != p1UpdatedAt {
+		t.Fatalf("compatible resync unexpected: %+v", updated)
+	}
+
+	// 已有作答时，结构发生变化（新增题目）不允许更新
+	paperJSON = []byte(`{
+	  "title": "数据中心模拟卷（结构变化）",
+	  "duration_min": 50,
+	  "paper": {"questions": [
+	    {"id": "q1", "type": "judge", "stem": "<p>1+1=2</p>", "score": 12, "answer": true},
+	    {"id": "q2", "type": "judge", "stem": "<p>新增题目</p>", "score": 5, "answer": true}
+	  ]}
+	}`)
+	p1UpdatedAt = "2027-01-01T10:00:00Z"
+	if _, err := svc.ImportCenterPaper("p1", "teacher"); err == nil || !strings.Contains(err.Error(), "结构发生变化") {
+		t.Fatalf("incompatible resync with submissions error = %v", err)
+	}
+
+	// 考试进行中且结构发生变化不允许更新
+	if _, err := svc.db.Exec(`INSERT INTO exam_sessions(id, exam_id, room_id, name, start_at, end_at, status, created_at, updated_at) VALUES('s_run',?,?,'进行中场次',? ,?,'running',?,?)`,
+		e.ID, "", time.Now().UTC().Add(-5*time.Minute).Format(time.RFC3339), time.Now().UTC().Add(60*time.Minute).Format(time.RFC3339), now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ImportCenterPaper("p1", "teacher"); err == nil || !strings.Contains(err.Error(), "考试进行中") {
+		t.Fatalf("incompatible resync while running error = %v", err)
 	}
 
 	// 拉取 ZIP 试卷（标题取压缩包内 JSON 的 title）

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -223,6 +224,7 @@ type Exam struct {
 	SessionCount     int          `json:"session_count"`
 	Source           string       `json:"source"`
 	CenterPaperID    string       `json:"center_paper_id,omitempty"`
+	CenterUpdatedAt  string       `json:"center_updated_at,omitempty"`
 	AnswersReady     bool         `json:"answers_ready"`
 }
 
@@ -231,9 +233,9 @@ func (s *Service) loadExam(id string) (*Exam, error) {
 	var paperJSON string
 	var roomName sqlNullString
 	var answersReady int
-	err := s.db.QueryRow(`SELECT e.id, e.title, e.duration_min, e.paper_json, e.status, COALESCE(e.start_at,''), COALESCE(e.end_at,''), e.room_id, COALESCE(r.name,''), e.updated_at, e.source, e.center_paper_id, e.answers_ready
+	err := s.db.QueryRow(`SELECT e.id, e.title, e.duration_min, e.paper_json, e.status, COALESCE(e.start_at,''), COALESCE(e.end_at,''), e.room_id, COALESCE(r.name,''), e.updated_at, e.source, e.center_paper_id, e.center_updated_at, e.answers_ready
 		FROM exams e LEFT JOIN rooms r ON r.id=e.room_id WHERE e.id=?`, id).
-		Scan(&e.ID, &e.Title, &e.DurationMin, &paperJSON, &e.Status, &e.StartAt, &e.EndAt, &e.RoomID, &roomName.String, &e.UpdatedAt, &e.Source, &e.CenterPaperID, &answersReady)
+		Scan(&e.ID, &e.Title, &e.DurationMin, &paperJSON, &e.Status, &e.StartAt, &e.EndAt, &e.RoomID, &roomName.String, &e.UpdatedAt, &e.Source, &e.CenterPaperID, &e.CenterUpdatedAt, &answersReady)
 	if err != nil {
 		return nil, errNotFound
 	}
@@ -382,22 +384,38 @@ func (s *Service) GetExam(id string) (*Exam, error) {
 }
 
 func (s *Service) SaveExam(in ExamInput, actor string) (*Exam, error) {
-	return s.saveExamWithSource(in, actor, "", "")
+	return s.saveExamWithSource(in, actor, "", "", "")
 }
 
-func (s *Service) saveExamWithSource(in ExamInput, actor, source, centerPaperID string) (*Exam, error) {
+func (s *Service) saveExamWithSource(in ExamInput, actor, source, centerPaperID, centerUpdatedAt string) (*Exam, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id := strings.TrimSpace(in.ID)
+	// 从数据中心重新拉取同一份试卷时，若本机已存在则原地更新，保持试卷 ID 与场次不变。
+	if id == "" && source == ExamSourceCenter && strings.TrimSpace(centerPaperID) != "" {
+		var existingID string
+		err := s.db.QueryRow(`SELECT id FROM exams WHERE center_paper_id=? AND center_paper_id<>'' LIMIT 1`, strings.TrimSpace(centerPaperID)).Scan(&existingID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		id = existingID
+	}
 	var cur *Exam
+	var oldPaperJSON string
 	if id != "" {
 		var err error
 		cur, err = s.loadExam(id)
 		if err != nil {
 			return nil, err
 		}
-		if cur.Source == ExamSourceCenter {
+		if cur.Source == ExamSourceCenter && source != ExamSourceCenter {
 			return nil, errors.New("数据中心拉取的试卷不能修改")
+		}
+		if source == ExamSourceCenter {
+			if strings.TrimSpace(cur.CenterPaperID) == "" || strings.TrimSpace(cur.CenterPaperID) != strings.TrimSpace(centerPaperID) {
+				return nil, errors.New("数据中心拉取的试卷不能修改")
+			}
+			_ = s.db.QueryRow(`SELECT paper_json FROM exams WHERE id=?`, id).Scan(&oldPaperJSON)
 		}
 	}
 	in.Title = strings.TrimSpace(in.Title)
@@ -423,25 +441,34 @@ func (s *Service) saveExamWithSource(in ExamInput, actor, source, centerPaperID 
 	}
 	now := nowStr()
 	if id == "" {
-		if source == ExamSourceCenter && strings.TrimSpace(centerPaperID) != "" {
-			title, err := s.findExamByCenterPaperID(strings.TrimSpace(centerPaperID))
-			if err != nil {
-				return nil, err
-			}
-			if title != "" {
-				return nil, duplicateCenterPaperError(title)
-			}
-		}
 		id = "e_" + auth.RandomToken(6)
 		answersReady := 0
 		if source != ExamSourceCenter {
 			answersReady = 1
 		}
-		if _, err := s.db.Exec(`INSERT INTO exams(id, title, duration_min, paper_json, status, room_id, updated_at, source, center_paper_id, answers_ready) VALUES(?,?,?,?,'draft',?,?,?,?,?)`,
-			id, in.Title, in.DurationMin, string(paperJSON), in.RoomID, now, source, centerPaperID, answersReady); err != nil {
+		if _, err := s.db.Exec(`INSERT INTO exams(id, title, duration_min, paper_json, status, room_id, updated_at, source, center_paper_id, center_updated_at, answers_ready) VALUES(?,?,?,?,'draft',?,?,?,?,?,?)`,
+			id, in.Title, in.DurationMin, string(paperJSON), in.RoomID, now, source, centerPaperID, strings.TrimSpace(centerUpdatedAt), answersReady); err != nil {
 			return nil, err
 		}
 		s.Audit(actor, "exam_create", id+" "+in.Title)
+		return s.loadExam(id)
+	}
+	if source == ExamSourceCenter {
+		compatible := papersCompatibleForSync(cur.Paper, &in.Paper)
+		if cur.Status == "running" && !compatible {
+			return nil, errors.New("考试进行中且试卷结构发生变化（题目/题型/选项/填空数量不同），不能更新；考试期间只能同步题干、选项文字、分值等不改变作答结构的修正")
+		}
+		var subs int
+		_ = s.db.QueryRow(`SELECT COUNT(*) FROM submissions WHERE exam_id=?`, id).Scan(&subs)
+		if subs > 0 && !compatible {
+			return nil, errors.New("该试卷已有学生作答记录且试卷结构发生变化（题目/题型/选项/填空数量不同），不能更新")
+		}
+		if _, err := s.db.Exec(`UPDATE exams SET title=?, duration_min=?, paper_json=?, center_updated_at=?, answers_ready=0, updated_at=? WHERE id=?`,
+			in.Title, in.DurationMin, string(paperJSON), strings.TrimSpace(centerUpdatedAt), now, id); err != nil {
+			return nil, err
+		}
+		s.cleanupReplacedPaperImages(oldPaperJSON, string(paperJSON))
+		s.Audit(actor, "exam_resync", id+" "+in.Title)
 		return s.loadExam(id)
 	}
 	if cur.Status == "running" {
@@ -566,4 +593,52 @@ func (s *Service) CurrentExam() *Exam {
 		e.Paper = HidePaperAnswers(e.Paper)
 	}
 	return e
+}
+
+var uploadedURLRe = regexp.MustCompile(`/files/[a-f0-9]{32}\.(?:png|jpg|jpeg|gif|webp)`)
+
+// cleanupReplacedPaperImages 删除试卷更新后不再被引用的旧题干图片。
+func (s *Service) cleanupReplacedPaperImages(oldJSON, newJSON string) {
+	if oldJSON == "" {
+		return
+	}
+	keep := map[string]bool{}
+	for _, u := range uploadedURLRe.FindAllString(newJSON, -1) {
+		keep[u] = true
+	}
+	for _, u := range uploadedURLRe.FindAllString(oldJSON, -1) {
+		if !keep[u] {
+			s.deleteUploadByURL(u)
+		}
+	}
+}
+
+// papersCompatibleForSync 判断新旧试卷是否结构兼容（题目编号、题型、选项编号、填空数量一致），
+// 兼容时可在考试进行中/已有作答时原地更新，学生已保存的作答不受影响。
+func papersCompatibleForSync(oldP, newP *model.Paper) bool {
+	if oldP == nil || newP == nil || len(oldP.Questions) != len(newP.Questions) {
+		return false
+	}
+	for i := range oldP.Questions {
+		o, n := &oldP.Questions[i], &newP.Questions[i]
+		if o.ID != n.ID || o.Type != n.Type {
+			return false
+		}
+		switch o.Type {
+		case "single", "multiple":
+			if len(o.Options) != len(n.Options) {
+				return false
+			}
+			for j := range o.Options {
+				if o.Options[j].Key != n.Options[j].Key {
+					return false
+				}
+			}
+		case "blank":
+			if len(o.Blanks) != len(n.Blanks) {
+				return false
+			}
+		}
+	}
+	return true
 }

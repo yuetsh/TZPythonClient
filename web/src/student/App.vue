@@ -20,52 +20,17 @@
           <p class="sub">学生登录</p>
         </div>
         <form @submit.prevent="doLogin">
-          <label class="form-label">班级</label>
-          <div v-if="loadingStudents" class="name-hint">正在加载学生名单…</div>
-          <div v-else-if="students.length === 0" class="name-hint">暂无学生名单，请联系监考老师</div>
-          <template v-else>
-            <div class="name-grid class-grid">
-              <button
-                v-for="cls in loginClassTiles"
-                :key="cls.name"
-                type="button"
-                class="name-chip"
-                :class="{ active: login.selectedClass === cls.name }"
-                :disabled="loggingIn"
-                @click="selectLoginClass(cls.name)"
-              >
-                <span class="name-main">{{ cls.name }}</span>
-                <span class="name-sub">{{ cls.count }} 人</span>
-              </button>
-            </div>
-            <label class="form-label">姓名</label>
-            <div v-if="!login.selectedClass" class="name-hint">请先选择班级</div>
-            <div v-else-if="studentTiles.length === 0" class="name-hint">该班级暂无学生</div>
-            <div v-else class="name-grid">
-              <button
-                v-for="st in studentTiles"
-                :key="st.exam_no"
-                type="button"
-                class="name-chip"
-                :class="{ active: login.selectedExamNo === st.exam_no }"
-                :disabled="loggingIn"
-                @click="login.selectedExamNo = st.exam_no"
-              >
-                <span class="name-main">{{ st.name }}</span>
-                <span v-if="st.extra" class="name-sub">{{ st.extra }}</span>
-              </button>
-            </div>
-          </template>
           <label class="form-label">准考证号</label>
           <n-input v-model:value="login.exam_no" autocomplete="off" placeholder="请输入准考证号" :disabled="loggingIn" @keyup.enter="doLogin" />
-          <div v-if="studentLoadError" class="form-hint" style="color: var(--err); margin-top: 6px">{{ studentLoadError }}</div>
+          <label class="form-label" style="margin-top: 14px">登录码</label>
+          <n-input v-model:value="login.login_code" autocomplete="off" placeholder="请输入登录码（见考场发放的登录凭条）" :disabled="loggingIn" @keyup.enter="doLogin" />
           <n-alert v-if="loginError" type="error" :bordered="false" style="margin-top: 12px">{{ loginError }}</n-alert>
           <n-button type="primary" block attr-type="submit" style="margin-top: 18px" :disabled="loggingIn" :loading="loggingIn">
             {{ loggingIn ? '登录中…' : '登 录' }}
           </n-button>
         </form>
       </div>
-      <p class="foot">请使用 Chrome 浏览器访问｜如名单中没有你的姓名，请联系监考老师</p>
+      <p class="foot">请使用 Chrome 浏览器访问｜准考证号或登录码有误请联系监考老师</p>
     </div>
 
     <!-- 已登录 -->
@@ -292,53 +257,8 @@ const loading = ref(false)
 const exam = ref<any>(null)
 const answers = reactive<Record<string, any>>({})
 const loggingIn = ref(false)
-const login = reactive({ selectedClass: '', selectedExamNo: '', exam_no: '' })
+const login = reactive({ exam_no: '', login_code: '' })
 const loginError = ref('')
-const students = ref<any[]>([])
-const loadingStudents = ref(false)
-const studentLoadError = ref('')
-function loginClassKey(s: any) {
-  return (s.class_name || '').trim() || '未分班'
-}
-const loginClassTiles = computed(() => {
-  const counts = new Map<string, number>()
-  for (const s of students.value) {
-    const cls = loginClassKey(s)
-    counts.set(cls, (counts.get(cls) || 0) + 1)
-  }
-  return Array.from(counts, ([name, count]) => ({ name, count })).sort((a, b) => a.name.localeCompare(b.name, 'zh'))
-})
-const selectedClassStudents = computed(() =>
-  students.value.filter((s: any) => loginClassKey(s) === login.selectedClass),
-)
-const studentTiles = computed(() => {
-  const counts: Record<string, number> = {}
-  for (const s of selectedClassStudents.value) counts[s.name] = (counts[s.name] || 0) + 1
-  return selectedClassStudents.value.map((s: any) => {
-    const dup = (counts[s.name] || 0) > 1
-    return { exam_no: s.exam_no, name: s.name, extra: dup ? s.exam_no : '' }
-  })
-})
-function selectLoginClass(name: string) {
-  if (login.selectedClass === name) return
-  login.selectedClass = name
-  login.selectedExamNo = ''
-}
-async function loadStudents() {
-  loadingStudents.value = true
-  login.selectedClass = ''
-  login.selectedExamNo = ''
-  try {
-    students.value = await api<any[]>('GET', '/api/student/students')
-    studentLoadError.value = ''
-    if (loginClassTiles.value.length === 1) login.selectedClass = loginClassTiles.value[0].name
-  } catch (e: any) {
-    students.value = []
-    studentLoadError.value = '获取学生名单失败，请刷新页面重试'
-  } finally {
-    loadingStudents.value = false
-  }
-}
 const kicked = ref(false)
 const kickedMsg = ref('')
 const remaining = ref(0)
@@ -711,30 +631,27 @@ function backToLogin() {
   exam.value = null
   loginError.value = ''
   login.exam_no = ''
+  login.login_code = ''
   for (const k of Object.keys(answers)) delete answers[k]
   for (const k of Object.keys(runResults)) delete runResults[k]
   for (const k of Object.keys(runInputs)) delete runInputs[k]
-  loadStudents()
 }
 
 async function doLogin() {
   if (loggingIn.value) return
   loginError.value = ''
-  const selected = students.value.find((s) => s.exam_no === login.selectedExamNo)
   const examNo = (login.exam_no || '').trim()
-  if (!login.selectedClass) {
-    loginError.value = '请先选择班级'
-    return
-  }
-  if (!selected || !examNo) {
-    loginError.value = '请选择姓名并输入准考证号'
+  const loginCode = (login.login_code || '').trim()
+  if (!examNo || !loginCode) {
+    loginError.value = '请输入准考证号和登录码'
     return
   }
   loggingIn.value = true
   try {
-    await api('POST', '/api/student/login', { name: selected.name, exam_no: examNo })
+    await api('POST', '/api/student/login', { exam_no: examNo, login_code: loginCode })
     kicked.value = false
     login.exam_no = ''
+    login.login_code = ''
     clearAllScrollStates()
     restoredScrollKey = ''
     await loadExam()
@@ -757,10 +674,10 @@ async function logout() {
   restoredScrollKey = ''
   exam.value = null
   login.exam_no = ''
+  login.login_code = ''
   for (const k of Object.keys(answers)) delete answers[k]
   for (const k of Object.keys(runResults)) delete runResults[k]
   for (const k of Object.keys(runInputs)) delete runInputs[k]
-  loadStudents()
 }
 
 function isAnswered(q: any) {
@@ -898,10 +815,18 @@ async function submitNow(auto: boolean) {
       return
     }
     if (auto) {
+      // 截止后的宽限期内继续重试提交，避免网络抖动丢失最后一次作答
+      const retry = () => {
+        if (autoSubmitted && exam.value && exam.value.status === 'running' && !exam.value.submitted) {
+          autoSubmitted = false
+          submitNow(true)
+        }
+      }
       try {
         await loadExam(true)
+        setTimeout(retry, 1500)
       } catch (e2) {
-        /* ignore */
+        setTimeout(retry, 1500)
       }
     } else {
       savingEnabled = true
@@ -1037,7 +962,6 @@ onMounted(async () => {
   window.addEventListener('beforeunload', onPageHide)
   tickTimer = setInterval(tick, 300)
   pollTimer = setInterval(poll, 5000)
-  loadStudents()
   try {
     await loadExam()
   } catch (e: any) {

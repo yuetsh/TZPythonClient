@@ -46,18 +46,33 @@ func CheckCode(code string) string {
 	return ""
 }
 
+// checkPythonExecutable 校验解释器路径确实指向可执行文件，避免把目录/无权限文件当解释器启动。
+func checkPythonExecutable(python string) error {
+	if strings.TrimSpace(python) == "" {
+		return errors.New("未找到 Python 运行环境")
+	}
+	fi, err := os.Stat(python)
+	if err != nil || fi.IsDir() {
+		return errors.New("未找到 Python 运行环境")
+	}
+	if runtime.GOOS != "windows" && fi.Mode()&0o111 == 0 {
+		return errors.New("Python 运行环境不可执行")
+	}
+	return nil
+}
+
 // ResolvePython 按优先级定位 Python 可执行文件：
 // 1. configured（管理台配置） 2. dataDir/python38（内嵌解压） 3. PATH 中的 python/python3
 func ResolvePython(configured, dataDir string) (string, error) {
 	if configured != "" {
-		if _, err := os.Stat(configured); err == nil {
+		if checkPythonExecutable(configured) == nil {
 			return configured, nil
 		}
 	}
 	// 内嵌的 python.exe 是 Windows 版，仅在 Windows 上可用
 	if runtime.GOOS == "windows" {
 		embedded := filepath.Join(dataDir, "python38", "python.exe")
-		if _, err := os.Stat(embedded); err == nil {
+		if checkPythonExecutable(embedded) == nil {
 			return embedded, nil
 		}
 	}
@@ -105,8 +120,8 @@ func RunPython(ctx context.Context, python, code, input string, timeoutMS int) R
 	if reason := CheckCode(code); reason != "" {
 		return RunResult{Status: "error", ExitCode: -1, Stderr: reason, Reason: reason}
 	}
-	if python == "" {
-		return RunResult{SystemError: true, Status: "error", ExitCode: -1, Stderr: "未找到 Python 运行环境", Reason: "未找到 Python 运行环境"}
+	if err := checkPythonExecutable(python); err != nil {
+		return RunResult{SystemError: true, Status: "error", ExitCode: -1, Stderr: err.Error(), Reason: err.Error()}
 	}
 	if timeoutMS <= 0 {
 		timeoutMS = DefaultTimeLimitMS
@@ -128,7 +143,7 @@ func RunPython(ctx context.Context, python, code, input string, timeoutMS int) R
 	tctx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMS)*time.Millisecond)
 	defer cancel()
 
-	cmd := exec.CommandContext(tctx, python, mainPy)
+	cmd := buildPythonCommand(python, mainPy, timeoutMS)
 	cmd.Dir = tmp
 	cmd.Stdin = strings.NewReader(input)
 	stdout := &limitedBuffer{limit: OutputLimit}
@@ -147,10 +162,29 @@ func RunPython(ctx context.Context, python, code, input string, timeoutMS int) R
 		env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8"}
 	}
 	cmd.Env = env
-	setProcAttr(cmd)
 
 	start := time.Now()
-	runErr := cmd.Run()
+	if err := cmd.Start(); err != nil {
+		os.RemoveAll(tmp)
+		res := RunResult{SystemError: true, Status: "error", ExitCode: -1, Stdout: stdout.String(), Stderr: stderr.String(), DurationMS: int(time.Since(start).Milliseconds())}
+		if res.Stderr == "" {
+			res.Stderr = "无法启动 Python，请检查解释器路径和执行权限。"
+		}
+		res.Reason = err.Error()
+		return res
+	}
+	sb := attachSandbox(cmd)
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-tctx.Done():
+			sb.Kill()
+		case <-done:
+		}
+	}()
+	runErr := cmd.Wait()
+	close(done)
+	sb.Close()
 	dur := int(time.Since(start).Milliseconds())
 
 	res := RunResult{Stdout: stdout.String(), Stderr: stderr.String(), DurationMS: dur}

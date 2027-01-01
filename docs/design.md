@@ -12,7 +12,7 @@
 ### 1.1 场景
 
 - 每个机房一台教师机（固定内网 IP），运行本程序；学生机不装客户端、不连外网，浏览器访问 `http://教师机IP:端口`
-- 学生选择姓名并输入准考证号登录（名单由管理台导入或从数据中心拉取，不提供注册，无需密码），在线答题并提交
+- 学生输入准考证号与登录码登录（登录码由系统生成并随名单发放，管理台可查看/重置，不提供注册），在线答题并提交
 - 每场考试时长一般在一小时以内，机房内几十名考生
 - 试卷、名单由数据中心（`tzpythoncenter`，独立仓库）统一维护；教师机负责拉取名单/试卷、组织场次、本地判分、把成绩上报数据中心
 - 外部使用流程：数据中心上传试卷（开启「允许拉取」）与名单 → 教师机首次设置本机学校/机房 → 拉取名单并确认本机房考生 → 拉取试卷、安排场次 → 学生答题 → 场次结束 →（中心来源试卷）考后取回答案重算客观题 → 手动上报成绩 → 数据中心查询/导出/统计
@@ -33,7 +33,7 @@
 - 不兼容 IE11（最低 Chrome 91）
 - 不做多语言程序题（程序题仅 Python）
 - 不做公网暴露/多租户；默认面向可信机房内网
-- 不做强沙箱（Win7 无现成方案，采用超时 + 输出限制 + 黑名单扫描的受控执行）
+- 代码判题采用隔离模式（`python -I -B`）+ OS 级资源限制（Unix rlimit/进程组、Windows Job Object）+ 超时强杀 + 输出限制 + 黑名单扫描；不提供文件系统/网络完全隔离（兼容 Win7）
 
 ### 1.4 已确认决策
 
@@ -137,7 +137,7 @@ tzpython/
 │   ├── model/                  # 试卷/题目模型、富文本题干
 │   ├── auth/                   # bcrypt、随机令牌、CSRF、UUID
 │   ├── pyembed/                # 内嵌 Python 3.8 zip 首次解压
-│   ├── judge/                  # 定位 Python、黑名单检查、代码执行（Windows 隐藏窗口）
+│   ├── judge/                  # 定位 Python、黑名单检查、隔离与受限执行（Unix rlimit/进程组、Windows Job Object）
 │   ├── service/
 │   │   ├── service.go          # 会话、限速、设置、审计、后台循环（运行队列 + 超时检查）
 │   │   ├── admin.go / admins.go# 管理员初始化、找回、登录、改密、教师账号管理
@@ -196,21 +196,23 @@ PRAGMA busy_timeout=5000;
 
 - `classes(id, school, name, sort_order, ...)`：班级按学校唯一
 - `rooms(id, school, name, note, ...)`：机房按学校唯一
-- `students(exam_no PK, school, name, class_id, room_id, password_hash, status, updated_at, deleted_at)`：
-  - 学生登录不再用密码（`password_hash` 自 0002 起清空）
+- `students(exam_no PK, school, name, class_id, room_id, login_code, password_hash, status, updated_at, deleted_at)`：
+  - 学生登录使用准考证号 + `login_code`（8 位十六进制，导入/新增时生成，`password_hash` 自 0002 起清空）
   - 软删除：`deleted_at` 非空表示已删除，不物理删除，保留场次名单与历史提交
   - `status`：`active` / `disabled`
-- `exams(id, title, duration_min, paper_json, status, start_at, end_at, room_id, updated_at, source, center_paper_id, answers_ready, center_updated_at)`：
+- `exams(id, title, duration_min, paper_json, status, start_at, end_at, room_id, updated_at, source, center_paper_id, answers_ready, center_updated_at, center_paper_version)`：
   - `source`：空为本地试卷，`center` 为数据中心拉取试卷（只读）
   - `center_paper_id`：对应中心试卷 ID，用于去重与同步检测
   - `answers_ready`：中心试卷是否已取回答案（0/1）
   - `center_updated_at`：拉取/同步时中心侧 `updated_at`，用于判断中心是否有更新
+  - `center_paper_version`：拉取/同步时中心响应的 `X-Paper-Version`（试卷内容哈希），取答案时须与答案 `version` 一致
   - `status/start_at/end_at/room_id` 仅兼容旧单考试模型；当前考试通过 `exam_sessions` 安排
 - `exam_sessions(id, exam_id, room_id, name, start_at, end_at, status, created_at, updated_at)`：场次，`status` 存储为 `scheduled` / `ended`，running 由时间动态计算
 - `exam_session_students(session_id, exam_no)`：场次考生名单
-- `submissions(id, session_id, exam_id, exam_no, answers_json, status, grading_status, total_score, objective_score, program_score, revision, client_uuid, started_at, submitted_at, ip, ua, synced, sync_error, created_at, updated_at)`：
+- `submissions(id, session_id, exam_id, exam_no, answers_json, status, grading_status, total_score, objective_score, program_score, revision, score_version, synced_version, client_uuid, started_at, submitted_at, ip, ua, synced, sync_error, created_at, updated_at)`：
   - 唯一键 `(session_id, exam_no)`；`status` 为 `draft` / `submitted`
   - `grading_status` 支持 `none`、`waiting_answers`（等待中心答案）、`grading`（判分中）、`judge_error`（异常）、`graded`（已完成）
+  - `score_version` 在成绩/判分状态变化时递增并重置 `synced=0`；`synced_version` 记录已上报的成绩版本，改分后可再次上报
 - `submission_scores(submission_id, question_id, qtype, max_score, score, status, source, comment, run_status, updated_at)`：
   - 客观题/填空最终状态为 `auto`，程序题为 `graded`。未出分状态有 `waiting_answers`、`pending_run` 和 `judge_error`。
   - `scoring=full_credit` 或 `void` 优先于题型规则，直接写入同名 `source` 和 `graded` 状态。作废题不参与总分汇总。
@@ -223,7 +225,7 @@ PRAGMA busy_timeout=5000;
 - `report_logs(id, kind, payload_id, count, status, error, created_at)`：上报日志
 - `audit_logs(id, actor, action, detail, created_at)`：审计日志
 
-### 5.3 迁移要点（0001–0009）
+### 5.3 迁移要点（0001–0012）
 
 - 0001 初始表结构
 - 0002 `students.school`
@@ -233,6 +235,10 @@ PRAGMA busy_timeout=5000;
 - 0006 `exams` 增加 `source`、`center_paper_id`、`answers_ready`
 - 0007 `students.deleted_at`
 - 0008 `sessions.last_seen_at`
+- 0009 `exams.center_updated_at`
+- 0010 `submissions.score_version`、`synced_version`
+- 0011 `exams.center_paper_version`
+- 0012 `students.login_code`（并为已有学生生成登录码）
 - 0009 `exams.center_updated_at`
 
 ---
@@ -264,13 +270,10 @@ PRAGMA busy_timeout=5000;
 
 ### 6.3 学生名单
 
-- 字段：准考证号、学校、姓名、班级、机房、状态；登录只需姓名 + 准考证号
+- 字段：准考证号、学校、姓名、班级、机房、登录码、状态；登录使用准考证号 + 登录码
 - 默认列表按准考证号排序；已删除学生可通过 `deleted=1` 查看并恢复
 - 学生所属机房不影响登录；参加哪场考试由场次考生名单决定
-- 登录页姓名选项 `GET /api/student/students`：
-  - 有进行中场次时，只列出进行中所有场次名单内的启用学生
-  - 否则有最近一场未开始场次时，列出该场名单内的启用学生
-  - 否则回退为全部启用学生（不含禁用/已删除）
+- 不提供公开候选人列表接口；学生需输入准考证号与本人登录码，登录码可在管理台学生名单查看或重置
 - **名单解析与导入规则**（`ParseRosterFile`，数据中心名单导入共用）：
   - 支持 CSV / JSON / XLSX（第一个工作表；数值单元格按原始文本读取）
   - CSV 支持 UTF-8（带/不带 BOM）或 GBK，可带表头自动映射（`学校/班级/姓名/准考证号/机房` 及英文列名），无表头按旧顺序 `exam_no,name,class_name,room_id,password`（密码忽略）
@@ -320,7 +323,7 @@ PRAGMA busy_timeout=5000;
 - **取回答案**：
   - 接口 `POST /api/admin/exams/{id}/fetch-answers`；自动触发：场次结束时若试卷为 `source=center`、`answers_ready=0` 且所有场次已结束，后台尝试调用一次
   - 前提：必须已完成机房绑定（中心 `/api/papers/{id}/answers` 需有效 Bearer 机房令牌）；至少安排过一个场次且所有场次均已结束
-  - 验证试卷 ID 及版本。下载文件的 `X-Paper-Updated-At` 与答案响应的 `updated_at` 须存在且一致。再次检查场次与本地版本，逐题校验 ID、题型、填空数量及答案完整性。程序题仅合并 `reference`。
+  - 验证试卷 ID 及版本。下载文件的 `X-Paper-Updated-At` 与答案响应的 `updated_at` 须存在且一致；`X-Paper-Version` 与答案 `version` 存在时也须一致。再次检查场次与本地版本，逐题校验 ID、题型、填空数量及答案完整性。程序题仅合并 `reference`。
   - 在同一事务中写回 `paper_json`、`answers_ready=1` 并重判本机已提交的答卷。首次取答案复用本版程序题结果，已取过答案时再次获取将重跑程序题。每次重判递增 `revision` 并重置上报状态，后台任务及上报回执均核对提交版本。
   - 上报门槛：中心来源试卷必须 `answers_ready=1` 才会上报
   - 注意：同步兼容更新会把 `answers_ready` 重置为 0；如果所有场次已经结束，不会自动再次取答案，需手动点击获取
@@ -340,7 +343,7 @@ PRAGMA busy_timeout=5000;
   - 已结束不能改
   - 未开始：可改机房/名称/时间/名单；开始时间须晚于当前时间；再做冲突检查
   - 进行中：仅允许调整考生名单（名称/时间/机房忽略）；可新增考生（做考生时间冲突检查）；不能移除已登录（90 秒心跳内）或有提交/草稿记录的考生；名单不能为空
-- **结束**：`POST /sessions/{id}/end` 或后台每 2 秒扫描 `end_at <= now` 自动结束；写 `status=ended`、`end_at=now`；把该场 `status=draft` 且 `answers_json` 非空的记录自动提交（空草稿不自动提交，显示缺考）；结束后若满足条件触发取答案
+- **结束**：`POST /sessions/{id}/end` 或后台每 2 秒扫描 `end_at + 30 秒宽限 <= now` 自动结束；写 `status=ended`、`end_at=now`；把该场 `status=draft` 且 `answers_json` 非空的记录自动提交（空草稿不自动提交，显示缺考）；结束后若满足条件触发取答案
 - **延时**：`POST /sessions/{id}/extend` 仅进行中，1–600 分钟；更新 `end_at` 前再次检查冲突
 - **删除**：进行中不能删；有任何提交记录（含草稿）不能删；删除时同时删除场次名单
 - **旧接口兼容**：`POST /api/admin/exams/{id}/start` 会按试卷默认机房与全部启用未删除学生创建一场立即开始的场次
@@ -348,7 +351,7 @@ PRAGMA busy_timeout=5000;
 
 ### 6.7 学生端
 
-- 登录：姓名 + 准考证号（trim 后精确比对姓名）；学生必须启用未删除；失败按考号与 IP 限速；新登录踢掉旧会话
+- 登录：准考证号 + 登录码（登录码 trim 后不区分大小写比对）；学生必须启用未删除；失败按考号与 IP 限速；新登录踢掉旧会话
 - 场次选择优先级：进行中 > 最近下一场未开始 > 最近已结束 > 无考试
   - scheduled：显示未开始/ready，不返回题目
   - running：返回清洗后的题目正文（不含答案/accept/reference）、`remaining_seconds`、本人草稿、`paper_version`
@@ -356,7 +359,7 @@ PRAGMA busy_timeout=5000;
 - 草稿与提交：
   - `PUT /api/student/answers` 整卷覆盖草稿；服务端只保留试卷内题号并按题型清洗结构；代码超过 64KB 按 UTF-8 边界截断
   - `POST /api/student/submit` 仅一次；请求体带 `answers` 时使用它，省略时用草稿；提交后拒绝再次保存/提交
-  - 实际状态判定：当前实现按场次实时状态判断，`end_at` 一过即视为 ended（`student_exam.go` 中 `graceSeconds=30` 检查仅在场次仍为 running 时才可能到达，实际无法放宽到点后提交；以代码为准）
+  - 宽限期：`end_at` 后 30 秒内场次仍视为 running，学生可继续保存/提交；宽限期后状态变为 ended 并拒绝保存/提交，超时草稿会以最新答案自动提交。试运行在 `end_at` 后立即拒绝
 - 倒计时防篡改：前端以服务端 `remaining_seconds` 为基准，用 `performance.now()` 单调时钟递减（300ms tick），每 5 秒轮询 `/api/student/status` 校准时同时刷新心跳；到点前端自动提交
 - 试卷版本刷新：`/api/student/status` 返回 `paper_version = sha256(title + duration + paperJSON)` 前 16 位；变化时前端重新拉取 `/api/student/exam` 更新题目，已作答内容保留
 - 在线心跳：`sessions.last_seen_at` 在已登录学生请求时更新；超过 90 秒无请求视为离线；退出登录删除会话
@@ -391,12 +394,12 @@ PRAGMA busy_timeout=5000;
 - 输出不一致、学生代码报错、超时或命中黑名单计为该用例失败，继续测试其他用例。运行环境故障则中止本题判分。
 - `program_runs` 保存首个失败用例的状态/退出码/stdout/stderr，`duration_ms` 为全部用例累计耗时
 - 全部通过：满分 `source=run_ok`；部分通过：`round2(score*passed/total)` `source=run_partial`；0 通过：0 分 `source=run_fail`；均置 `status=graded`
-- 执行环境：临时目录写 `main.py` 运行；精简环境变量；stdout/stderr 各截断 64KB；超时强杀；黑名单正则在 `internal/judge/judge.go`
+- 执行环境：临时目录写 `main.py`，以 `python -I -B` 隔离模式运行；精简环境变量；stdout/stderr 各截断 64KB；Unix 通过 `sh` 设置 CPU/内存/文件大小/打开文件数/核心转储 rlimit 并 `Setpgid`，超时杀死整个进程组；Windows 启动后挂入 Job Object（内存 512MB、最多 16 进程、KILL_ON_JOB_CLOSE），超时终止整个 Job；黑名单正则在 `internal/judge/judge.go`
 - worker 完成时校验 submission 状态/version 与 score 仍为 `pending_run`，避免过期任务覆盖
 
 **异常重试与汇总**
 - 「提交与成绩」显示判分说明。修复环境后可重试异常程序题或代码填空题，使用服务器保存的试卷与作答。试卷有误时先同步中心修订版。
-- `recompute` 按判题异常、等待答案、运行中、已完成的优先级汇总状态。只有所有题目已出分，才写入 `objective_score`、`program_score` 和 `total_score`，否则三者均为 NULL。
+- `recompute` 按判题异常、等待答案、运行中、已完成的优先级汇总状态。只有所有题目已出分，才写入 `objective_score`、`program_score` 和 `total_score`，否则三者均为 NULL。成绩或判分状态变化时递增 `score_version`、重置 `synced=0` 与 `sync_error`，使改分后可以重新上报；未变化时保持原同步状态。
 
 ### 6.9 上报与数据中心对接
 
@@ -447,9 +450,9 @@ PRAGMA busy_timeout=5000;
 - 首次初始化/找回管理员密码仅限本机请求（回环或本机网卡 IP）
 - 密码 bcrypt 哈希；管理员/教师用户名与密码校验不区分大小写；登录失败限速 5 次/5 分钟锁定 5 分钟
 - Cookie 会话 + CSRF Token（管理端非 GET）；同一账号唯一会话，重登踢旧会话
-- 学生登录仅校验姓名 + 考号，绑定名单；管理端接口需要管理员会话
+- 学生登录校验准考证号 + 登录码，绑定名单；不提供公开候选人列表；管理端接口需要管理员会话
 - 题干 HTML 白名单清洗；图片仅本机 `/files/...`；上传文件按表记录读取
-- 代码执行：黑名单正则 + 临时目录 + 精简环境变量 + 超时 + 输出截断（非强沙箱，受控执行）
+- 代码执行：黑名单正则 + 临时目录 + `-I` 隔离模式 + 精简环境变量 + OS 资源限制（Unix rlimit/进程组，Windows Job Object）+ 超时杀进程树 + 输出截断
 - 上报中心按机房令牌鉴权并校验 HMAC 签名；中心答案接口需要有效 Bearer 机房令牌，令牌由机房绑定确认后下发
 - 数据迁移包含 `report_config` 中的机房令牌，文件传播时注意保管
 
@@ -496,9 +499,9 @@ PRAGMA busy_timeout=5000;
 
 ## 11. 已知边界与注意事项
 
-1. 场次自动结束任务每 2 秒执行，到点后 `sessionState` 即使尚未落库也会返回 ended；学生端到点后的提交会被拒绝（`graceSeconds=30` 实际无法放宽到点后提交）。
+1. 场次自动结束任务每 2 秒执行；`end_at` 后 30 秒宽限期内仍可保存/提交，宽限期结束后 `sessionState` 返回 ended 并拒绝提交。
 2. 中心卷的客观题在取回答案前处于等待状态，整卷成绩留空。上报要求 `answers_ready=1`，未完成机房绑定无法取答案和上报。
 3. 同步兼容更新会重置 `answers_ready=0`；若全部场次已结束不会自动重取，需要手动获取。
-4. 程序题黑名单为正则匹配，注释/字符串中出现 `open(`、`os.`、`import os` 等也会被判失败。
+4. 程序题黑名单为正则匹配，注释/字符串中出现 `open(`、`os.`、`import os` 等也会被判失败。判题已增加 OS 级资源限制与进程树终止，但未做文件系统/网络命名空间级强隔离。
 5. `clear-students` 会删除其他机房并清空全部场次考生名单，但保留场次本身与提交成绩。
 6. 上报仅手动触发；`PushNow` 不受开关限制，只检查上报地址是否配置。

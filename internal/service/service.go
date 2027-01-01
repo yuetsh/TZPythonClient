@@ -51,6 +51,10 @@ type Service struct {
 	stopOnce sync.Once
 	wg       sync.WaitGroup
 
+	claimMu    sync.Mutex
+	runClaims  map[string]bool
+	runBackoff map[string]time.Time
+
 	pyMu   sync.RWMutex
 	pyPath string
 	pyErr  error
@@ -61,13 +65,15 @@ func New(db *sql.DB, dataDir, version string, logf func(string, ...any)) *Servic
 		logf = log.Printf
 	}
 	return &Service{
-		db:      db,
-		dataDir: dataDir,
-		version: version,
-		logf:    logf,
-		runWake: make(chan struct{}, 1),
-		runSem:  make(chan struct{}, 8),
-		stopCh:  make(chan struct{}),
+		db:         db,
+		dataDir:    dataDir,
+		version:    version,
+		logf:       logf,
+		runWake:    make(chan struct{}, 1),
+		runSem:     make(chan struct{}, 8),
+		stopCh:     make(chan struct{}),
+		runClaims:  map[string]bool{},
+		runBackoff: map[string]time.Time{},
 	}
 }
 
@@ -99,10 +105,15 @@ func (s *Service) PythonPath() (string, error) {
 	return s.pyPath, s.pyErr
 }
 
+// gradingWorkerCount 正式判题并发 Worker 数：判题任务持久化在数据库，多 Worker 并行消费。
+const gradingWorkerCount = 4
+
 // Start 启动后台 worker：程序运行队列与考试超时检查。
 func (s *Service) Start() {
-	s.wg.Add(2)
-	go s.runWorker()
+	s.wg.Add(gradingWorkerCount + 1)
+	for i := 0; i < gradingWorkerCount; i++ {
+		go s.runWorker()
+	}
 	s.wakeRunner()
 	go s.tickLoop()
 }

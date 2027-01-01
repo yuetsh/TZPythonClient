@@ -32,24 +32,25 @@ type ReportScore struct {
 }
 
 type ReportRecord struct {
-	ClientUUID  string                     `json:"client_uuid"`
-	Revision    int                        `json:"revision"`
-	ExamNo      string                     `json:"exam_no"`
-	School      string                     `json:"school,omitempty"`
-	Name        string                     `json:"name"`
-	ClassName   string                     `json:"class_name"`
-	RoomID      string                     `json:"room_id"`
-	SessionID   string                     `json:"session_id,omitempty"`
-	SessionName string                     `json:"session_name,omitempty"`
-	ExamID      string                     `json:"exam_id"`
-	ExamTitle   string                     `json:"exam_title"`
-	SubmittedAt string                     `json:"submitted_at"`
-	UpdatedAt   string                     `json:"updated_at"`
-	IP          string                     `json:"ip"`
-	UA          string                     `json:"ua"`
-	Answers     map[string]json.RawMessage `json:"answers"`
-	Scores      []ReportScore              `json:"scores"`
-	TotalScore  *float64                   `json:"total_score"`
+	ClientUUID   string                     `json:"client_uuid"`
+	Revision     int                        `json:"revision"`
+	ScoreVersion int                        `json:"score_version,omitempty"`
+	ExamNo       string                     `json:"exam_no"`
+	School       string                     `json:"school,omitempty"`
+	Name         string                     `json:"name"`
+	ClassName    string                     `json:"class_name"`
+	RoomID       string                     `json:"room_id"`
+	SessionID    string                     `json:"session_id,omitempty"`
+	SessionName  string                     `json:"session_name,omitempty"`
+	ExamID       string                     `json:"exam_id"`
+	ExamTitle    string                     `json:"exam_title"`
+	SubmittedAt  string                     `json:"submitted_at"`
+	UpdatedAt    string                     `json:"updated_at"`
+	IP           string                     `json:"ip"`
+	UA           string                     `json:"ua"`
+	Answers      map[string]json.RawMessage `json:"answers"`
+	Scores       []ReportScore              `json:"scores"`
+	TotalScore   *float64                   `json:"total_score"`
 }
 
 type ReportBatch struct {
@@ -85,7 +86,7 @@ func (s *Service) buildReportRecords(examID, sessionID string, cfg ReportConfig,
 		return nil, nil, err
 	}
 	roomID := s.reportRoomID(cfg)
-	sqlStr := `SELECT s.id, s.client_uuid, s.revision, s.exam_no, COALESCE(st.school,''), COALESCE(st.name,''), COALESCE(c.name,''),
+	sqlStr := `SELECT s.id, s.client_uuid, s.revision, s.score_version, s.exam_no, COALESCE(st.school,''), COALESCE(st.name,''), COALESCE(c.name,''),
 		COALESCE(s.submitted_at,''), s.updated_at, s.ip, s.ua, s.answers_json, s.total_score,
 		COALESCE(s.session_id,''), COALESCE(es.name,'')
 		FROM submissions s
@@ -112,13 +113,13 @@ func (s *Service) buildReportRecords(examID, sessionID string, cfg ReportConfig,
 		clientUUID, examNo, school, name, className string
 		submittedAt, updatedAt, ip, ua, answers     string
 		sessionID, sessionName                      string
-		revision                                    int
+		revision, scoreVersion                      int
 		total                                       *float64
 	}
 	var subs []rawSub
 	for rows.Next() {
 		var r rawSub
-		if err := rows.Scan(&r.id, &r.clientUUID, &r.revision, &r.examNo, &r.school, &r.name, &r.className,
+		if err := rows.Scan(&r.id, &r.clientUUID, &r.revision, &r.scoreVersion, &r.examNo, &r.school, &r.name, &r.className,
 			&r.submittedAt, &r.updatedAt, &r.ip, &r.ua, &r.answers, &r.total, &r.sessionID, &r.sessionName); err != nil {
 			rows.Close()
 			return nil, nil, err
@@ -131,7 +132,7 @@ func (s *Service) buildReportRecords(examID, sessionID string, cfg ReportConfig,
 	ids := make([]int64, 0, len(subs))
 	for _, r := range subs {
 		rec := ReportRecord{
-			ClientUUID: r.clientUUID, Revision: r.revision, ExamNo: r.examNo, School: r.school, Name: r.name, ClassName: r.className,
+			ClientUUID: r.clientUUID, Revision: r.revision, ScoreVersion: r.scoreVersion, ExamNo: r.examNo, School: r.school, Name: r.name, ClassName: r.className,
 			RoomID: roomID, SessionID: r.sessionID, SessionName: r.sessionName, ExamID: examID, ExamTitle: title,
 			SubmittedAt: r.submittedAt, UpdatedAt: r.updatedAt,
 			IP: r.ip, UA: r.ua, TotalScore: r.total, Answers: map[string]json.RawMessage{},
@@ -252,14 +253,16 @@ func (s *Service) PushNow() (int, error) {
 				failMsg = failMsg[:500]
 			}
 			for i, id := range ids {
-				_, _ = s.db.Exec(`UPDATE submissions SET sync_error=? WHERE id=? AND revision=? AND client_uuid=?`, failMsg, id, records[i].Revision, records[i].ClientUUID)
+				_, _ = s.db.Exec(`UPDATE submissions SET sync_error=? WHERE id=? AND revision=? AND score_version=? AND client_uuid=?`,
+					failMsg, id, records[i].Revision, records[i].ScoreVersion, records[i].ClientUUID)
 			}
 			_, _ = s.db.Exec(`INSERT INTO report_logs(kind, payload_id, count, status, error, created_at) VALUES('submissions',?,?,'failed',?,?)`,
 				batch.BatchID, len(ids), failMsg, now)
 			return total, errors.New("上报失败：" + failMsg)
 		}
 		for i, id := range ids {
-			res, err := s.db.Exec(`UPDATE submissions SET synced=1, sync_error='' WHERE id=? AND revision=? AND client_uuid=?`, id, records[i].Revision, records[i].ClientUUID)
+			res, err := s.db.Exec(`UPDATE submissions SET synced=1, synced_version=score_version, sync_error='' WHERE id=? AND revision=? AND score_version=? AND client_uuid=?`,
+				id, records[i].Revision, records[i].ScoreVersion, records[i].ClientUUID)
 			if err != nil {
 				return total, err
 			}

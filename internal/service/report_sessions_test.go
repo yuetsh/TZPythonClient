@@ -166,3 +166,115 @@ func TestPushNowRequiresAllGraded(t *testing.T) {
 		t.Fatalf("center called = %d, want 1", called)
 	}
 }
+
+func TestRescoreAfterReportResyncsWithScoreVersion(t *testing.T) {
+	svc, roomID := newSessionTestService(t)
+	exam := newTestExam(t, svc, "改分后重报测试")
+	now := time.Now().UTC()
+	if _, err := svc.CreateExamSession(SessionInput{
+		ExamID: exam.ID, RoomID: roomID("303"), Name: "第一场",
+		StartAt: fmtTime(now.Add(-time.Minute)), EndAt: fmtTime(now.Add(10 * time.Minute)),
+		StudentExamNos: []string{"S001"},
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StudentSubmit("S001", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}, "10.0.0.1", "test"); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	var batches []ReportBatch
+	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b ReportBatch
+		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+			t.Errorf("bad batch: %v", err)
+		}
+		mu.Lock()
+		batches = append(batches, b)
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{"code":0,"message":"ok"}`))
+	}))
+	defer center.Close()
+	if err := svc.SaveReportConfig(ReportConfig{URL: center.URL, Token: "tok", School: "测试学校", RoomName: "1号机房"}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+
+	if n, err := svc.PushNow(); err != nil || n != 1 {
+		t.Fatalf("first push = %d, %v", n, err)
+	}
+	var id int64
+	var rev, scoreVer, syncedVer int
+	if err := svc.db.QueryRow(`SELECT id, revision, score_version, synced_version FROM submissions WHERE exam_no='S001'`).Scan(&id, &rev, &scoreVer, &syncedVer); err != nil {
+		t.Fatal(err)
+	}
+	if scoreVer < 1 || syncedVer != scoreVer {
+		t.Fatalf("after first push score_version=%d synced_version=%d", scoreVer, syncedVer)
+	}
+	baseVer := scoreVer
+
+	// 改分（例如管理员调整分数/重新判分）后应递增成绩版本并重置待上报
+	tx, err := svc.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`UPDATE submission_scores SET score=2 WHERE submission_id=? AND question_id='q1'`, id); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	if err := recompute(tx, id, exam.Paper); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	var synced int
+	var total float64
+	if err := svc.db.QueryRow(`SELECT score_version, synced, total_score FROM submissions WHERE id=?`, id).Scan(&scoreVer, &synced, &total); err != nil {
+		t.Fatal(err)
+	}
+	if scoreVer != baseVer+1 || synced != 0 || total != 2 {
+		t.Fatalf("after rescore score_version=%d synced=%d total=%v (base %d)", scoreVer, synced, total, baseVer)
+	}
+
+	if n, err := svc.PushNow(); err != nil || n != 1 {
+		t.Fatalf("rescore push = %d, %v", n, err)
+	}
+	mu.Lock()
+	if len(batches) != 2 {
+		t.Fatalf("batches = %d, want 2", len(batches))
+	}
+	rec := batches[1].Records[0]
+	if rec.ScoreVersion != baseVer+1 || rec.Revision != rev || rec.TotalScore == nil || *rec.TotalScore != 2 {
+		t.Fatalf("rescore record = %+v", rec)
+	}
+	mu.Unlock()
+	if err := svc.db.QueryRow(`SELECT synced, synced_version FROM submissions WHERE id=?`, id).Scan(&synced, &syncedVer); err != nil {
+		t.Fatal(err)
+	}
+	if synced != 1 || syncedVer != baseVer+1 {
+		t.Fatalf("after rescore push synced=%d synced_version=%d", synced, syncedVer)
+	}
+
+	// 成绩未变化时重复重算不应再次标记待上报
+	tx, err = svc.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := recompute(tx, id, exam.Paper); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.db.QueryRow(`SELECT score_version, synced FROM submissions WHERE id=?`, id).Scan(&scoreVer, &synced); err != nil {
+		t.Fatal(err)
+	}
+	if scoreVer != baseVer+1 || synced != 1 {
+		t.Fatalf("unchanged recompute mutated sync state: score_version=%d synced=%d", scoreVer, synced)
+	}
+	if n, err := svc.PushNow(); err != nil || n != 0 {
+		t.Fatalf("unchanged push = %d, %v", n, err)
+	}
+}

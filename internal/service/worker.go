@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"tzpython/internal/judge"
 	"tzpython/internal/model"
@@ -44,31 +45,80 @@ func (s *Service) pendingRuns() ([]runJob, error) {
 	return jobs, rows.Err()
 }
 
+func jobKey(j runJob) string {
+	return fmt.Sprintf("%d:%s:%d", j.SubmissionID, j.QuestionID, j.Revision)
+}
+
+// claimNextJob 从数据库持久化队列认领一个当前没有其他 Worker 在处理的任务。
+// 同一任务仅由本进程内的 claim 表去重，重启后数据库中的 pending_run 任务会自动恢复。
+func (s *Service) claimNextJob() (runJob, bool) {
+	jobs, err := s.pendingRuns()
+	if err != nil {
+		s.logf("读取待判任务失败: %v", err)
+		return runJob{}, false
+	}
+	now := time.Now()
+	pending := make(map[string]bool, len(jobs))
+	for _, job := range jobs {
+		pending[jobKey(job)] = true
+	}
+	s.claimMu.Lock()
+	defer s.claimMu.Unlock()
+	for key := range s.runBackoff {
+		if !pending[key] {
+			delete(s.runBackoff, key)
+		}
+	}
+	for _, job := range jobs {
+		key := jobKey(job)
+		if s.runClaims[key] {
+			continue
+		}
+		if until, ok := s.runBackoff[key]; ok && now.Before(until) {
+			continue
+		}
+		s.runClaims[key] = true
+		return job, true
+	}
+	return runJob{}, false
+}
+
+func (s *Service) releaseJob(job runJob, retry bool) {
+	key := jobKey(job)
+	s.claimMu.Lock()
+	delete(s.runClaims, key)
+	if retry {
+		s.runBackoff[key] = time.Now().Add(2 * time.Second)
+	} else {
+		delete(s.runBackoff, key)
+	}
+	s.claimMu.Unlock()
+}
+
 func (s *Service) runWorker() {
 	defer s.wg.Done()
 	for {
 		select {
 		case <-s.stopCh:
 			return
-		case <-s.runWake:
+		default:
 		}
-		jobs, err := s.pendingRuns()
-		if err != nil {
-			s.logf("读取待判任务失败: %v", err)
+		if job, ok := s.claimNextJob(); ok {
+			finished := s.processRun(job)
+			// 任务若仍为 pending_run（例如保存失败），短暂退避后自动重试
+			s.releaseJob(job, !finished)
 			continue
 		}
-		for _, job := range jobs {
-			select {
-			case <-s.stopCh:
-				return
-			default:
-				s.processRun(job)
-			}
+		select {
+		case <-s.stopCh:
+			return
+		case <-s.runWake:
+		case <-time.After(2 * time.Second):
 		}
 	}
 }
 
-func (s *Service) processRun(job runJob) {
+func (s *Service) processRun(job runJob) bool {
 	s.mu.Lock()
 	var rev int
 	var subStatus, answersJSON, paperJSON string
@@ -77,24 +127,24 @@ func (s *Service) processRun(job runJob) {
 		Scan(&rev, &subStatus, &answersJSON, &paperJSON)
 	if err != nil || subStatus != "submitted" || rev != job.Revision {
 		s.mu.Unlock()
-		return
+		return true
 	}
 	paper, perr := model.ParsePaper(paperJSON)
 	if perr != nil {
 		s.mu.Unlock()
-		return
+		return true
 	}
 	q := s.findQuestion(paper, job.QuestionID)
 	isProgram := q != nil && q.Type == "program"
 	isBlank := q != nil && q.Type == "blank" && strings.TrimSpace(q.CodeTemplate) != ""
 	if !isProgram && !isBlank {
 		s.mu.Unlock()
-		return
+		return true
 	}
 	var st string
 	if err := s.db.QueryRow(`SELECT status FROM submission_scores WHERE submission_id=? AND question_id=?`, job.SubmissionID, job.QuestionID).Scan(&st); err != nil || st != "pending_run" {
 		s.mu.Unlock()
-		return
+		return true
 	}
 	var all map[string]json.RawMessage
 	if json.Unmarshal([]byte(answersJSON), &all) != nil {
@@ -112,8 +162,7 @@ func (s *Service) processRun(job runJob) {
 		var ans studentAnswerProgram
 		_ = json.Unmarshal(raw, &ans)
 		out := gradeProgramByRun(python, qc, ans.Code)
-		s.finishRun(job, paper, true, out)
-		return
+		return s.finishRun(job, paper, true, out) == nil
 	}
 
 	// 代码填空题：先按文本答案计算基础分；未拿满分时运行学生填写的模板，
@@ -127,14 +176,12 @@ func (s *Service) processRun(job runJob) {
 			code := fillBlankTemplate(qc.CodeTemplate, ans.Blanks)
 			res := judge.RunPython(context.Background(), python, code, qc.RunInput, qc.TimeLimitMS)
 			if res.SystemError {
-				s.finishRun(job, paper, false, judgeError(res.Stderr))
-				return
+				return s.finishRun(job, paper, false, judgeError(res.Stderr)) == nil
 			}
 			if res.Status == "success" {
 				ref := judge.RunPython(context.Background(), python, refCode, qc.RunInput, qc.TimeLimitMS)
 				if ref.Status != "success" {
-					s.finishRun(job, paper, false, judgeError("参考程序运行失败，请检查试卷与运行环境"))
-					return
+					return s.finishRun(job, paper, false, judgeError("参考程序运行失败，请检查试卷与运行环境")) == nil
 				}
 				if normalizeRunOutput(res.Stdout) == normalizeRunOutput(ref.Stdout) {
 					score = round2(qc.Score)
@@ -144,7 +191,7 @@ func (s *Service) processRun(job runJob) {
 			}
 		}
 	}
-	s.finishRun(job, paper, false, programOutcome{Score: score, Source: source, Comment: comment})
+	return s.finishRun(job, paper, false, programOutcome{Score: score, Source: source, Comment: comment}) == nil
 }
 
 // programOutcome 程序题和代码填空题的运行判分结果。
@@ -238,12 +285,14 @@ func shortQuote(s string) string {
 }
 
 // 判分期间可能重新拉取了答案，只有仍然匹配的任务才允许更新成绩。
-func (s *Service) finishRun(job runJob, paper *model.Paper, program bool, out programOutcome) {
+func (s *Service) finishRun(job runJob, paper *model.Paper, program bool, out programOutcome) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.saveRun(job, paper, program, out); err != nil {
 		s.logf("保存判题结果失败 sub=%d q=%s: %v", job.SubmissionID, job.QuestionID, err)
+		return err
 	}
+	return nil
 }
 
 func (s *Service) saveRun(job runJob, paper *model.Paper, program bool, out programOutcome) error {

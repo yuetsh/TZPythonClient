@@ -707,11 +707,12 @@ func (s *Service) DeleteExamSession(id, actor string) error {
 	return nil
 }
 
-// checkSessionTimeouts 自动结束所有已到结束时间的场次。
+// checkSessionTimeouts 自动结束所有已过结束时间（含提交宽限期）的场次。
+// 宽限期内学生仍可保存草稿与提交，避免截止瞬间的网络延迟丢失答案。
 func (s *Service) checkSessionTimeouts() {
 	s.mu.Lock()
-	now := nowStr()
-	rows, err := s.db.Query(`SELECT id FROM exam_sessions WHERE status<>'ended' AND end_at <= ?`, now)
+	cutoff := fmtTime(time.Now().UTC().Add(-graceSeconds * time.Second))
+	rows, err := s.db.Query(`SELECT id FROM exam_sessions WHERE status<>'ended' AND end_at <= ?`, cutoff)
 	if err != nil {
 		s.mu.Unlock()
 		return
@@ -740,14 +741,16 @@ func (s *Service) checkSessionTimeouts() {
 
 // findStudentSessionLocked 查找学生的场次：进行中 > 最近下一场 > 最近结束的一场。
 // 返回 state: running / scheduled / ended / no_exam。
+// 场次到达结束时间后的 graceSeconds 宽限期内仍返回 running，供学生完成最后提交。
 func (s *Service) findStudentSessionLocked(examNo string, now time.Time) (*Session, string) {
 	nowStr := fmtTime(now)
 	var id string
-	// 进行中
+	// 进行中（截止后宽限期内仍视为进行中，剩余时间按 0 计）
+	graceCutoff := fmtTime(now.Add(-graceSeconds * time.Second))
 	if err := s.db.QueryRow(`SELECT es.id FROM exam_sessions es
 		JOIN exam_session_students ss ON ss.session_id = es.id
 		WHERE ss.exam_no=? AND es.status<>'ended' AND es.start_at <= ? AND es.end_at > ?
-		ORDER BY es.start_at DESC, es.id DESC LIMIT 1`, examNo, nowStr, nowStr).Scan(&id); err == nil {
+		ORDER BY es.start_at DESC, es.id DESC LIMIT 1`, examNo, nowStr, graceCutoff).Scan(&id); err == nil {
 		if ss, err := s.loadSession(id, false); err == nil {
 			return ss, "running"
 		}

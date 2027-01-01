@@ -67,6 +67,10 @@ func newPaperImportCtx(svc *Service) *paperImportCtx {
 }
 
 func (s *Service) importExamFileWithSource(filename string, data []byte, actor, source, centerPaperID, centerUpdatedAt string) (*Exam, error) {
+	return s.importExamFileWithSourceVersion(filename, data, actor, source, centerPaperID, centerUpdatedAt, "")
+}
+
+func (s *Service) importExamFileWithSourceVersion(filename string, data []byte, actor, source, centerPaperID, centerUpdatedAt, centerPaperVersion string) (*Exam, error) {
 	if len(data) == 0 {
 		return nil, errors.New("文件为空")
 	}
@@ -75,10 +79,10 @@ func (s *Service) importExamFileWithSource(filename string, data []byte, actor, 
 	}
 	lower := strings.ToLower(strings.TrimSpace(filename))
 	if strings.HasSuffix(lower, ".zip") || isZipMagic(data) {
-		return s.importExamZip(filename, data, actor, source, centerPaperID, centerUpdatedAt)
+		return s.importExamZip(filename, data, actor, source, centerPaperID, centerUpdatedAt, centerPaperVersion)
 	}
 	ctx := newPaperImportCtx(s)
-	return s.importExamJSON(baseWithoutExt(filename), data, ctx, actor, source, centerPaperID, centerUpdatedAt)
+	return s.importExamJSON(baseWithoutExt(filename), data, ctx, actor, source, centerPaperID, centerUpdatedAt, centerPaperVersion)
 }
 
 func isZipMagic(data []byte) bool {
@@ -144,7 +148,7 @@ func readZipEntry(f *zip.File, limit int64) ([]byte, error) {
 	return b, nil
 }
 
-func (s *Service) importExamZip(filename string, data []byte, actor, source, centerPaperID, centerUpdatedAt string) (*Exam, error) {
+func (s *Service) importExamZip(filename string, data []byte, actor, source, centerPaperID, centerUpdatedAt, centerPaperVersion string) (*Exam, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, errors.New("压缩包无法解析，请使用标准 ZIP 格式")
@@ -215,10 +219,10 @@ func (s *Service) importExamZip(filename string, data []byte, actor, source, cen
 	if dir := path.Dir(jsonName); dir != "." {
 		ctx.jsonDir = dir
 	}
-	return s.importExamJSON(baseWithoutExt(filename), jsonData, ctx, actor, source, centerPaperID, centerUpdatedAt)
+	return s.importExamJSON(baseWithoutExt(filename), jsonData, ctx, actor, source, centerPaperID, centerUpdatedAt, centerPaperVersion)
 }
 
-func (s *Service) importExamJSON(fallbackTitle string, data []byte, ctx *paperImportCtx, actor, source, centerPaperID, centerUpdatedAt string) (exam *Exam, err error) {
+func (s *Service) importExamJSON(fallbackTitle string, data []byte, ctx *paperImportCtx, actor, source, centerPaperID, centerUpdatedAt, centerPaperVersion string) (exam *Exam, err error) {
 	defer func() {
 		if err != nil {
 			ctx.cleanup()
@@ -303,7 +307,7 @@ func (s *Service) importExamJSON(fallbackTitle string, data []byte, ctx *paperIm
 		DurationMin: dur,
 		RoomID:      strings.TrimSpace(raw.RoomID),
 		Paper:       paper,
-	}, actor, source, centerPaperID, centerUpdatedAt)
+	}, actor, source, centerPaperID, centerUpdatedAt, centerPaperVersion)
 }
 
 func (c *paperImportCtx) cleanup() {

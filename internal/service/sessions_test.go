@@ -60,6 +60,18 @@ func newTestExam(t *testing.T, svc *Service, title string) *Exam {
 	return e
 }
 
+func studentLoginCode(t *testing.T, svc *Service, examNo string) string {
+	t.Helper()
+	var code string
+	if err := svc.db.QueryRow(`SELECT login_code FROM students WHERE exam_no=?`, examNo).Scan(&code); err != nil {
+		t.Fatalf("query login_code for %s: %v", examNo, err)
+	}
+	if code == "" {
+		t.Fatalf("student %s has empty login_code", examNo)
+	}
+	return code
+}
+
 func TestSessionsRosterScopeAndTime(t *testing.T) {
 	svc, roomID := newSessionTestService(t)
 	exam := newTestExam(t, svc, "测试试卷")
@@ -255,57 +267,6 @@ func TestCreateEmptySessionThenAssignRoster(t *testing.T) {
 	}
 }
 
-func TestStudentLoginOptionsScopedToCurrentSession(t *testing.T) {
-	svc, roomID := newSessionTestService(t)
-	exam := newTestExam(t, svc, "登录名单按场次")
-	now := time.Now().UTC()
-
-	// 进行中的第一场：名单 S001、S002
-	s1, err := svc.CreateExamSession(SessionInput{
-		ExamID: exam.ID, RoomID: roomID("303"), Name: "第一场",
-		StartAt: fmtTime(now.Add(-1 * time.Minute)), EndAt: fmtTime(now.Add(30 * time.Minute)),
-		StudentExamNos: []string{"S001", "S002"},
-	}, "admin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// 未开始的第二场：名单 S003
-	s2, err := svc.CreateExamSession(SessionInput{
-		ExamID: exam.ID, RoomID: roomID("303"), Name: "第二场",
-		StartAt: fmtTime(now.Add(60 * time.Minute)), EndAt: fmtTime(now.Add(90 * time.Minute)),
-		StudentExamNos: []string{"S003"},
-	}, "admin")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	gotNos := func() []string {
-		var out []string
-		for _, opt := range svc.StudentLoginOptions() {
-			out = append(out, opt.ExamNo)
-		}
-		return out
-	}
-	// 第一场进行中，登录页只出现第一场考生
-	if list := gotNos(); len(list) != 2 || list[0] != "S001" || list[1] != "S002" {
-		t.Fatalf("login options during first session = %v", list)
-	}
-	// 第一场结束后，登录页切换到下一场（第二场）考生
-	if err := svc.EndExamSession(s1.ID, "admin", false); err != nil {
-		t.Fatal(err)
-	}
-	if list := gotNos(); len(list) != 1 || list[0] != "S003" {
-		t.Fatalf("login options before second session = %v", list)
-	}
-	// 所有场次结束后回退为全部启用学生
-	if err := svc.EndExamSession(s2.ID, "admin", false); err != nil {
-		t.Fatal(err)
-	}
-	if list := gotNos(); len(list) != 3 {
-		t.Fatalf("login options after all sessions ended = %v", list)
-	}
-}
-
 func TestSessionRosterRejectsDisabledAndDeleted(t *testing.T) {
 	svc, roomID := newSessionTestService(t)
 	exam := newTestExam(t, svc, "名单校验")
@@ -367,7 +328,7 @@ func TestRunningSessionRosterUpdate(t *testing.T) {
 	}
 
 	// 已登录考生不能移除
-	if _, _, err := svc.StudentLogin("S001", "张三", "127.0.0.1"); err != nil {
+	if _, _, err := svc.StudentLogin("S001", studentLoginCode(t, svc, "S001"), "127.0.0.1"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.UpdateExamSession(s1.ID, SessionInput{
@@ -404,27 +365,43 @@ func TestServerEnforcesEndTimeAgainstClockTampering(t *testing.T) {
 	if err := svc.StudentSaveDraft("S001", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}); err != nil {
 		t.Fatal(err)
 	}
-	// 到达结束时间后，即使定时任务尚未把场次标记为 ended，服务端也应按结束时间拒绝保存、提交与试运行
+	// 结束时间后的宽限期内仍可保存最后一次作答，但不再允许试运行
 	past := fmtTime(now.Add(-10 * time.Second))
 	if _, err := svc.db.Exec(`UPDATE exam_sessions SET end_at=? WHERE id=?`, past, sess.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.StudentSaveDraft("S001", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":false}`)}); err == nil {
-		t.Fatal("draft after end should be rejected")
+	if err := svc.StudentSaveDraft("S001", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":false}`)}); err != nil {
+		t.Fatalf("draft within grace should be accepted: %v", err)
 	}
-	if _, _, err := svc.StudentSubmit("S001", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":false}`)}, "", ""); err == nil {
-		t.Fatal("submit after end should be rejected")
-	}
-	if _, err := svc.RunStudentCode("S001", "q1", "print(1)", nil, ""); err == nil || !strings.Contains(err.Error(), "未在进行中") {
+	if _, err := svc.RunStudentCode("S001", "q1", "print(1)", nil, ""); err == nil || !strings.Contains(err.Error(), "结束") {
 		t.Fatalf("run after end should be rejected, got %v", err)
 	}
-	// 到点后服务端自动把已保存草稿交卷，不依赖学生端脚本
+	// 宽限期内的自动交卷不应提前触发
 	svc.checkSessionTimeouts()
 	var subStatus, answers string
 	if err := svc.db.QueryRow(`SELECT status, answers_json FROM submissions WHERE session_id=? AND exam_no='S001'`, sess.ID).Scan(&subStatus, &answers); err != nil {
 		t.Fatal(err)
 	}
-	if subStatus != "submitted" || !strings.Contains(answers, "true") {
-		t.Fatalf("draft should be auto-submitted on end, got status=%s answers=%s", subStatus, answers)
+	if subStatus == "submitted" {
+		t.Fatal("draft should not be auto-submitted during grace")
+	}
+	// 超出宽限期后，即使定时任务尚未把场次标记为 ended，服务端也拒绝保存、提交
+	tooLate := fmtTime(now.Add(-(graceSeconds + 5) * time.Second))
+	if _, err := svc.db.Exec(`UPDATE exam_sessions SET end_at=? WHERE id=?`, tooLate, sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.StudentSaveDraft("S001", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}); err == nil {
+		t.Fatal("draft after grace should be rejected")
+	}
+	if _, _, err := svc.StudentSubmit("S001", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}, "", ""); err == nil {
+		t.Fatal("submit after grace should be rejected")
+	}
+	// 超过宽限期后服务端自动把已保存草稿交卷，不依赖学生端脚本
+	svc.checkSessionTimeouts()
+	if err := svc.db.QueryRow(`SELECT status, answers_json FROM submissions WHERE session_id=? AND exam_no='S001'`, sess.ID).Scan(&subStatus, &answers); err != nil {
+		t.Fatal(err)
+	}
+	if subStatus != "submitted" || !strings.Contains(answers, "false") {
+		t.Fatalf("draft should be auto-submitted after grace, got status=%s answers=%s", subStatus, answers)
 	}
 }

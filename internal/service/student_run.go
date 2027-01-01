@@ -59,6 +59,11 @@ func (s *Service) RunStudentCode(examNo, questionID, code string, blanks []strin
 		s.mu.Unlock()
 		return nil, errors.New("考试未在进行中，不能试运行")
 	}
+	// 截止后的宽限期只用于保存草稿与提交，不再允许试运行
+	if t, ok := parseTime(sess.EndAt); ok && now.After(t) {
+		s.mu.Unlock()
+		return nil, errors.New("考试已结束，不能试运行")
+	}
 	var subStatus string
 	if err := s.db.QueryRow(`SELECT status FROM submissions WHERE session_id=? AND exam_no=?`, sess.ID, examNo).Scan(&subStatus); err == nil && subStatus == "submitted" {
 		s.mu.Unlock()

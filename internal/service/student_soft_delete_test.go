@@ -45,14 +45,9 @@ func TestStudentSoftDeleteAndRestore(t *testing.T) {
 		t.Fatalf("deleted list = %+v err=%v", deleted, err)
 	}
 
-	// 已删除学生不能登录，也不在登录选项里
-	if _, _, err := svc.StudentLogin("S001", "张三", "10.0.0.2"); err == nil {
+	// 已删除学生不能登录
+	if _, _, err := svc.StudentLogin("S001", studentLoginCode(t, svc, "S001"), "10.0.0.2"); err == nil {
 		t.Fatal("deleted student should not login")
-	}
-	for _, opt := range svc.StudentLoginOptions() {
-		if opt.ExamNo == "S001" {
-			t.Fatal("deleted student should not be in login options")
-		}
 	}
 
 	// 历史场次名单、人数、提交与导出中的姓名/学校/班级都保留
@@ -97,7 +92,7 @@ func TestStudentSoftDeleteAndRestore(t *testing.T) {
 	if err := svc.RestoreStudent("S999"); err == nil {
 		t.Fatal("restore unknown student should fail")
 	}
-	if _, _, err := svc.StudentLogin("S001", "张三", "10.0.0.3"); err != nil {
+	if _, _, err := svc.StudentLogin("S001", studentLoginCode(t, svc, "S001"), "10.0.0.3"); err != nil {
 		t.Fatalf("restored student should login: %v", err)
 	}
 	list, _ = svc.ListStudents("", "", "", "")
@@ -118,7 +113,7 @@ func TestStudentSoftDeleteAndRestore(t *testing.T) {
 	if imported, errs, err := svc.ImportStudents([]ImportRow{{ExamNo: "S001", Name: "张三", ClassName: "一班", RoomID: "303"}}, false); err != nil || imported != 1 || len(errs) != 0 {
 		t.Fatalf("reimport: imported=%d errs=%v err=%v", imported, errs, err)
 	}
-	if _, _, err := svc.StudentLogin("S001", "张三", "10.0.0.4"); err != nil {
+	if _, _, err := svc.StudentLogin("S001", studentLoginCode(t, svc, "S001"), "10.0.0.4"); err != nil {
 		t.Fatalf("reimported student should login: %v", err)
 	}
 }

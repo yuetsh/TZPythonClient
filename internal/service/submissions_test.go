@@ -177,7 +177,7 @@ func TestListExamStudentsStatusMatrix(t *testing.T) {
 		t.Fatalf("initial statuses = %v", st)
 	}
 	// 已登录未作答
-	token, _, err := svc.StudentLogin("S001", "张三", "10.0.0.1")
+	token, _, err := svc.StudentLogin("S001", studentLoginCode(t, svc, "S001"), "10.0.0.1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestListExamStudentsStatusMatrix(t *testing.T) {
 		t.Fatalf("unsubmitted view should include offline draft, got %+v", unsub)
 	}
 	// 重新登录后恢复作答中
-	if _, _, err := svc.StudentLogin("S001", "张三", "10.0.0.2"); err != nil {
+	if _, _, err := svc.StudentLogin("S001", studentLoginCode(t, svc, "S001"), "10.0.0.2"); err != nil {
 		t.Fatal(err)
 	}
 	if st := statusOf(); st["S001"] != "draft" {
@@ -219,7 +219,7 @@ func TestListExamStudentsStatusMatrix(t *testing.T) {
 		t.Fatalf("after submit = %v", st)
 	}
 	// 登录了但已退出且无草稿：未登录未作答
-	token2, _, err := svc.StudentLogin("S002", "李四", "10.0.0.3")
+	token2, _, err := svc.StudentLogin("S002", studentLoginCode(t, svc, "S002"), "10.0.0.3")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +269,7 @@ func TestListExamStudentsEndedSessionStatus(t *testing.T) {
 		}
 		return out
 	}
-	if _, _, err := svc.StudentLogin("S001", "张三", "10.0.0.1"); err != nil {
+	if _, _, err := svc.StudentLogin("S001", studentLoginCode(t, svc, "S001"), "10.0.0.1"); err != nil {
 		t.Fatal(err)
 	}
 	if st := statusOf(); st["S001"] != "online" || st["S002"] != "unsubmitted" {
@@ -316,7 +316,7 @@ func TestListExamStudentsHeartbeatTimeout(t *testing.T) {
 		}
 		return list[0].Status
 	}
-	token, _, err := svc.StudentLogin("S001", "张三", "10.0.0.1")
+	token, _, err := svc.StudentLogin("S001", studentLoginCode(t, svc, "S001"), "10.0.0.1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ func TestListExamStudentsOnlineScopedToExam(t *testing.T) {
 	}, "admin"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.StudentLogin("S003", "王五", "10.0.0.9"); err != nil {
+	if _, _, err := svc.StudentLogin("S003", studentLoginCode(t, svc, "S003"), "10.0.0.9"); err != nil {
 		t.Fatal(err)
 	}
 	list, err := svc.ListSubmissions(targetExam.ID, "", "all", "")

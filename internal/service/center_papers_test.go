@@ -41,6 +41,7 @@ func TestPullAndImportCenterPapers(t *testing.T) {
 			})
 		case "/api/papers/p1/download":
 			w.Header().Set("X-Paper-Updated-At", p1UpdatedAt)
+			w.Header().Set("X-Paper-Version", "pv1")
 			w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "模拟卷.json"}))
 			_, _ = w.Write(paperJSON)
 		case "/api/papers/p2/download":
@@ -88,6 +89,9 @@ func TestPullAndImportCenterPapers(t *testing.T) {
 	}
 	if e.Paper == nil || e.Paper.Questions[0].Answer != nil {
 		t.Fatalf("imported center paper should not keep answers: %+v", e.Paper)
+	}
+	if e.CenterPaperVersion != "pv1" {
+		t.Fatalf("imported center paper version = %q, want pv1", e.CenterPaperVersion)
 	}
 
 	// 数据中心修改后重新拉取：原地更新同一份本机试卷，不产生重复记录

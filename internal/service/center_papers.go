@@ -153,5 +153,6 @@ func (s *Service) ImportCenterPaper(id, actor string) (*Exam, error) {
 		filename = "center-paper-" + id + ext
 	}
 	updatedAt := resp.Header.Get("X-Paper-Updated-At")
-	return s.importExamFileWithSource(filename, data, actor, ExamSourceCenter, id, updatedAt)
+	version := resp.Header.Get("X-Paper-Version")
+	return s.importExamFileWithSourceVersion(filename, data, actor, ExamSourceCenter, id, updatedAt, version)
 }

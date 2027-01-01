@@ -49,6 +49,7 @@ type centerAnswerItem struct {
 type centerAnswersDoc struct {
 	UpdatedAt string             `json:"updated_at"`
 	PaperID   string             `json:"paper_id"`
+	Version   string             `json:"version"`
 	Questions []centerAnswerItem `json:"questions"`
 }
 
@@ -134,6 +135,11 @@ func (s *Service) FetchCenterAnswers(examID, actor string) (int, error) {
 	if doc.UpdatedAt == "" || doc.UpdatedAt != exam.CenterUpdatedAt {
 		return 0, errors.New("数据中心试卷已更新，请先同步试卷再获取答案")
 	}
+	if doc.Version != "" || exam.CenterPaperVersion != "" {
+		if doc.Version != exam.CenterPaperVersion {
+			return 0, errors.New("数据中心试卷版本与本地不一致，请先同步试卷再获取答案")
+		}
+	}
 	byID := map[string]centerAnswerItem{}
 	for _, it := range doc.Questions {
 		byID[strings.TrimSpace(it.ID)] = it
@@ -148,7 +154,7 @@ func (s *Service) FetchCenterAnswers(examID, actor string) (int, error) {
 	if ok, err := s.centerAnswersAllowedLocked(examID); !ok {
 		return 0, err
 	}
-	if cur.PaperVersion != exam.PaperVersion || cur.CenterUpdatedAt != exam.CenterUpdatedAt {
+	if cur.PaperVersion != exam.PaperVersion || cur.CenterUpdatedAt != exam.CenterUpdatedAt || cur.CenterPaperVersion != exam.CenterPaperVersion {
 		return 0, errors.New("获取答案期间试卷已更新，请重试")
 	}
 	paper := cur.Paper

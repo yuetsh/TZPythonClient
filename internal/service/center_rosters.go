@@ -76,6 +76,9 @@ func (s *Service) PullCenterRosters(kind string) ([]CenterRoster, error) {
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, errors.New("数据中心不支持拉取名单，请升级数据中心程序")
 	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return nil, errors.New("数据中心拒绝访问名单，请先在「数据中心上报」页完成机房绑定，并确认本机学校与绑定学校一致")
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("数据中心返回 %d：%s", resp.StatusCode, centerRespMessage(body))
 	}
@@ -144,6 +147,9 @@ func (s *Service) DownloadCenterRoster(id string) (filename string, data []byte,
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
 		return "", nil, errors.New("数据中心找不到该名单，可能已被删除")
+	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return "", nil, errors.New("数据中心拒绝访问名单，请先在「数据中心上报」页完成机房绑定，并确认本机学校与绑定学校一致")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))

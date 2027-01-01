@@ -1,6 +1,7 @@
 package service
 
 import (
+	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -46,80 +47,12 @@ type StudentExam struct {
 	PaperVersion     string                     `json:"paper_version,omitempty"`
 }
 
-// StudentLoginOption 是学生登录页姓名下拉的可选项。
-type StudentLoginOption struct {
-	ExamNo    string `json:"exam_no"`
-	Name      string `json:"name"`
-	ClassName string `json:"class_name,omitempty"`
-	RoomName  string `json:"room_name,omitempty"`
-}
-
-// StudentLoginOptions 返回学生登录页可选的姓名列表：
-// 有进行中的场次时只列出该场次名单内的启用学生；否则列出最近一场未开始场次的名单；
-// 没有未结束的场次时回退为全部启用学生。
-func (s *Service) StudentLoginOptions() []StudentLoginOption {
-	sessionIDs := s.loginScopedSessionIDs(time.Now().UTC())
-	q := `SELECT DISTINCT st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,'')
-		FROM students st LEFT JOIN classes c ON c.id=st.class_id LEFT JOIN rooms r ON r.id=st.room_id`
-	args := []any{}
-	if len(sessionIDs) > 0 {
-		ph := strings.TrimRight(strings.Repeat("?,", len(sessionIDs)), ",")
-		q += ` JOIN exam_session_students ess ON ess.exam_no = st.exam_no
-			WHERE st.status='active' AND st.deleted_at='' AND ess.session_id IN (` + ph + `)`
-		for _, id := range sessionIDs {
-			args = append(args, id)
-		}
-	} else {
-		q += ` WHERE st.status='active' AND st.deleted_at=''`
-	}
-	q += ` ORDER BY st.exam_no`
-	rows, err := s.db.Query(q, args...)
-	if err != nil {
-		return []StudentLoginOption{}
-	}
-	defer rows.Close()
-	out := []StudentLoginOption{}
-	for rows.Next() {
-		var it StudentLoginOption
-		if rows.Scan(&it.ExamNo, &it.Name, &it.ClassName, &it.RoomName) == nil {
-			out = append(out, it)
-		}
-	}
-	return out
-}
-
-// loginScopedSessionIDs 返回登录页姓名列表所属的场次：进行中的场次优先，否则取最近一场未开始的场次。
-func (s *Service) loginScopedSessionIDs(now time.Time) []string {
-	nowS := fmtTime(now)
-	var ids []string
-	rows, err := s.db.Query(`SELECT id FROM exam_sessions
-		WHERE status<>'ended' AND start_at <= ? AND end_at > ? ORDER BY start_at ASC, id ASC`, nowS, nowS)
-	if err == nil {
-		for rows.Next() {
-			var id string
-			if rows.Scan(&id) == nil {
-				ids = append(ids, id)
-			}
-		}
-		rows.Close()
-	}
-	if len(ids) > 0 {
-		return ids
-	}
-	var nextID string
-	if err := s.db.QueryRow(`SELECT id FROM exam_sessions
-		WHERE status<>'ended' AND start_at > ? ORDER BY start_at ASC, id ASC LIMIT 1`, nowS).Scan(&nextID); err == nil {
-		return []string{nextID}
-	}
-	return nil
-}
-
-// StudentLogin 学生登录：校验姓名与准考证号，同账号踢掉旧会话。返回会话 token 与姓名。
-func (s *Service) StudentLogin(examNo, name, ip string) (token, studentName string, err error) {
+// StudentLogin 学生登录：校验准考证号与登录码，同账号踢掉旧会话。返回会话 token 与姓名。
+func (s *Service) StudentLogin(examNo, loginCode, ip string) (token, studentName string, err error) {
 	examNo = strings.TrimSpace(examNo)
-	name = strings.TrimSpace(name)
-	if examNo == "" || name == "" {
-		return "", "", errors.New("请选择姓名并输入准考证号")
+	loginCode = strings.ToLower(strings.TrimSpace(loginCode))
+	if examNo == "" || loginCode == "" {
+		return "", "", errors.New("请输入准考证号和登录码")
 	}
 	uKey := "su:" + examNo
 	iKey := "si:" + ip
@@ -127,10 +60,10 @@ func (s *Service) StudentLogin(examNo, name, ip string) (token, studentName stri
 		return "", "", errors.New("登录尝试次数过多，请 5 分钟后再试")
 	}
 	st, _, gerr := s.getStudent(examNo)
-	if gerr != nil || st.Status != "active" || strings.TrimSpace(st.Name) != name {
+	if gerr != nil || st.Status != "active" || strings.ToLower(strings.TrimSpace(st.LoginCode)) == "" || subtle.ConstantTimeCompare([]byte(strings.ToLower(strings.TrimSpace(st.LoginCode))), []byte(loginCode)) != 1 {
 		s.recordFail(uKey)
 		s.recordFail(iKey)
-		return "", "", errors.New("姓名或准考证号错误")
+		return "", "", errors.New("准考证号或登录码错误")
 	}
 	s.clearFails(uKey)
 	s.clearFails(iKey)

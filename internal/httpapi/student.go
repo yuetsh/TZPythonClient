@@ -7,20 +7,16 @@ import (
 	"tzpython/internal/service"
 )
 
-func (s *Server) studentListStudents(w http.ResponseWriter, r *http.Request) {
-	ok(w, s.svc.StudentLoginOptions())
-}
-
 func (s *Server) studentLogin(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name   string `json:"name"`
-		ExamNo string `json:"exam_no"`
+		ExamNo    string `json:"exam_no"`
+		LoginCode string `json:"login_code"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
-	token, name, err := s.svc.StudentLogin(in.ExamNo, in.Name, clientIP(r))
+	token, name, err := s.svc.StudentLogin(in.ExamNo, in.LoginCode, clientIP(r))
 	if err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return

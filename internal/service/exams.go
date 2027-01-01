@@ -211,27 +211,28 @@ type ExamInput struct {
 }
 
 type Exam struct {
-	ID               string       `json:"id"`
-	Title            string       `json:"title"`
-	DurationMin      int          `json:"duration_min"`
-	Paper            *model.Paper `json:"paper,omitempty"`
-	Status           string       `json:"status"`
-	StartAt          string       `json:"start_at"`
-	EndAt            string       `json:"end_at"`
-	RoomID           string       `json:"room_id"`
-	RoomName         string       `json:"room_name"`
-	UpdatedAt        string       `json:"updated_at"`
-	RemainingSeconds int64        `json:"remaining_seconds"`
-	QuestionCount    int          `json:"question_count"`
-	TotalScore       float64      `json:"total_score"`
-	SubmissionCount  int          `json:"submission_count"`
-	SubmittedCount   int          `json:"submitted_count"`
-	SessionCount     int          `json:"session_count"`
-	Source           string       `json:"source"`
-	CenterPaperID    string       `json:"center_paper_id,omitempty"`
-	CenterUpdatedAt  string       `json:"center_updated_at,omitempty"`
-	AnswersReady     bool         `json:"answers_ready"`
-	PaperVersion     string       `json:"-"`
+	ID                 string       `json:"id"`
+	Title              string       `json:"title"`
+	DurationMin        int          `json:"duration_min"`
+	Paper              *model.Paper `json:"paper,omitempty"`
+	Status             string       `json:"status"`
+	StartAt            string       `json:"start_at"`
+	EndAt              string       `json:"end_at"`
+	RoomID             string       `json:"room_id"`
+	RoomName           string       `json:"room_name"`
+	UpdatedAt          string       `json:"updated_at"`
+	RemainingSeconds   int64        `json:"remaining_seconds"`
+	QuestionCount      int          `json:"question_count"`
+	TotalScore         float64      `json:"total_score"`
+	SubmissionCount    int          `json:"submission_count"`
+	SubmittedCount     int          `json:"submitted_count"`
+	SessionCount       int          `json:"session_count"`
+	Source             string       `json:"source"`
+	CenterPaperID      string       `json:"center_paper_id,omitempty"`
+	CenterUpdatedAt    string       `json:"center_updated_at,omitempty"`
+	CenterPaperVersion string       `json:"center_paper_version,omitempty"`
+	AnswersReady       bool         `json:"answers_ready"`
+	PaperVersion       string       `json:"-"`
 }
 
 func (s *Service) loadExam(id string) (*Exam, error) {
@@ -239,9 +240,9 @@ func (s *Service) loadExam(id string) (*Exam, error) {
 	var paperJSON string
 	var roomName sqlNullString
 	var answersReady int
-	err := s.db.QueryRow(`SELECT e.id, e.title, e.duration_min, e.paper_json, e.status, COALESCE(e.start_at,''), COALESCE(e.end_at,''), e.room_id, COALESCE(r.name,''), e.updated_at, e.source, e.center_paper_id, e.center_updated_at, e.answers_ready
+	err := s.db.QueryRow(`SELECT e.id, e.title, e.duration_min, e.paper_json, e.status, COALESCE(e.start_at,''), COALESCE(e.end_at,''), e.room_id, COALESCE(r.name,''), e.updated_at, e.source, e.center_paper_id, e.center_updated_at, e.center_paper_version, e.answers_ready
 		FROM exams e LEFT JOIN rooms r ON r.id=e.room_id WHERE e.id=?`, id).
-		Scan(&e.ID, &e.Title, &e.DurationMin, &paperJSON, &e.Status, &e.StartAt, &e.EndAt, &e.RoomID, &roomName.String, &e.UpdatedAt, &e.Source, &e.CenterPaperID, &e.CenterUpdatedAt, &answersReady)
+		Scan(&e.ID, &e.Title, &e.DurationMin, &paperJSON, &e.Status, &e.StartAt, &e.EndAt, &e.RoomID, &roomName.String, &e.UpdatedAt, &e.Source, &e.CenterPaperID, &e.CenterUpdatedAt, &e.CenterPaperVersion, &answersReady)
 	if err != nil {
 		return nil, errNotFound
 	}
@@ -395,11 +396,12 @@ func (s *Service) GetExam(id string) (*Exam, error) {
 func (s *Service) SaveExam(in ExamInput, actor string) (*Exam, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.saveExamLocked(in, actor, "", "", "")
+	return s.saveExamLocked(in, actor, "", "", "", "")
 }
 
-func (s *Service) saveExamLocked(in ExamInput, actor, source, centerPaperID, centerUpdatedAt string) (*Exam, error) {
+func (s *Service) saveExamLocked(in ExamInput, actor, source, centerPaperID, centerUpdatedAt, centerPaperVersion string) (*Exam, error) {
 	centerUpdatedAt = strings.TrimSpace(centerUpdatedAt)
+	centerPaperVersion = strings.TrimSpace(centerPaperVersion)
 	if source == ExamSourceCenter && centerUpdatedAt == "" {
 		return nil, errors.New("缺少试卷版本")
 	}
@@ -461,8 +463,8 @@ func (s *Service) saveExamLocked(in ExamInput, actor, source, centerPaperID, cen
 		if source != ExamSourceCenter {
 			answersReady = 1
 		}
-		if _, err := s.db.Exec(`INSERT INTO exams(id, title, duration_min, paper_json, status, room_id, updated_at, source, center_paper_id, center_updated_at, answers_ready) VALUES(?,?,?,?,'draft',?,?,?,?,?,?)`,
-			id, in.Title, in.DurationMin, string(paperJSON), in.RoomID, now, source, centerPaperID, centerUpdatedAt, answersReady); err != nil {
+		if _, err := s.db.Exec(`INSERT INTO exams(id, title, duration_min, paper_json, status, room_id, updated_at, source, center_paper_id, center_updated_at, center_paper_version, answers_ready) VALUES(?,?,?,?,'draft',?,?,?,?,?,?,?)`,
+			id, in.Title, in.DurationMin, string(paperJSON), in.RoomID, now, source, centerPaperID, centerUpdatedAt, centerPaperVersion, answersReady); err != nil {
 			return nil, err
 		}
 		s.Audit(actor, "exam_create", id+" "+in.Title)
@@ -485,8 +487,8 @@ func (s *Service) saveExamLocked(in ExamInput, actor, source, centerPaperID, cen
 			return nil, err
 		}
 		defer tx.Rollback()
-		if _, err := tx.Exec(`UPDATE exams SET title=?, duration_min=?, paper_json=?, center_updated_at=?, answers_ready=0, updated_at=? WHERE id=?`,
-			in.Title, in.DurationMin, string(paperJSON), centerUpdatedAt, now, id); err != nil {
+		if _, err := tx.Exec(`UPDATE exams SET title=?, duration_min=?, paper_json=?, center_updated_at=?, center_paper_version=?, answers_ready=0, updated_at=? WHERE id=?`,
+			in.Title, in.DurationMin, string(paperJSON), centerUpdatedAt, centerPaperVersion, now, id); err != nil {
 			return nil, err
 		}
 		if _, err := regradeExam(tx, id, &in.Paper, gradingOptions{}); err != nil {

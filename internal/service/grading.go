@@ -245,6 +245,7 @@ func stageScores(tx *sql.Tx, id int64, paper *model.Paper, answers map[string]js
 }
 
 // recompute 只有所有题目都已出分才写入总分，避免把判题异常当成零分。
+// 成绩（含状态）发生变化时递增 score_version 并重置待上报状态，确保改分后能再次上报。
 func recompute(tx *sql.Tx, id int64, paper *model.Paper) error {
 	rows, err := tx.Query(`SELECT question_id, score, status FROM submission_scores WHERE submission_id=?`, id)
 	if err != nil {
@@ -300,13 +301,37 @@ func recompute(tx *sql.Tx, id int64, paper *model.Paper) error {
 	case pending:
 		status = "grading"
 	}
-	var total, objective, program any
+	var total, objective, program sql.NullFloat64
 	if status == "graded" {
-		total, objective, program = round2(obj+prog), round2(obj), round2(prog)
+		total = sql.NullFloat64{Float64: round2(obj + prog), Valid: true}
+		objective = sql.NullFloat64{Float64: round2(obj), Valid: true}
+		program = sql.NullFloat64{Float64: round2(prog), Valid: true}
 	}
-	_, err = tx.Exec(`UPDATE submissions SET grading_status=?, total_score=?, objective_score=?, program_score=?, updated_at=? WHERE id=?`,
+	var oldStatus string
+	var oldTotal, oldObjective, oldProgram sql.NullFloat64
+	err = tx.QueryRow(`SELECT grading_status, total_score, objective_score, program_score FROM submissions WHERE id=?`, id).
+		Scan(&oldStatus, &oldTotal, &oldObjective, &oldProgram)
+	if err != nil {
+		return err
+	}
+	same := oldStatus == status && sameNullFloat(oldTotal, total) && sameNullFloat(oldObjective, objective) && sameNullFloat(oldProgram, program)
+	if same {
+		return nil
+	}
+	_, err = tx.Exec(`UPDATE submissions SET grading_status=?, total_score=?, objective_score=?, program_score=?,
+		score_version=score_version+1, synced=0, sync_error='', updated_at=? WHERE id=?`,
 		status, total, objective, program, nowStr(), id)
 	return err
+}
+
+func sameNullFloat(a, b sql.NullFloat64) bool {
+	if a.Valid != b.Valid {
+		return false
+	}
+	if !a.Valid {
+		return true
+	}
+	return a.Float64 == b.Float64
 }
 
 // RetryGrading 仅重试异常任务。试卷和学生答案由服务端读取，不接受指定成绩。

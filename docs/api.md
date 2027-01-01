@@ -21,8 +21,7 @@
 
 | 方法 | 路径 | 请求体 | data |
 |---|---|---|---|
-| GET | `/api/student/students` | - | 公开（无需登录）：登录页姓名方块选项卡 `[{exam_no, name, class_name?, room_name?}]`，仅包含启用中的学生；学生所属机房不影响登录选项 |
-| POST | `/api/student/login` | `{"name","exam_no"}`（校验所选姓名与准考证号一致，无需密码） | `{"name"}` |
+| POST | `/api/student/login` | `{"exam_no","login_code"}`（校验准考证号与登录码，登录码不区分大小写） | `{"name"}` |
 | POST | `/api/student/logout` | - | - |
 | GET | `/api/student/exam` | - | 考试状态、题目、本人草稿（见下） |
 | PUT | `/api/student/answers` | `{"answers": {题号: 作答}}` | -（整卷覆盖草稿） |
@@ -64,7 +63,7 @@
 | blank | `{"blanks":["第一空","第二空"]}` |
 | program | `{"code":"print(1)\n"}` |
 
-说明：`PUT /answers` 与 `POST /submit` 仅在考试进行中（场次 `start_at <= now < end_at` 且未结束）时允许；场次 `end_at` 一到实时状态即视为 ended，之后的保存/提交立即被拒绝（代码中虽保留 30 秒宽限常量，但 state 已非 running，检查不可达）。每人每场只能提交一次，提交成功后再次调用 `PUT /answers` 或 `POST /submit` 会返回错误（“试卷已提交，不能修改答案” / “试卷已提交，不能重复提交”）。前端提交前会弹出二次确认框。
+说明：`PUT /answers` 与 `POST /submit` 在考试进行中允许；场次到点后保留 30 秒宽限期（`graceSeconds=30`），宽限期内仍可保存/提交，宽限期结束后场次才自动结束并拒绝保存/提交（超时草稿会以最新答案自动提交，试运行在 `end_at` 后即被拒绝）。每人每场只能提交一次，提交成功后再次调用 `PUT /answers` 或 `POST /submit` 会返回错误（“试卷已提交，不能修改答案” / “试卷已提交，不能重复提交”）。前端提交前会弹出二次确认框。
 
 ## 3. 管理端接口
 
@@ -91,10 +90,11 @@
 | PUT/DELETE | `/api/admin/classes/{id}` | `{"name"}` 重命名 / 删除（有学生引用时拒绝） |
 | GET/POST | `/api/admin/rooms` | 列表 / `{"name","note"}` 新增 |
 | PUT/DELETE | `/api/admin/rooms/{id}` | `{"name","note"}` 重命名 / 删除（有学生引用时拒绝） |
-| GET | `/api/admin/students?q=&class_id=&room_id=[&deleted=1]` | 名单列表（默认不含已删除学生；`deleted=1` 返回已删除学生） |
-| POST | `/api/admin/students` | `{exam_no, school, name, class_id, room_id, status}` |
+| GET | `/api/admin/students?q=&class_id=&room_id=[&deleted=1]` | 名单列表（默认不含已删除学生；`deleted=1` 返回已删除学生；每项包含 `login_code` 登录码） |
+| POST | `/api/admin/students` | `{exam_no, school, name, class_id, room_id, status}`（新增时自动生成登录码，编辑保留原登录码） |
 | DELETE | `/api/admin/students/{examNo}` | 删除学生（软删除：不再显示且不能登录，保留场次名单与历史数据，可恢复） |
 | POST | `/api/admin/students/{examNo}/restore` | 恢复已删除学生 |
+| POST | `/api/admin/students/{examNo}/reset-login-code` | 重新生成学生登录码（旧登录码立即失效），返回 `{login_code}` |
 | GET | `/api/admin/students/center?kind=student\|teacher` | 从数据中心拉取本校名单库列表（`GET {中心}/api/rosters?school=<本机学校>[&kind=teacher]`，本机学校未设置时返回错误），返回 `[{id, school, kind, title, filename, size, updated_at, created_at}]` |
 | POST | `/api/admin/students/import-center` | `{"id", "kind"?, "replace"?}`：从数据中心下载该名单（`GET {中心}/api/rosters/{id}/download`，`.csv` / `.json` / `.xlsx`）并走本机名单导入流程（`kind=teacher` 时未填班级归入「教师」；非本机学校的行跳过），返回 `{imported, errors, filename}` |
 | GET | `/api/admin/students/center/candidates` | 从数据中心拉取本校学生/教师名单并解析为结构化候选：`{classes:[{name, student_count}], students:[{exam_no, school, name, class_name}], teachers:[{exam_no, school, name}]}`（需已设置本机学校；教师名单未填准考证号时按学校+姓名生成 `TA`+4 位稳定考号） |
@@ -106,7 +106,7 @@
 | POST | `/api/admin/exams/import-center` | `{"id"}`：从数据中心下载该试卷（`GET {中心}/api/papers/{id}/download`，`.json` 或 `.zip`）并走本机导入流程，返回新建的试卷；找不到（404）或下载/导入失败返回 400 |
 | GET/DELETE | `/api/admin/exams/{id}` | 详情 / 删除（已有提交时拒绝） |
 | GET | `/api/admin/exams/{id}/submitted-exam-nos` | 该试卷已有提交记录的考号列表（跨场次），安排场次时已提交考生默认不选中 |
-| POST | `/api/admin/exams/{id}/fetch-answers` | 中心卷已完成机房绑定且本机至少一场、所有场次均已结束时可用。校验试卷编号、版本、计分方式和题目结构，按新答案重判，返回 `{regraded}`。若答案已就绪，再次获取也会重跑程序题。完成后须重新上报 |
+| POST | `/api/admin/exams/{id}/fetch-answers` | 中心卷已完成机房绑定且本机至少一场、所有场次均已结束时可用。校验试卷编号、`updated_at`、内容版本 `X-Paper-Version`、计分方式和题目结构，按新答案重判，返回 `{regraded}`。若答案已就绪，再次获取也会重跑程序题。完成后须重新上报 |
 | GET/POST | `/api/admin/sessions` | 考试场次列表 / 新建场次 `{exam_id, room_id, name, start_at, end_at, student_nos:[...]}`（同机房时间不可重叠，同一考生时间不可重叠；名单可为空，后续再补；空名称自动生成「第 N 场」） |
 | GET/PUT/DELETE | `/api/admin/sessions/{id}` | 场次详情 / 修改 / 删除（有提交时拒绝）；场次进行中时 PUT 仅允许调整考生名单：可新增考生，不能移除已登录或已有提交/草稿记录的考生，场次名称与时间不变；已结束场次不能修改 |
 | POST | `/api/admin/sessions/{id}/end` | 结束场次（自动提交有草稿的未交卷学生） |
@@ -148,7 +148,7 @@
 
 - `stem` 入库前做白名单清洗：仅保留排版标签；图片只允许 `src` 为 `/files/<32位hex>.(png|jpg|jpeg|gif|webp)`。
 - 导入试卷支持 `.json` 或 `.zip`（仅题干 `stem` 可放图片，选项 `text` 为纯文本）。图片需为 PNG / JPG / GIF / WEBP（单张 ≤ 5 MB；zip 内图片总量 ≤ 50 MB、最多 100 张），导入时由服务端保存到本机 `uploads/` 并替换为 `/files/...` 地址，失败会自动清理已保存图片。
-- **从数据中心拉取**：管理中心「试卷与考试 → 从数据中心拉取」列出数据中心「试卷库」中开启「允许拉取」的试卷，选择后后台下载原始 `.json` / `.zip` 并复用上述导入流程（图片同样入库）；拉取后的试卷 `source=center`、只读、无答案（`answers_ready=0`）。同一中心试卷不会重复创建，再次拉取会按结构兼容规则原地同步更新（考试进行中或已有作答且结构不兼容时拒绝）。数据中心地址取上报配置的 URL（未填写时用默认数据中心），已完成机房绑定时会随请求携带 `Authorization: Bearer <token>`。
+- **从数据中心拉取**：管理中心「试卷与考试 → 从数据中心拉取」列出数据中心「试卷库」中开启「允许拉取」的试卷，选择后后台下载原始 `.json` / `.zip` 并复用上述导入流程（图片同样入库）；拉取后的试卷 `source=center`、只读、无答案（`answers_ready=0`）。同一中心试卷不会重复创建，再次拉取会按结构兼容规则原地同步更新（考试进行中或已有作答且结构不兼容时拒绝）。下载响应头 `X-Paper-Version`（试卷内容哈希）会保存为本机 `center_paper_version`，考后取答案时须与答案响应的 `version` 一致，否则拒绝并提示先同步试卷。数据中心地址取上报配置的 URL（未填写时用默认数据中心），已完成机房绑定时会随请求携带 `Authorization: Bearer <token>`。
 - **JSON 导入**：`stem` 的 `<img>` 可用以下写法：
   - 直接写 base64 data URI：`<img src="data:image/png;base64,iVBORw0KGgo...">`；
   - 在试卷（`paper.images` 或顶层 `images`）或题目（`q.images`）中定义名称到 data URI 的映射，题干用 `<img src="fig1">` 或 `<img src="{{image:fig1}}">` 引用（同一图片多处引用只保存一份）；
@@ -164,7 +164,7 @@
 ```
 - `multiple_partial=true` 时多选少选（无错选）得一半分，错选 0 分。
 - 代码填空题（`blank`）需提供 `code_template`，用 `{{1}}`、`{{2}}` … 标识第 1、2 空；每个空序号必须恰好出现一次，且数量与 `blanks` 数量一致；学生端会在代码模板的空位直接显示输入框，答案仍按 `{"blanks":[...]}` 提交并逐空比对 `accept`。可另配 `run_input`（stdin）与 `time_limit_ms`；若学生填写内容与 `accept` 文本不一致但未拿满分，后台会将填写内容代入模板运行，并与用每空第一个可接受答案生成的参考程序比较输出，输出一致则判满分，否则仍按逐空比对给分。
-- 程序题 `language` 固定 `python`，`time_limit_ms` 默认 2000，最大 10000；`test_cases` 必填（至少 1 个，最多 20 个，每个用例输入和期望输出不能同时为空，各不超过 64KB），按 OJ 方式逐个用例运行，输出比较忽略行尾空格与末尾空行，按通过用例比例给分（全部通过为满分；部分通过按比例；学生程序报错、超时、输出不一致记作该用例失败，判题环境异常暂不出分）。
+- 程序题 `language` 固定 `python`，`time_limit_ms` 默认 2000，最大 10000；`test_cases` 必填（至少 1 个，最多 20 个，每个用例输入和期望输出不能同时为空，各不超过 64KB），按 OJ 方式逐个用例运行，输出比较忽略行尾空格与末尾空行，按通过用例比例给分（全部通过为满分；部分通过按比例；学生程序报错、超时、输出不一致记作该用例失败，判题环境异常暂不出分）。判题在临时目录以 `python -I -B` 隔离模式运行：Unix 通过 `sh` 设置 CPU/内存/文件大小/打开文件数/核心转储 rlimit 并在超时后杀死整个进程组；Windows 挂入 Job Object 限制内存与进程数并在超时/结束时终止整个作业；同时精简环境变量并截断 stdout/stderr 至 64KB。
 
 ### 名单导入格式
 
@@ -174,13 +174,13 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 [{"exam_no":"S001","school":"台州市第一职业技术学校","class_name":"计算机1班","name":"张三"}]
 ```
 
-`school` 直接保存学生所属学校（未填时取本机学校）；本机已设置学校时，`school` 与本校不符的行会被跳过（如全市一张覆盖多所学校的教师名单，导入时只保留本校教师）；`class_name` 按名称匹配班级，不存在自动创建；`room_id` 可填机房名称或机房 ID，不存在自动创建；不填时导入后班级、机房为空，可在学生名单中再编辑补填。学生登录使用姓名 + 准考证号校验，不需要密码。
+`school` 直接保存学生所属学校（未填时取本机学校）；本机已设置学校时，`school` 与本校不符的行会被跳过（如全市一张覆盖多所学校的教师名单，导入时只保留本校教师）；`class_name` 按名称匹配班级，不存在自动创建；`room_id` 可填机房名称或机房 ID，不存在自动创建；不填时导入后班级、机房为空，可在学生名单中再编辑补填。学生登录使用准考证号 + 登录码校验，不需要密码；登录码在导入/新增学生时自动生成（8 位十六进制），管理台学生名单中可查看，也可重置。
 
 **关于机房信息**：从数据中心拉取的名单通常**不含机房信息**，学生导入后 `room_id` 为空，不预先指定机房；学生登录与场次考生筛选均不以机房归属拦截学生（场次按机房筛选时不会排除未填写机房的学生）。学生参加哪一场考试由场次考生名单决定。
 
 ## 4. 数据上报契约（本程序 → 外部中心）
 
-手动点击「数据中心上报 → 立即上报」（`POST /api/admin/report/push`）推送未同步的成绩。地址留空时使用默认中心。中心卷未取回答案时跳过该卷。其余待上报答卷如有未完成判分的记录，会拒绝本次上报。后台没有定时上报。重判后原提交的 `revision` 递增，需再次手动上报。未出分时 JSON 导出的 `total_score` 为 `null`。
+手动点击「数据中心上报 → 立即上报」（`POST /api/admin/report/push`）推送未同步的成绩。地址留空时使用默认中心。中心卷未取回答案时跳过该卷。其余待上报答卷如有未完成判分的记录，会拒绝本次上报。后台没有定时上报。重判后原提交的 `revision` 递增，需再次手动上报；成绩或判分状态变化时还会递增 `score_version` 并重置 `synced=0`（即使原记录已上报也会重新进入待上报），回执核对 `revision`、`score_version` 与 `client_uuid`。未出分时 JSON 导出的 `total_score` 为 `null`。
 
 按场次逐批上报：每次取出尚未同步数据中的一个场次（同一试卷的不同场次分开成批，兼容旧数据无场次时以 `exam_id` 作为场次键），合成一批 POST JSON，直到没有未同步记录：
 
@@ -240,6 +240,6 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 
 ### 争议题的计分字段
 
-试卷、学生题目和答案响应采用相同的 `scoring` 字段。省略或空字符串按正常规则判分，`full_credit` 给所有已提交记录该题满分，`void` 将该题从满分与总分中剔除。其他值拒绝保存。下载响应头 `X-Paper-Updated-At` 与答案 `updated_at` 均必填且须一致。
+试卷、学生题目和答案响应采用相同的 `scoring` 字段。省略或空字符串按正常规则判分，`full_credit` 给所有已提交记录该题满分，`void` 将该题从满分与总分中剔除。其他值拒绝保存。下载响应头 `X-Paper-Updated-At` 与答案 `updated_at` 均必填且须一致；`X-Paper-Version` 与答案 `version` 携带试卷内容哈希，存在时须一致。
 
 上报与 JSON 导出的题目 `source` 使用相应的 `full_credit` 或 `void`。作废题 `score` 为 `null`、`max_score` 为 0，原始分值仍保存在试卷中。两类争议题都不进入后台运行队列。

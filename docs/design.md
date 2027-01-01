@@ -282,7 +282,7 @@ PRAGMA busy_timeout=5000;
   - `GET /api/admin/students/center?kind=student|teacher` 列出中心名单（须已设置本机学校）
   - 推荐流程：`GET /api/admin/students/center/candidates` 获取学生/教师候选 → 前端按班级多选、取消请假学生、勾选任课老师并预览 → `POST /api/admin/students/center/confirm` 导入为本机房考生：
     - 学生保留班级，空班级归一为「未分班」，统一归入本机机房
-    - 任课老师归入「教师」班级；无考号教师按 `sha1(school+"\x00"+name)` 生成稳定考号 `TA+4位数字`
+    - 任课老师归入「教师」班级；教师名单未填准考证号时按 `sha1(school+"\x00"+name)` 生成稳定考号 `TA+4位数字`（与数据中心规则一致，拉取候选时即返回该考号）
     - 名单去重，至少选一人
   - 也可走 `import-center` 按名单文件整份导入（非本校行跳过）
 

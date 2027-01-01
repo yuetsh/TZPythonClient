@@ -203,6 +203,9 @@ func TestPullCenterCandidatesAndConfirm(t *testing.T) {
 	if len(cands.Teachers) != 2 || cands.Teachers[0].Name == "" {
 		t.Fatalf("teachers = %+v", cands.Teachers)
 	}
+	if cands.Teachers[0].ExamNo != CenterTeacherExamNo("椒江二职", "李老师") || cands.Teachers[1].ExamNo != CenterTeacherExamNo("椒江二职", "王老师") {
+		t.Fatalf("teachers should carry generated exam_no: %+v", cands.Teachers)
+	}
 
 	if _, _, err := svc.ConfirmCenterSelection(CenterSelection{}); err == nil {
 		t.Fatal("empty selection should fail")

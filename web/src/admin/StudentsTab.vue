@@ -121,7 +121,7 @@
         </n-checkbox-group>
       </div>
       <div class="muted" style="font-size: 12px; margin-top: 8px">
-        确认后学生按所选班级、任课老师归入「教师」班级，并统一归入本机房；未填写准考证号的任课老师会自动生成考号，可在学生名单中查看。
+        确认后学生按所选班级、任课老师归入「教师」班级，并统一归入本机房；任课老师准考证号由数据中心按学校与姓名生成（TA+4位），可在学生名单中查看。
       </div>
 
       <div class="row" style="margin-top: 12px; align-items: center">

@@ -193,7 +193,7 @@ type CenterStudentOption struct {
 }
 
 // CenterTeacherOption 是从数据中心教师名单中解析出的可选任课老师。
-// 旧名单可能没有准考证号，确认导入时会自动生成稳定考号。
+// 旧名单可能没有准考证号，按学校与姓名生成与数据中心一致的稳定考号。
 type CenterTeacherOption struct {
 	ExamNo string `json:"exam_no"`
 	School string `json:"school"`
@@ -317,14 +317,13 @@ func (s *Service) PullCenterCandidates() (CenterCandidates, error) {
 				continue
 			}
 			examNo := strings.TrimSpace(row.ExamNo)
-			key := examNo
-			if key == "" {
-				key = "name:" + name
+			if examNo == "" {
+				examNo = CenterTeacherExamNo(school, name)
 			}
-			if seenTeachers[key] {
+			if seenTeachers[examNo] {
 				continue
 			}
-			seenTeachers[key] = true
+			seenTeachers[examNo] = true
 			out.Teachers = append(out.Teachers, CenterTeacherOption{
 				ExamNo: examNo,
 				School: school,

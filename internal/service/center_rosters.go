@@ -350,11 +350,11 @@ type CenterSelection struct {
 }
 
 // CenterTeacherExamNo 为教师名单中未提供准考证号的任课老师生成稳定考号：
-// 「TA」+ 8 位数字，总长度与学生准考证号一致（10 位）。
+// 「TA」+ 4 位数字。
 func CenterTeacherExamNo(school, name string) string {
 	sum := sha1.Sum([]byte(strings.TrimSpace(school) + "\x00" + strings.TrimSpace(name)))
-	n := binary.BigEndian.Uint32(sum[:4]) % 100000000
-	return fmt.Sprintf("TA%08d", n)
+	n := binary.BigEndian.Uint32(sum[:4]) % 10000
+	return fmt.Sprintf("TA%04d", n)
 }
 
 // ConfirmCenterSelection 将勾选的学生与任课老师导入为本机房参加考试的考生：

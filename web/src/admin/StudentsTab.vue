@@ -15,8 +15,8 @@
       <!-- 筛选 -->
       <div class="toolbar" style="margin-top: 12px">
         <n-input v-model:value="q" placeholder="搜索学校 / 准考证号 / 姓名" clearable style="width: 240px" @keyup.enter="onSearchEnter" />
-        <n-select v-model:value="filterClass" :options="filterClassOptions" style="width: 170px" @change="loadStudents" />
-        <n-checkbox v-model:checked="showDeleted" @update:checked="loadStudents">已删除</n-checkbox>
+        <n-select :value="filterClass" :options="filterClassOptions" style="width: 170px" @update:value="onClassFilterChange" />
+        <n-checkbox :checked="showDeleted" @update:checked="onDeletedFilterChange">已删除</n-checkbox>
         <span class="grow"></span>
         <n-button size="small" @click="loadAll">刷新</n-button>
       </div>
@@ -308,6 +308,16 @@ watch(q, () => {
 
 function onSearchEnter() {
   clearTimeout(studentTimer)
+  loadStudents()
+}
+
+function onClassFilterChange(v: string) {
+  filterClass.value = v || ''
+  loadStudents()
+}
+
+function onDeletedFilterChange(v: boolean) {
+  showDeleted.value = !!v
   loadStudents()
 }
 

@@ -4,8 +4,8 @@
 
     <div class="panel">
       <div class="toolbar">
-        <n-select v-model:value="examId" :options="examOptions" style="width: 300px" @change="onExamChange" />
-        <n-select v-model:value="statusFilter" :options="statusOptions" style="width: 170px" @change="loadList" />
+        <n-select :value="examId" :options="examOptions" style="width: 300px" @update:value="onExamChange" />
+        <n-select :value="statusFilter" :options="statusOptions" style="width: 170px" @update:value="onStatusFilterChange" />
         <n-input v-model:value="q" placeholder="搜索准考证号 / 姓名" clearable style="width: 200px" @keyup.enter="onSearchEnter" />
         <span class="grow"></span>
         <n-button size="small" @click="exportFile('csv')">导出成绩 CSV</n-button>
@@ -481,6 +481,11 @@ async function adoptAI(qid: string) {
   } finally {
     grading.value = ''
   }
+}
+
+function onStatusFilterChange(val: string) {
+  statusFilter.value = val || ''
+  loadList()
 }
 
 function onExamChange(val: string) {

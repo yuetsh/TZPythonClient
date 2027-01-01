@@ -52,13 +52,26 @@ type StudentLoginOption struct {
 	RoomName  string `json:"room_name,omitempty"`
 }
 
-// StudentLoginOptions 返回学生登录页可选的姓名列表（仅启用中的学生）。
+// StudentLoginOptions 返回学生登录页可选的姓名列表：
+// 有进行中的场次时只列出该场次名单内的启用学生；否则列出最近一场未开始场次的名单；
+// 没有未结束的场次时回退为全部启用学生。
 func (s *Service) StudentLoginOptions() []StudentLoginOption {
-	q := `SELECT st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,'')
-		FROM students st LEFT JOIN classes c ON c.id=st.class_id LEFT JOIN rooms r ON r.id=st.room_id
-		WHERE st.status='active' AND st.deleted_at=''`
+	sessionIDs := s.loginScopedSessionIDs(time.Now().UTC())
+	q := `SELECT DISTINCT st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,'')
+		FROM students st LEFT JOIN classes c ON c.id=st.class_id LEFT JOIN rooms r ON r.id=st.room_id`
+	args := []any{}
+	if len(sessionIDs) > 0 {
+		ph := strings.TrimRight(strings.Repeat("?,", len(sessionIDs)), ",")
+		q += ` JOIN exam_session_students ess ON ess.exam_no = st.exam_no
+			WHERE st.status='active' AND st.deleted_at='' AND ess.session_id IN (` + ph + `)`
+		for _, id := range sessionIDs {
+			args = append(args, id)
+		}
+	} else {
+		q += ` WHERE st.status='active' AND st.deleted_at=''`
+	}
 	q += ` ORDER BY COALESCE(c.name,''), st.name, st.exam_no`
-	rows, err := s.db.Query(q)
+	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return []StudentLoginOption{}
 	}
@@ -71,6 +84,32 @@ func (s *Service) StudentLoginOptions() []StudentLoginOption {
 		}
 	}
 	return out
+}
+
+// loginScopedSessionIDs 返回登录页姓名列表所属的场次：进行中的场次优先，否则取最近一场未开始的场次。
+func (s *Service) loginScopedSessionIDs(now time.Time) []string {
+	nowS := fmtTime(now)
+	var ids []string
+	rows, err := s.db.Query(`SELECT id FROM exam_sessions
+		WHERE status<>'ended' AND start_at <= ? AND end_at > ? ORDER BY start_at ASC, id ASC`, nowS, nowS)
+	if err == nil {
+		for rows.Next() {
+			var id string
+			if rows.Scan(&id) == nil {
+				ids = append(ids, id)
+			}
+		}
+		rows.Close()
+	}
+	if len(ids) > 0 {
+		return ids
+	}
+	var nextID string
+	if err := s.db.QueryRow(`SELECT id FROM exam_sessions
+		WHERE status<>'ended' AND start_at > ? ORDER BY start_at ASC, id ASC LIMIT 1`, nowS).Scan(&nextID); err == nil {
+		return []string{nextID}
+	}
+	return nil
 }
 
 // StudentLogin 学生登录：校验姓名与准考证号，同账号踢掉旧会话。返回会话 token 与姓名。

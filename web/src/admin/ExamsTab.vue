@@ -306,11 +306,9 @@
     <!-- 新建场次 / 编辑场次信息 / 编辑考生名单 -->
     <n-modal v-model:show="sessionModal.show" preset="card" :title="sessionModalTitle" :mask-closable="false" style="max-width: 720px; width: calc(100% - 32px)">
       <div v-if="sessionMode === 'full'" class="wizard-steps">
-        <span :class="{ active: createStep === 1 }">1 场次信息</span>
+        <span :class="{ active: createStep === 1 }">1 确定场次</span>
         <em>›</em>
-        <span :class="{ active: createStep === 2 }">2 选择考生</span>
-        <em>›</em>
-        <span :class="{ active: createStep === 3 }">3 预览考生</span>
+        <span :class="{ active: createStep === 2 }">2 确认场次</span>
       </div>
       <div v-if="sessionMode === 'students'" class="preview-info" style="margin-bottom: 12px">
         <div><span class="muted">试卷：</span><strong>{{ sessionModal.examTitle }}</strong></div>
@@ -372,36 +370,15 @@
         <span>{{ sessionEndText }}</span>
       </div>
       </template>
-      <template v-if="sessionMode === 'full' && createStep === 3">
+      <template v-if="sessionMode === 'full' && createStep === 2">
         <div class="preview-info">
           <div><span class="muted">试卷：</span><strong>{{ sessionModal.examTitle }}</strong></div>
           <div><span class="muted">场次：</span>{{ sessionModal.name || '（留空自动命名）' }}</div>
           <div><span class="muted">时间：</span>{{ sessionPreview.startText }} 至 {{ sessionPreview.endText }}</div>
-          <div><span class="muted">本场考生：</span><strong>{{ sessionPreview.students.length }}</strong> 人</div>
         </div>
-        <div class="table-wrap" style="max-height: 360px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px">
-          <table>
-            <thead>
-              <tr><th style="width: 56px">序号</th><th>班级</th><th>姓名</th><th>准考证号</th><th>备注</th></tr>
-            </thead>
-            <tbody>
-              <tr v-for="(st, idx) in sessionPreview.students" :key="st.exam_no">
-                <td class="muted">{{ idx + 1 }}</td>
-                <td>{{ st.class_name || '无班级' }}</td>
-                <td>{{ st.name }}</td>
-                <td class="mono">{{ st.exam_no }}</td>
-                <td>
-                  <span v-if="submittedExamNoSet.has(st.exam_no)" class="muted" style="color: #c2410c">已提交过本试卷（补考）</span>
-                  <span v-else class="muted">正常</span>
-                </td>
-              </tr>
-              <tr v-if="sessionPreview.students.length === 0"><td colspan="5" class="empty">暂无考生</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <div class="muted" style="font-size: 12px; margin-top: 10px">请核对以上考生名单与考试时间，确认后才会创建场次并开考。</div>
+        <div class="muted" style="font-size: 12px; margin-top: 10px">请核对场次信息，确认后创建场次；创建后再在本场次的「考生名单」中选择参加本场的考生。</div>
       </template>
-      <template v-if="sessionMode !== 'settings' && (sessionMode !== 'full' || createStep === 2)">
+      <template v-if="sessionMode === 'students'">
       <div class="muted" style="margin: 4px 0 10px">
         考生名单（已选 <strong>{{ sessionModal.student_exam_nos.length }}</strong> 人）：只有名单内的学生能看到并参加本场考试；已提交过本试卷的考生标记“已提交”，默认不选中，如需补考可手动勾选
       </div>
@@ -441,9 +418,8 @@
         </template>
         <template v-else-if="sessionMode === 'full'">
           <n-button v-if="createStep > 1" @click="createStep--">上一步</n-button>
-          <n-button v-if="createStep === 1" type="primary" @click="goCreateStep2">下一步：选择考生</n-button>
-          <n-button v-else-if="createStep === 2" type="primary" @click="requestSaveSession">下一步：预览考生</n-button>
-          <n-button v-else type="primary" :loading="sessionModal.saving" :disabled="sessionModal.saving" @click="saveSession">{{ sessionModal.saving ? '处理中…' : '确认创建并开考' }}</n-button>
+          <n-button v-if="createStep === 1" type="primary" @click="goCreateStep2">下一步：预览场次</n-button>
+          <n-button v-else type="primary" :loading="sessionModal.saving" :disabled="sessionModal.saving" @click="saveSession">{{ sessionModal.saving ? '处理中…' : '确认创建场次' }}</n-button>
         </template>
         <n-button v-else type="primary" @click="requestSaveSession">下一步：预览考生</n-button>
       </div>
@@ -1142,7 +1118,10 @@ function validateSessionTime(): { startISO: string; endISO: string } | null {
 }
 
 function goCreateStep2() {
-  if (!validateSessionTime()) return
+  const times = validateSessionTime()
+  if (!times) return
+  sessionPreview.startText = fmtDateTime(times.startISO)
+  sessionPreview.endText = fmtDateTime(times.endISO)
   createStep.value = 2
 }
 
@@ -1170,11 +1149,7 @@ function requestSaveSettings() {
   if (sessionModal.saving) return
   const times = validateSessionTime()
   if (!times) return
-  if (!sessionModal.student_exam_nos || sessionModal.student_exam_nos.length === 0) {
-    fb.error('本场没有考生，请先在「考生名单」中添加考生')
-    return
-  }
-  const selectedSet = new Set<string>(sessionModal.student_exam_nos)
+  const selectedSet = new Set<string>(sessionModal.student_exam_nos || [])
   sessionPreview.students = buildPreviewStudents(selectedSet)
   sessionPreview.startText = fmtDateTime(times.startISO)
   sessionPreview.endText = fmtDateTime(times.endISO)
@@ -1206,26 +1181,44 @@ function requestSaveSession() {
   sessionPreview.startText = fmtDateTime(startISO)
   sessionPreview.endText = fmtDateTime(endISO)
   sessionPreview.payload = buildSessionPayload(startISO, endISO)
-  if (sessionMode.value === 'full') {
-    createStep.value = 3
-  } else {
-    sessionPreview.show = true
-  }
+  sessionPreview.show = true
 }
 
 async function saveSession() {
-  if (sessionModal.saving || !sessionPreview.payload) return
-  const payload = sessionPreview.payload
+  if (sessionModal.saving) return
+  let payload = sessionPreview.payload
+  if (sessionMode.value === 'full') {
+    // 新建场次只确定场次信息，考生名单创建后再为该场选择
+    const times = validateSessionTime()
+    if (!times) return
+    payload = {
+      exam_id: sessionModal.exam_id,
+      room_id: sessionModal.room_id,
+      name: sessionModal.name || '',
+      start_at: times.startISO,
+      end_at: times.endISO,
+      student_exam_nos: [],
+    }
+  }
+  if (!payload) return
+  const creating = sessionMode.value === 'full'
   sessionModal.saving = true
   try {
+    let created: any = null
     if (sessionModal.id) {
       await adminApi('PUT', `/api/admin/sessions/${sessionModal.id}`, payload)
     } else {
-      await adminApi('POST', '/api/admin/sessions', payload)
+      created = await adminApi('POST', '/api/admin/sessions', payload)
     }
     sessionPreview.show = false
     sessionModal.show = false
     await load()
+    if (creating && created && (created.status === 'scheduled' || created.status === 'running')) {
+      fb.ok('场次已创建，请为这一场选择考生')
+      await openSessionStudents(created)
+    } else if (creating) {
+      fb.ok('场次已创建')
+    }
   } catch (err: any) {
     fb.error(err.message || '保存场次失败')
   } finally {

@@ -306,12 +306,10 @@ func (s *Service) CreateExamSession(in SessionInput, actor string) (*Session, er
 	if !endAt.After(startAt) {
 		return nil, errors.New("结束时间必须晚于开始时间")
 	}
+	// 允许先创建空名单场次，确定场次后再通过「考生名单」为该场选择考生
 	roster, err := s.normalizeRoster(in.StudentExamNos)
 	if err != nil {
 		return nil, err
-	}
-	if len(roster) == 0 {
-		return nil, errors.New("请至少选择一名考生")
 	}
 	startStr, endStr := fmtTime(startAt), fmtTime(endAt)
 	if err := s.checkSessionConflicts("", roomID, startStr, endStr, roster); err != nil {
@@ -389,9 +387,6 @@ func (s *Service) UpdateExamSession(id string, in SessionInput, actor string) (*
 	roster, err := s.normalizeRoster(in.StudentExamNos)
 	if err != nil {
 		return nil, err
-	}
-	if len(roster) == 0 {
-		return nil, errors.New("请至少选择一名考生")
 	}
 	startStr, endStr := fmtTime(startAt), fmtTime(endAt)
 	if err := s.checkSessionConflicts(id, roomID, startStr, endStr, roster); err != nil {

@@ -211,6 +211,100 @@ func TestLegacyMigrationToSessions(t *testing.T) {
 	}
 }
 
+func TestCreateEmptySessionThenAssignRoster(t *testing.T) {
+	svc, roomID := newSessionTestService(t)
+	exam := newTestExam(t, svc, "先建场次后选考生")
+	now := time.Now().UTC()
+	start := now.Add(10 * time.Minute)
+	end := start.Add(30 * time.Minute)
+
+	// 创建场次时可以不选考生
+	s1, err := svc.CreateExamSession(SessionInput{
+		ExamID: exam.ID, RoomID: roomID("303"), Name: "空名单场",
+		StartAt: fmtTime(start), EndAt: fmtTime(end),
+	}, "admin")
+	if err != nil {
+		t.Fatalf("create empty session: %v", err)
+	}
+	if s1.StudentCount != 0 {
+		t.Fatalf("expected empty roster, got %d", s1.StudentCount)
+	}
+	// 编辑空名单场次信息也应允许
+	if _, err := svc.UpdateExamSession(s1.ID, SessionInput{
+		ExamID: exam.ID, RoomID: roomID("303"), Name: "空名单场（改）",
+		StartAt: fmtTime(start), EndAt: fmtTime(end),
+	}, "admin"); err != nil {
+		t.Fatalf("update empty session settings: %v", err)
+	}
+	// 之后再为该场选择考生
+	updated, err := svc.UpdateExamSession(s1.ID, SessionInput{
+		ExamID: exam.ID, RoomID: roomID("303"), Name: "空名单场（改）",
+		StartAt: fmtTime(start), EndAt: fmtTime(end), StudentExamNos: []string{"S001", "S002"},
+	}, "admin")
+	if err != nil {
+		t.Fatalf("assign roster: %v", err)
+	}
+	if updated.StudentCount != 2 {
+		t.Fatalf("expected 2 students, got %d", updated.StudentCount)
+	}
+	// 名单内学生可以进入答题
+	got, err := svc.StudentGetExam("S001")
+	if err != nil || got.Status != "ready" || got.SessionID != s1.ID {
+		t.Fatalf("S001 should be ready, got %+v err=%v", got, err)
+	}
+}
+
+func TestStudentLoginOptionsScopedToCurrentSession(t *testing.T) {
+	svc, roomID := newSessionTestService(t)
+	exam := newTestExam(t, svc, "登录名单按场次")
+	now := time.Now().UTC()
+
+	// 进行中的第一场：名单 S001、S002
+	s1, err := svc.CreateExamSession(SessionInput{
+		ExamID: exam.ID, RoomID: roomID("303"), Name: "第一场",
+		StartAt: fmtTime(now.Add(-1 * time.Minute)), EndAt: fmtTime(now.Add(30 * time.Minute)),
+		StudentExamNos: []string{"S001", "S002"},
+	}, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 未开始的第二场：名单 S003
+	s2, err := svc.CreateExamSession(SessionInput{
+		ExamID: exam.ID, RoomID: roomID("303"), Name: "第二场",
+		StartAt: fmtTime(now.Add(60 * time.Minute)), EndAt: fmtTime(now.Add(90 * time.Minute)),
+		StudentExamNos: []string{"S003"},
+	}, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	gotNos := func() []string {
+		var out []string
+		for _, opt := range svc.StudentLoginOptions() {
+			out = append(out, opt.ExamNo)
+		}
+		return out
+	}
+	// 第一场进行中，登录页只出现第一场考生
+	if list := gotNos(); len(list) != 2 || list[0] != "S001" || list[1] != "S002" {
+		t.Fatalf("login options during first session = %v", list)
+	}
+	// 第一场结束后，登录页切换到下一场（第二场）考生
+	if err := svc.EndExamSession(s1.ID, "admin", false); err != nil {
+		t.Fatal(err)
+	}
+	if list := gotNos(); len(list) != 1 || list[0] != "S003" {
+		t.Fatalf("login options before second session = %v", list)
+	}
+	// 所有场次结束后回退为全部启用学生
+	if err := svc.EndExamSession(s2.ID, "admin", false); err != nil {
+		t.Fatal(err)
+	}
+	if list := gotNos(); len(list) != 3 {
+		t.Fatalf("login options after all sessions ended = %v", list)
+	}
+}
+
 func TestSessionRosterRejectsDisabledAndDeleted(t *testing.T) {
 	svc, roomID := newSessionTestService(t)
 	exam := newTestExam(t, svc, "名单校验")

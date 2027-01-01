@@ -116,3 +116,53 @@ func TestPushNowBySessionAndExport(t *testing.T) {
 		t.Fatalf("second push = %d, %v", n, err)
 	}
 }
+
+func TestPushNowRequiresAllGraded(t *testing.T) {
+	svc, roomID := newSessionTestService(t)
+	exam := newTestExam(t, svc, "未全部阅卷检查")
+	now := time.Now().UTC()
+	start, end := fmtTime(now.Add(-time.Minute)), fmtTime(now.Add(10*time.Minute))
+
+	if _, err := svc.CreateExamSession(SessionInput{
+		ExamID: exam.ID, RoomID: roomID("303"), Name: "第一场",
+		StartAt: start, EndAt: end, StudentExamNos: []string{"S001"},
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	answers := map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}
+	if _, _, err := svc.StudentSubmit("S001", answers, "10.0.0.1", "test"); err != nil {
+		t.Fatal(err)
+	}
+
+	called := 0
+	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called++
+		_, _ = w.Write([]byte(`{"code":0,"message":"ok"}`))
+	}))
+	defer center.Close()
+	if err := svc.SaveReportConfig(ReportConfig{URL: center.URL, School: "测试学校", RoomName: "1号机房"}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 模拟仍有试卷未完成阅卷
+	if _, err := svc.db.Exec(`UPDATE submissions SET grading_status='pending_grade' WHERE exam_no='S001'`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := svc.PushNow(); err == nil || n != 0 || !strings.Contains(err.Error(), "未完成阅卷") {
+		t.Fatalf("PushNow with ungraded = %d, %v; want error 未完成阅卷", n, err)
+	}
+	if called != 0 {
+		t.Fatalf("center should not be called when ungraded, called=%d", called)
+	}
+
+	// 全部阅卷完成后允许上报
+	if _, err := svc.db.Exec(`UPDATE submissions SET grading_status='graded' WHERE exam_no='S001'`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := svc.PushNow(); err != nil || n != 1 {
+		t.Fatalf("PushNow after graded = %d, %v; want 1", n, err)
+	}
+	if called != 1 {
+		t.Fatalf("center called = %d, want 1", called)
+	}
+}

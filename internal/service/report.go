@@ -176,6 +176,15 @@ func (s *Service) PushNow() (int, error) {
 		return 0, errors.New("未配置上报地址")
 	}
 	s.FillReportDefaults(&cfg)
+	var ungraded int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM submissions s JOIN exams e ON e.id=s.exam_id
+		WHERE s.status='submitted' AND s.synced=0 AND s.grading_status<>'graded'
+		AND (e.source<>'center' OR e.answers_ready=1)`).Scan(&ungraded); err != nil {
+		return 0, err
+	}
+	if ungraded > 0 {
+		return 0, fmt.Errorf("还有 %d 份试卷未完成阅卷，请等待全部阅卷完成后再上报", ungraded)
+	}
 	total := 0
 	for {
 		examID, sessionID, sessionName := "", "", ""

@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const maxRosterImportSize = 10 << 20 // 与教师机本地名单导入上限一致
+const maxRosterImportSize = 10 << 20 // 名单导入大小上限
 
 // 名单类型：学生名单 / 教师名单（各学校任课老师也参加考试，班级为「教师」）。
 const (

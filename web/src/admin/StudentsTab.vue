@@ -242,9 +242,9 @@ const centerNetBadgeText = computed(() => {
     case 'checking':
       return '正在从数据中心拉取名单…'
     case 'online':
-      return `已连接外网，数据中心共有 ${centerModal.classes.length} 个班级、${centerModal.students.length} 名学生、${centerModal.teachers.length} 名任课老师`
+      return `已从数据中心拉取：共 ${centerModal.classes.length} 个班级、${centerModal.students.length} 名学生、${centerModal.teachers.length} 名任课老师`
     case 'failed':
-      return '外网已连接，但拉取数据中心名单失败'
+      return '拉取数据中心名单失败'
   }
   return ''
 })

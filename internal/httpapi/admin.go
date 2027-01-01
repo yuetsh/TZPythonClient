@@ -327,48 +327,6 @@ func (s *Server) adminRestoreStudent(w http.ResponseWriter, r *http.Request) {
 	ok(w, nil)
 }
 
-func (s *Server) adminImportStudents(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 12<<20)
-	if err := r.ParseMultipartForm(12 << 20); err != nil {
-		fail(w, http.StatusBadRequest, 40001, "上传内容过大或格式错误")
-		return
-	}
-	file, hdr, err := r.FormFile("file")
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, "请选择要导入的文件")
-		return
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, 10<<20+1))
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, "读取文件失败")
-		return
-	}
-	if len(data) > 10<<20 {
-		fail(w, http.StatusBadRequest, 40001, "文件不能超过 10 MB")
-		return
-	}
-	replace := r.FormValue("replace") == "1" || r.FormValue("replace") == "true"
-	kind, err := service.NormalizeRosterKind(r.FormValue("kind"))
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	var rows []service.ImportRow
-	rows, err = parseStudentFile(hdr.Filename, data)
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	imported, rowErrs, err := importRosterRows(s.svc, rows, replace, kind)
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, "导入失败："+err.Error())
-		return
-	}
-	s.svc.Audit(subjectOf(r), "students_import", "count="+strconv.Itoa(imported)+" kind="+kind)
-	ok(w, map[string]any{"imported": imported, "errors": rowErrs})
-}
-
 // importRosterRows 按名单类型选择导入方式：教师名单未填班级时归入「教师」班级。
 func importRosterRows(svc *service.Service, rows []service.ImportRow, replace bool, kind string) (int, []string, error) {
 	if kind == service.RosterKindTeacher {
@@ -506,36 +464,6 @@ func (s *Server) adminSaveExam(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e, err := s.svc.SaveExam(in, subjectOf(r))
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	ok(w, e)
-}
-
-func (s *Server) adminImportExam(w http.ResponseWriter, r *http.Request) {
-	const maxSize = 60 << 20
-	r.Body = http.MaxBytesReader(w, r.Body, maxSize+2<<20)
-	if err := r.ParseMultipartForm(8 << 20); err != nil {
-		fail(w, http.StatusBadRequest, 40001, "试卷文件过大（最大 60 MB）或格式错误")
-		return
-	}
-	file, hdr, err := r.FormFile("file")
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, "请选择要导入的试卷文件")
-		return
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxSize+1))
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, "读取文件失败")
-		return
-	}
-	if len(data) > maxSize {
-		fail(w, http.StatusBadRequest, 40001, "试卷文件不能超过 60 MB")
-		return
-	}
-	e, err := s.svc.ImportExamFile(hdr.Filename, data, subjectOf(r))
 	if err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
@@ -771,10 +699,6 @@ func (s *Server) adminSaveReportConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, s.svc.GetReportConfig())
-}
-
-func (s *Server) adminNetworkStatus(w http.ResponseWriter, r *http.Request) {
-	ok(w, s.svc.CheckNetwork())
 }
 
 func (s *Server) adminMachineOptions(w http.ResponseWriter, r *http.Request) {

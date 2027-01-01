@@ -63,11 +63,6 @@ func newPaperImportCtx(svc *Service) *paperImportCtx {
 	}
 }
 
-// ImportExamFile 导入本地试卷：支持 .json 或 .zip 压缩包（压缩包内含 1 个 JSON 试卷与若干图片）。
-func (s *Service) ImportExamFile(filename string, data []byte, actor string) (*Exam, error) {
-	return s.importExamFileWithSource(filename, data, actor, "", "", "")
-}
-
 func (s *Service) importExamFileWithSource(filename string, data []byte, actor, source, centerPaperID, centerUpdatedAt string) (*Exam, error) {
 	if len(data) == 0 {
 		return nil, errors.New("文件为空")

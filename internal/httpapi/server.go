@@ -99,7 +99,6 @@ func (s *Server) routes() {
 			r.Post("/students", s.adminSaveStudent)
 			r.Delete("/students/{examNo}", s.adminDeleteStudent)
 			r.Post("/students/{examNo}/restore", s.adminRestoreStudent)
-			r.Post("/students/import", s.adminImportStudents)
 			r.Get("/students/center", s.adminCenterRosters)
 			r.Post("/students/import-center", s.adminImportCenterRoster)
 			r.Get("/students/center/candidates", s.adminCenterCandidates)
@@ -109,7 +108,6 @@ func (s *Server) routes() {
 
 			r.Get("/exams", s.adminListExams)
 			r.Post("/exams", s.adminSaveExam)
-			r.Post("/exams/import", s.adminImportExam)
 			r.Get("/exams/center", s.adminCenterPapers)
 			r.Post("/exams/import-center", s.adminImportCenterPaper)
 			r.Post("/exams/{id}/fetch-answers", s.adminFetchExamAnswers)
@@ -136,7 +134,6 @@ func (s *Server) routes() {
 			r.Get("/report/config", s.adminGetReportConfig)
 			r.Post("/report/config", s.adminSaveReportConfig)
 			r.Get("/report/directory", s.adminReportDirectory)
-			r.Get("/network/status", s.adminNetworkStatus)
 			r.Post("/report/push", s.adminReportPush)
 			r.Get("/report/logs", s.adminReportLogs)
 		})

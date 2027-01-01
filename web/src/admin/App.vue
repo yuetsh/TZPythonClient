@@ -149,7 +149,6 @@
         <header class="a-top">
           <h2 style="display: flex; align-items: center; gap: 8px">
             {{ currentTabLabel }}
-            <span v-if="netOnline === true" class="badge ok">已连接外网</span>
           </h2>
           <div class="row" style="gap: 12px; align-items: center; flex-wrap: wrap">
             <span v-if="machine.school || machine.roomName" class="muted">
@@ -159,7 +158,7 @@
         </header>
         <div class="a-content">
           <router-view v-slot="{ Component }">
-            <component :is="Component" :initial-exam-id="gradingExamId" @navigate="switchTab" @goto-grading="gotoGrading" :me="me" @password-changed="fetchMe" @network-status="setNetStatus" @machine-changed="loadMachine" />
+            <component :is="Component" :initial-exam-id="gradingExamId" @navigate="switchTab" @goto-grading="gotoGrading" :me="me" @password-changed="fetchMe" @machine-changed="loadMachine" />
           </router-view>
         </div>
       </div>
@@ -170,7 +169,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { reactive, ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { adminApi, ApiError, setCsrfToken } from '../shared/api'
 import { adminTabs } from './router'
@@ -200,29 +199,6 @@ let identityChecked = false
 const machine = reactive({ school: '', roomName: '' })
 
 const currentTabLabel = computed(() => tabs.find((t) => t.key === tab.value)?.label || '')
-
-// 外网连接状态：所有管理台页面顶栏标题旁均显示
-const netOnline = ref<boolean | null>(null)
-let netTimer: number | undefined
-function setNetStatus(v: boolean) {
-  netOnline.value = !!v
-}
-async function checkNet() {
-  if (!me.value) return
-  try {
-    const res = await adminApi<any>('GET', '/api/admin/network/status')
-    netOnline.value = !!res.online
-  } catch (e) {
-    netOnline.value = false
-  }
-}
-watch(
-  () => [!!me.value, tab.value] as const,
-  ([loggedIn]) => {
-    if (loggedIn) checkNet()
-    else netOnline.value = null
-  },
-)
 
 function switchTab(key: string) {
   if (tabs.some((x) => x.key === key)) router.push({ name: key })
@@ -428,7 +404,6 @@ async function doLogout() {
   me.value = null
   identityChecked = false
   showIdentity.value = false
-  netOnline.value = null
   router.push({ name: 'overview' })
   loginMode.value = 'login'
   loginError.value = ''
@@ -440,12 +415,5 @@ onMounted(async () => {
   await fetchMe()
   await loadSetup()
   booted.value = true
-  if (me.value) checkNet()
-  netTimer = window.setInterval(() => {
-    if (me.value) checkNet()
-  }, 60000)
-})
-onUnmounted(() => {
-  if (netTimer) window.clearInterval(netTimer)
 })
 </script>

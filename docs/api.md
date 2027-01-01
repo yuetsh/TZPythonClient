@@ -95,7 +95,6 @@
 | POST | `/api/admin/students` | `{exam_no, school, name, class_id, room_id, status}` |
 | DELETE | `/api/admin/students/{examNo}` | 删除学生（软删除：不再显示且不能登录，保留场次名单与历史数据，可恢复） |
 | POST | `/api/admin/students/{examNo}/restore` | 恢复已删除学生 |
-| POST | `/api/admin/students/import` | multipart：`file`（CSV/JSON/XLSX，≤10 MB）、`kind`（`student` 默认 / `teacher`）、`replace=1`（先把现有学生标记为已删除再导入，未在本次名单中的学生保留为已删除可恢复，不删场次名单）；`kind=teacher` 时未填班级的考生归入「教师」班级；本机已设置学校时只导入本机学校的行，其他学校的行跳过（计入 `errors`），返回 `{imported, errors}` |
 | GET | `/api/admin/students/center?kind=student\|teacher` | 从数据中心拉取本校名单库列表（`GET {中心}/api/rosters?school=<本机学校>[&kind=teacher]`，本机学校未设置时返回错误），返回 `[{id, school, kind, title, filename, size, updated_at, created_at}]` |
 | POST | `/api/admin/students/import-center` | `{"id", "kind"?, "replace"?}`：从数据中心下载该名单（`GET {中心}/api/rosters/{id}/download`，`.csv` / `.json` / `.xlsx`）并走本机名单导入流程（`kind=teacher` 时未填班级归入「教师」；非本机学校的行跳过），返回 `{imported, errors, filename}` |
 | GET | `/api/admin/students/center/candidates` | 从数据中心拉取本校学生/教师名单并解析为结构化候选：`{classes:[{name, student_count}], students:[{exam_no, school, name, class_name}], teachers:[{exam_no, school, name}]}`（需已设置本机学校；未填准考证号的教师 `exam_no` 为空） |
@@ -103,7 +102,6 @@
 | POST | `/api/admin/uploads` | multipart：`file`（png/jpg/gif/webp，≤5 MB）→ `{"url":"/files/<32hex>.<ext>"}` |
 | GET | `/api/admin/exams` | 考试/试卷列表 |
 | POST | `/api/admin/exams` | 新建/保存试卷 `{id?, title, duration_min, room_id, paper}` |
-| POST | `/api/admin/exams/import` | 导入试卷：multipart `file`（`.json` 或 `.zip`，≤60 MB；zip 内含 1 个 JSON 试卷与图片），支持题干图片自动入库，返回新建的试卷 |
 | GET | `/api/admin/exams/center` | 从数据中心拉取试卷库列表（`GET {中心}/api/papers`，中心地址由上报配置的 URL 推导），返回 `[{id, title, filename, size, updated_at, created_at}]`；中心不支持或不可达返回 400 |
 | POST | `/api/admin/exams/import-center` | `{"id"}`：从数据中心下载该试卷（`GET {中心}/api/papers/{id}/download`，`.json` 或 `.zip`）并走本机导入流程，返回新建的试卷；找不到（404）或下载/导入失败返回 400 |
 | GET/DELETE | `/api/admin/exams/{id}` | 详情 / 删除（已有提交时拒绝） |
@@ -121,8 +119,7 @@
 | GET | `/api/admin/data/export` | 下载整机数据迁移包（`tzpython-data-<时间>.zip`）：含 `data.json`（班级/机房/学生/试卷/场次及考生/提交/判分/运行记录/上传记录/上报日志/审计日志 + 本机学校机房、上报配置）与 `uploads/` 题干图片，用于换机继续阅卷；注意上报配置含上报令牌 |
 | POST | `/api/admin/data/import` | multipart：`file`（本程序导出的 `.zip`，≤300 MB）、`confirm` 固定为 `导入数据`；覆盖本机全部业务数据与学校机房/上报配置（保留管理员账号、管理员会话与 Python 路径），并重新入队待运行的程序题；返回导入条数摘要 |
 | GET/POST | `/api/admin/report/config` | `{url, token, mode, room_id, school, room_name}`，`mode` 固定为 `after_grading`（保留字段兼容旧配置）；不填 `token` 时须填 `school`、`room_name`。未填写时会自动补齐：学校优先取“本机学校”设置（未设置时取本机房学生最多的学校，或唯一学校），机房名称取“本机房”设置（唯一机房时取该机房）。`url` 为空时下载试卷等使用默认数据中心 `https://tzpython.xuyue.cc`，但手动上报要求先配置上报地址 |
-| GET | `/api/admin/report/directory` | 联网时从数据中心拉取公开的学校机房目录（`GET {中心}/api/directory`），返回 `{schools, rooms:[{school, room_name}]}`，用于首次登录选择本机学校机房；离线或中心不可达返回 400 |
-| GET | `/api/admin/network/status` | 检测外网连通性，探测数据中心 `/api/health`（地址由上报配置 URL 或默认地址推导），返回 `{online, checked_at, targets:[{name, url, ok, latency_ms, error?}]}`，HTTP 可达即 `online=true` |
+| GET | `/api/admin/report/directory` | 从数据中心拉取公开的学校机房目录（`GET {中心}/api/directory`），返回 `{schools, rooms:[{school, room_name}]}`，用于首次登录选择本机学校机房；中心不可达返回 400 |
 | POST | `/api/admin/report/push` | 立即上报未同步记录，返回 `{count, message}` |
 | GET | `/api/admin/report/logs` | 最近 50 条上报日志 |
 
@@ -149,7 +146,7 @@
 
 - `stem` 入库前做白名单清洗：仅保留排版标签；图片只允许 `src` 为 `/files/<32位hex>.(png|jpg|jpeg|gif|webp)`。
 - 导入试卷支持 `.json` 或 `.zip`（仅题干 `stem` 可放图片，选项 `text` 为纯文本）。图片需为 PNG / JPG / GIF / WEBP（单张 ≤ 5 MB；zip 内图片总量 ≤ 50 MB、最多 100 张），导入时由服务端保存到本机 `uploads/` 并替换为 `/files/...` 地址，失败会自动清理已保存图片。
-- **从数据中心拉取**：管理中心「试卷与考试 → 从数据中心拉取」列出数据中心「试卷库」中开启「允许拉取」的试卷，选择后后台下载原始 `.json` / `.zip` 并复用上述导入流程（图片同样入库）；拉取后的试卷 `source=center`、只读、无答案（`answers_ready=0`）。同一中心试卷不会重复创建，再次拉取会按结构兼容规则原地同步更新（考试进行中或已有作答且结构不兼容时拒绝）。数据中心地址取上报配置的 URL（未填写时用默认数据中心），若配置了上报令牌会随请求携带 `Authorization: Bearer <token>`。前端会先检测外网连通性（`GET /api/admin/network/status`）：**未连接外网时**仍可在同一弹窗中直接“上传本地试卷”（`POST /api/admin/exams/import`）导入 `.json` / `.zip`。
+- **从数据中心拉取**：管理中心「试卷与考试 → 从数据中心拉取」列出数据中心「试卷库」中开启「允许拉取」的试卷，选择后后台下载原始 `.json` / `.zip` 并复用上述导入流程（图片同样入库）；拉取后的试卷 `source=center`、只读、无答案（`answers_ready=0`）。同一中心试卷不会重复创建，再次拉取会按结构兼容规则原地同步更新（考试进行中或已有作答且结构不兼容时拒绝）。数据中心地址取上报配置的 URL（未填写时用默认数据中心），若配置了上报令牌会随请求携带 `Authorization: Bearer <token>`。
 - **JSON 导入**：`stem` 的 `<img>` 可用以下写法：
   - 直接写 base64 data URI：`<img src="data:image/png;base64,iVBORw0KGgo...">`；
   - 在试卷（`paper.images` 或顶层 `images`）或题目（`q.images`）中定义名称到 data URI 的映射，题干用 `<img src="fig1">` 或 `<img src="{{image:fig1}}">` 引用（同一图片多处引用只保存一份）；
@@ -177,7 +174,7 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 
 `school` 直接保存学生所属学校（未填时取本机学校）；本机已设置学校时，`school` 与本校不符的行会被跳过（如全市一张覆盖多所学校的教师名单，导入时只保留本校教师）；`class_name` 按名称匹配班级，不存在自动创建；`room_id` 可填机房名称或机房 ID，不存在自动创建；不填时导入后班级、机房为空，可在学生名单中再编辑补填。学生登录使用姓名 + 准考证号校验，不需要密码。
 
-**关于机房信息**：本地导入或从数据中心拉取的名单通常**不含机房信息**，学生导入后 `room_id` 为空，不预先指定机房；学生登录与场次考生筛选均不以机房归属拦截学生（场次按机房筛选时不会排除未填写机房的学生）。学生参加哪一场考试由场次考生名单决定。
+**关于机房信息**：从数据中心拉取的名单通常**不含机房信息**，学生导入后 `room_id` 为空，不预先指定机房；学生登录与场次考生筛选均不以机房归属拦截学生（场次按机房筛选时不会排除未填写机房的学生）。学生参加哪一场考试由场次考生名单决定。
 
 ## 4. 数据上报契约（本程序 → 外部中心）
 
@@ -235,7 +232,7 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 - 返回任意 2xx 视为成功，本程序将本批提交标记 `synced=1` 并写成功日志。
 - 非 2xx 或网络错误：记录 `sync_error` 与失败日志，提交保持未同步，待下次手动“立即上报”重试（同一时间只允许一个上报任务，重复触发返回“正在上报中，请稍候”）。
 - 中心端按 `(room_id, session_id, exam_no)` 做 upsert，`client_uuid` 用于幂等去重；`session_id` 缺省时回退为 `exam_id`。
-- 失败时不会丢失本地数据；也可随时用“导出成绩 JSON/CSV”离线摆渡。
+- 失败时不会丢失本地数据；也可随时用“导出成绩 JSON/CSV”导出成绩。
 - **换机阅卷**：考试结束后来不及阅卷时，可在“系统设置 → 数据迁移”下载整机数据包，到另一台电脑安装程序并完成首次设置后导入该数据包，继续阅卷；阅卷完成后按上述上报配置推送到数据中心（数据包内已包含本机学校机房与上报配置，导入后可直接使用）。数据包内含上报令牌，请妥善保管。
 
 > 说明：AI 阅卷（DeepSeek）已于当前版本移除，`/api/admin/ai/*`、`/api/admin/submissions/{id}/adopt-ai` 接口不再提供；历史库中 `model`、`ai_error` 字段与 `ai_pending`/`ai_suggested` 状态仅作兼容展示/迁移处理。

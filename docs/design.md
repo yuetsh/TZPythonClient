@@ -41,7 +41,7 @@
 2. 同一准考证号只允许一处在线：再次登录踢掉前一个会话，被踢请求返回 401/40101。
 3. 每人每场只有一条提交记录、只能提交一次：提交前二次确认；提交后答案锁定。
 4. 考试通过「场次」组织：一份试卷可按机房/时间/名单安排多场；同机房或同一考生时间不可重叠。
-5. 试卷可来自本地导入或数据中心拉取：中心来源试卷在教师机只读、无答案，考后凭机房上报码从数据中心取回答案再判分。
+5. 试卷可来自本地新建或数据中心拉取：中心来源试卷在教师机只读、无答案，考后凭机房上报码从数据中心取回答案再判分。
 6. 程序题使用 OJ 测试用例自动判分，不再使用 AI 阅卷（原 AI 阅卷代码与界面已移除，历史数据库字段保留兼容）。
 7. 上报为**手动触发**（管理台「数据中心上报 → 立即上报」），不再有后台定时自动上报。
 
@@ -157,7 +157,6 @@ tzpython/
 │   │   ├── submissions.go      # 提交列表/详情、上报配置、上报日志
 │   │   ├── report.go           # HTTP 上报（免码或令牌 + HMAC）、手动推送
 │   │   ├── machine.go          # 本机学校机房设置、上报目录、默认值
-│   │   ├── network.go          # 数据中心连通性检测
 │   │   ├── export.go           # CSV / JSON 导出、数据库备份
 │   │   ├── uploads.go          # 题干图片上传与读取
 │   │   ├── transfer.go         # 整机数据迁移包导出/导入
@@ -255,7 +254,7 @@ PRAGMA busy_timeout=5000;
 
 ### 6.2 本机学校与机房
 
-- 首次进入管理台弹出「设置本机学校与机房」：联网时从数据中心 `/api/directory` 拉取已登记学校机房，离线可手动输入或选本机已有数据
+- 首次进入管理台弹出「设置本机学校与机房」：从数据中心 `/api/directory` 拉取已登记学校机房供选择
 - 设置项 `school`（本机学校）与 `room_id`（本机房）：首次设置/保存时 `room_name` 可按名称查找或自动创建机房并归属本机学校
 - 作用：
   - 拉取数据中心名单/候选必须已设置本机学校；导入时只保留本校行
@@ -272,7 +271,7 @@ PRAGMA busy_timeout=5000;
   - 有进行中场次时，只列出进行中所有场次名单内的启用学生
   - 否则有最近一场未开始场次时，列出该场名单内的启用学生
   - 否则回退为全部启用学生（不含禁用/已删除）
-- **本地导入**（`POST /api/admin/students/import`，≤10 MB）：
+- **名单解析与导入规则**（`ParseRosterFile`，数据中心名单导入共用）：
   - 支持 CSV / JSON / XLSX（第一个工作表；数值单元格按原始文本读取）
   - CSV 支持 UTF-8（带/不带 BOM）或 GBK，可带表头自动映射（`学校/班级/姓名/准考证号/机房` 及英文列名），无表头按旧顺序 `exam_no,name,class_name,room_id,password`（密码忽略）
   - JSON 为对象数组，`exam_no`、`name` 必填，`school`、`class_name`、`room_id` 可选
@@ -297,7 +296,7 @@ PRAGMA busy_timeout=5000;
   - 代码填空：`code_template` 必填、`blanks` 至少 1 个；`{{n}}` 数量与序号必须与 `blanks` 对应；本地试卷每空至少 1 个非空 `accept`；`run_input`、`time_limit_ms` 保留（100–10000，默认 2000）
   - 程序题：`language` 固定 `python`；`test_cases` 必填 1–20 个，每用例输入/输出不能同时为空且各 ≤64KB；`time_limit_ms` 100–10000 默认 2000
 - 题干清洗白名单：保留排版标签（`p br div span strong b em i u s sub sup h1-h4 ul ol li blockquote pre code hr table thead tbody tr th td a img` 等）；`img[src]` 仅允许 `/files/<32位hex>.(png|jpg|jpeg|gif|webp)`；`a[href]` 仅 `http(s)://` 或 `/files/`；`span[style]` 仅字号 12–50px；脚本、事件属性、外链图片等全部剥离
-- 导入（`POST /api/admin/exams/import` 或 `ImportExamFile`）：
+- 导入（数据中心拉取复用本机导入流程）：
   - `.json` 或 `.zip`（≤60 MB）；zip 必须标准 ZIP、恰好含 1 个 JSON，图片可放任意子目录，未引用图片忽略
   - 图片 PNG/JPG/JPEG/GIF/WEBP，单张 ≤5 MB，zip 内总量 ≤50 MB、最多 100 张；入库到 `uploads/` 并转为 `/files/...`；失败清理已存图片
   - JSON 中图片可写 base64 data URI、名称映射（`images` / `q.images`，`<img src="fig1">` 或 `{{image:fig1}}`）、已存在 `/files/...`；外链图片被拒绝/清洗
@@ -417,7 +416,7 @@ PRAGMA busy_timeout=5000;
   - 并发保护：`pushMu.TryLock`，重复触发返回“正在上报中，请稍候”
   - **只有手动触发**（管理台按钮或 `POST /api/admin/report/push`），不受任何 `enabled` 开关影响（字段已不存在）
 - 上报记录结构见 [api.md](api.md) §4
-- 离线导出：`GET /api/admin/export/submissions.csv|json`（可按 `exam_id`、`session_id`）
+- 成绩导出：`GET /api/admin/export/submissions.csv|json`（可按 `exam_id`、`session_id`）
 
 ### 6.10 数据迁移、清空与备份
 
@@ -436,9 +435,8 @@ PRAGMA busy_timeout=5000;
   - 保留本机机房（顶部学校/机房设置不丢）、试卷、场次、提交成绩、上传图片、上报日志、管理员与本机/上报配置
 - **数据库备份** `POST /api/admin/settings/backup`：`VACUUM INTO` 到指定路径
 
-### 6.11 网络检测与图片
+### 6.11 图片上传
 
-- `GET /api/admin/network/status`：探测数据中心 `/api/health`（地址由上报配置 URL 或默认地址推导），返回 `{online, checked_at, targets}`；任一目标 HTTP 可达即 `online=true`
 - 图片上传 `POST /api/admin/uploads`：png/jpg/gif/webp ≤5 MB，返回 `/files/<32hex>.<ext>`；`/files/*` 只按 `uploads` 表记录查找返回，防路径穿越
 
 ---
@@ -464,10 +462,10 @@ PRAGMA busy_timeout=5000;
 - 管理端 `/api/admin/*`：
   - 认证：`setup`、`recover`、`login`、`logout`、`me`、`password`、`admins*`
   - 基础：`info`、`settings`、`settings/backup`、`machine/options`、`clear-data`、`clear-students`
-  - 名单：`classes*`、`rooms*`、`students*`、`students/import`、`students/center*`
-  - 试卷与场次：`exams*`、`exams/import`、`exams/center`、`exams/import-center`、`exams/{id}/fetch-answers`、`exams/{id}/submitted-exam-nos`、`sessions*`
+  - 名单：`classes*`、`rooms*`、`students*`、`students/center*`
+  - 试卷与场次：`exams*`、`exams/center`、`exams/import-center`、`exams/{id}/fetch-answers`、`exams/{id}/submitted-exam-nos`、`sessions*`
   - 阅卷与导出：`submissions*`、`submissions/{id}/grade`、`export/submissions.csv|json`
-  - 上报与数据：`report/config`、`report/push`、`report/logs`、`report/directory`、`network/status`、`data/export`、`data/import`
+  - 上报与数据：`report/config`、`report/push`、`report/logs`、`report/directory`、`data/export`、`data/import`
 - 静态资源：`/` 学生端、`/admin` 管理台、`/files/*` 题干图片
 
 ---

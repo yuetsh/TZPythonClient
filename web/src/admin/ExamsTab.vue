@@ -476,9 +476,9 @@ const centerNetBadgeText = computed(() => {
     case 'checking':
       return '正在从数据中心拉取试卷列表…'
     case 'online':
-      return `已连接外网，数据中心共有 ${centerModal.papers.length} 份试卷可拉取`
+      return `已从数据中心拉取：共 ${centerModal.papers.length} 份试卷可拉取`
     case 'failed':
-      return `外网已连接，但拉取数据中心试卷列表失败`
+      return `拉取数据中心试卷列表失败`
   }
   return ''
 })

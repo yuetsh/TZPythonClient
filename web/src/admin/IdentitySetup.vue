@@ -127,9 +127,9 @@ const netBadgeText = computed(() => {
     case 'checking':
       return '正在从数据中心拉取学校与机房…'
     case 'online':
-      return `已连接外网，已从数据中心拉取 ${centerSchools.value.length} 所学校、${centerRooms.value.length} 个机房`
+      return `已从数据中心拉取 ${centerSchools.value.length} 所学校、${centerRooms.value.length} 个机房`
     case 'failed':
-      return `外网已连接，但拉取数据中心失败：${netError.value || '未知错误'}`
+      return `拉取数据中心失败：${netError.value || '未知错误'}`
   }
   return ''
 })

@@ -76,7 +76,7 @@ func TestImportExamJSONWithImages(t *testing.T) {
 	    ]
 	  }
 	}`
-	e, err := svc.ImportExamFile("图片测试卷.json", []byte(paper), "admin")
+	e, err := svc.importExamFileWithSource("图片测试卷.json", []byte(paper), "admin", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestImportExamZipWithImages(t *testing.T) {
 		"paper/fig2.png":        png,
 		"paper/readme.txt":      []byte("ignore me"),
 	})
-	e, err := svc.ImportExamFile("模拟卷（一）.zip", z, "admin")
+	e, err := svc.importExamFileWithSource("模拟卷（一）.zip", z, "admin", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestImportExamZipMissingImageCleansUploads(t *testing.T) {
 		"paper.json": []byte(paper),
 		"a.png":      png,
 	})
-	_, err = svc.ImportExamFile("bad.zip", z, "admin")
+	_, err = svc.importExamFileWithSource("bad.zip", z, "admin", "", "", "")
 	if err == nil || !strings.Contains(err.Error(), "missing.png") {
 		t.Fatalf("expected missing image error, got %v", err)
 	}
@@ -176,7 +176,7 @@ func TestImportExamplePaperZips(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			e, err := svc.ImportExamFile(tc.file, data, "admin")
+			e, err := svc.importExamFileWithSource(tc.file, data, "admin", "", "", "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -210,7 +210,7 @@ func TestImportExamZipWithoutImages(t *testing.T) {
 	  }
 	}`
 	z := makeZip(t, map[string][]byte{"paper.json": []byte(paper)})
-	e, err := svc.ImportExamFile("无图测试卷.zip", z, "admin")
+	e, err := svc.importExamFileWithSource("无图测试卷.zip", z, "admin", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +239,7 @@ func TestImportExamZipValidationErrorCleansUploads(t *testing.T) {
 		"paper.json": []byte(paper),
 		"a.png":      png,
 	})
-	if _, err := svc.ImportExamFile("bad.zip", z, "admin"); err == nil {
+	if _, err := svc.importExamFileWithSource("bad.zip", z, "admin", "", "", ""); err == nil {
 		t.Fatal("expected validation error")
 	}
 	if uploadCount(t, dir) != 0 {

@@ -124,6 +124,13 @@
           </div>
 
           <template v-else>
+          <div v-if="remaining <= 300 && remaining > 0" class="finish-soon" :class="{ urgent: remaining <= 60 }">
+            <div class="fs-text">
+              <strong>最后 5 分钟</strong>
+              <span>距离考试结束还有 {{ fmtTime(remaining) }}，请尽快检查并提交试卷，考试结束后将自动提交。</span>
+            </div>
+            <n-button type="warning" size="small" :disabled="submitting" :loading="submitting" @click="submitNow(false)">立即提交</n-button>
+          </div>
           <div class="exam-layout">
             <div class="exam-content">
               <section
@@ -315,7 +322,10 @@ async function loadStudents() {
 const kicked = ref(false)
 const kickedMsg = ref('')
 const remaining = ref(0)
-const deadline = ref(0)
+// 倒计时使用单调时钟（performance.now）锚定服务端下发的剩余时间，
+// 学生修改本机系统时间不会影响倒计时；最终时限仍以服务端为准。
+const monoNow = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now())
+let deadlineMono = 0
 const submitting = ref(false)
 const saveStatus = ref('') // saving | saved | error | ''
 const submitted = computed(() => !!exam.value?.submitted)
@@ -336,6 +346,7 @@ let pollTimer: any = null
 let autoSubmitted = false
 let savingEnabled = false
 let pollBusy = false
+const remindedFiveMin = ref(false)
 
 // 刷新后恢复滚动位置：以场次/考试+准考证号为键保存在 sessionStorage
 const SCROLL_PREFIX = 'tz_student_scroll:'
@@ -504,6 +515,7 @@ function fmtTime(sec: number) {
 
 function buildAnswers(data: any) {
   savingEnabled = false
+  remindedFiveMin.value = false
   for (const k of Object.keys(answers)) delete answers[k]
   for (const q of data.questions || []) {
     const a = (data.answers && data.answers[q.id]) || {}
@@ -569,7 +581,7 @@ async function loadExam(silent = false) {
     }
     exam.value = data
     if (data.status === 'running') {
-      deadline.value = Date.now() + (data.remaining_seconds || 0) * 1000
+      deadlineMono = monoNow() + (data.remaining_seconds || 0) * 1000
       remaining.value = data.remaining_seconds || 0
     }
   } finally {
@@ -847,13 +859,32 @@ async function runCode(q: any) {
   }
 }
 
+function showFiveMinReminder() {
+  fb.dialog.warning({
+    title: '最后 5 分钟提醒',
+    content: () =>
+      h('div', { style: 'line-height: 1.8' }, [
+        h('div', { style: 'font-weight: 700; color: #b45309; margin-bottom: 4px' }, '距离考试结束还有 5 分钟'),
+        h('div', null, '请尽快检查答题情况，确认无误后点击「提交试卷」。考试时间结束后系统会自动提交当前答案。'),
+      ]),
+    positiveText: '知道了',
+    closable: true,
+    maskClosable: true,
+  })
+}
+
 function tick() {
   if (!exam.value || exam.value.status !== 'running') return
-  const sec = Math.max(0, Math.ceil((deadline.value - Date.now()) / 1000))
+  const sec = Math.max(0, Math.ceil((deadlineMono - monoNow()) / 1000))
   remaining.value = sec
   if (sec <= 0 && !autoSubmitted) {
     autoSubmitted = true
     submitNow(true)
+    return
+  }
+  if (sec <= 300 && sec > 0 && !remindedFiveMin.value && !exam.value.submitted) {
+    remindedFiveMin.value = true
+    showFiveMinReminder()
   }
 }
 
@@ -870,7 +901,7 @@ async function poll() {
         return
       }
       if (typeof st.remaining_seconds === 'number') {
-        deadline.value = Date.now() + st.remaining_seconds * 1000
+        deadlineMono = monoNow() + st.remaining_seconds * 1000
         remaining.value = st.remaining_seconds
       }
       if (st.submitted && !exam.value.submitted) {
@@ -980,6 +1011,9 @@ onBeforeUnmount(() => {
 
 .main { max-width: 1180px; margin: 0 auto; padding: 18px 16px 24px; }
 .notice { margin-bottom: 14px; }
+.finish-soon { position: sticky; top: 66px; z-index: 15; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; padding: 10px 14px; border: 1px solid #fcd34d; border-radius: 10px; background: #fffbeb; color: #92400e; box-shadow: 0 4px 12px rgba(180, 83, 9, .08); font-size: 15px; line-height: 1.6; }
+.finish-soon.urgent { border-color: #fca5a5; background: #fef2f2; color: #b91c1c; }
+.finish-soon strong { margin-right: 8px; }
 
 .exam-layout { display: grid; grid-template-columns: minmax(0, 1fr) 216px; gap: 16px; align-items: start; }
 .exam-content { min-width: 0; }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -385,5 +386,45 @@ func TestRunningSessionRosterUpdate(t *testing.T) {
 		StartAt: fmtTime(start), EndAt: fmtTime(end), StudentExamNos: []string{"S001", "S002", "S003"},
 	}, "admin"); err == nil {
 		t.Fatal("expected updating ended session to fail")
+	}
+}
+
+func TestServerEnforcesEndTimeAgainstClockTampering(t *testing.T) {
+	svc, roomID := newSessionTestService(t)
+	exam := newTestExam(t, svc, "时间防篡改")
+	now := time.Now().UTC()
+	sess, err := svc.CreateExamSession(SessionInput{
+		ExamID: exam.ID, RoomID: roomID("303"), Name: "时间场",
+		StartAt: fmtTime(now.Add(-1 * time.Minute)), EndAt: fmtTime(now.Add(30 * time.Minute)),
+		StudentExamNos: []string{"S001"},
+	}, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.StudentSaveDraft("S001", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}); err != nil {
+		t.Fatal(err)
+	}
+	// 到达结束时间后，即使定时任务尚未把场次标记为 ended，服务端也应按结束时间拒绝保存、提交与试运行
+	past := fmtTime(now.Add(-10 * time.Second))
+	if _, err := svc.db.Exec(`UPDATE exam_sessions SET end_at=? WHERE id=?`, past, sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.StudentSaveDraft("S001", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":false}`)}); err == nil {
+		t.Fatal("draft after end should be rejected")
+	}
+	if _, _, err := svc.StudentSubmit("S001", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":false}`)}, "", ""); err == nil {
+		t.Fatal("submit after end should be rejected")
+	}
+	if _, err := svc.RunStudentCode("S001", "q1", "print(1)", nil, ""); err == nil || !strings.Contains(err.Error(), "未在进行中") {
+		t.Fatalf("run after end should be rejected, got %v", err)
+	}
+	// 到点后服务端自动把已保存草稿交卷，不依赖学生端脚本
+	svc.checkSessionTimeouts()
+	var subStatus, answers string
+	if err := svc.db.QueryRow(`SELECT status, answers_json FROM submissions WHERE session_id=? AND exam_no='S001'`, sess.ID).Scan(&subStatus, &answers); err != nil {
+		t.Fatal(err)
+	}
+	if subStatus != "submitted" || !strings.Contains(answers, "true") {
+		t.Fatalf("draft should be auto-submitted on end, got status=%s answers=%s", subStatus, answers)
 	}
 }

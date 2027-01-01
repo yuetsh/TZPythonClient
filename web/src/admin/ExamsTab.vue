@@ -371,8 +371,45 @@
       </div>
       <div class="row" style="justify-content: flex-end; margin-top: 16px">
         <n-button @click="sessionModal.show = false">取消</n-button>
-        <n-button type="primary" :loading="sessionModal.saving" @click="saveSession">{{ sessionModal.id ? '保存' : '创建并开考' }}</n-button>
+        <n-button type="primary" @click="requestSaveSession">{{ sessionModal.id ? '下一步：预览考生' : '下一步：预览本场考生' }}</n-button>
       </div>
+    </n-modal>
+
+    <!-- 创建/保存前预览本场考生 -->
+    <n-modal v-model:show="sessionPreview.show" preset="card" :title="sessionModal.id ? '确认保存场次' : '确认创建并开考'" :mask-closable="!sessionModal.saving" style="max-width: 780px; width: calc(100% - 32px)">
+      <div class="preview-info">
+        <div><span class="muted">试卷：</span><strong>{{ sessionModal.examTitle }}</strong></div>
+        <div><span class="muted">场次：</span>{{ sessionModal.name || '（留空自动命名）' }}</div>
+        <div><span class="muted">时间：</span>{{ sessionPreview.startText }} 至 {{ sessionPreview.endText }}</div>
+        <div><span class="muted">本场考生：</span><strong>{{ sessionPreview.students.length }}</strong> 人</div>
+      </div>
+      <div class="table-wrap" style="max-height: 360px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px">
+        <table>
+          <thead>
+            <tr><th style="width: 56px">序号</th><th>班级</th><th>姓名</th><th>准考证号</th><th>备注</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="(st, idx) in sessionPreview.students" :key="st.exam_no">
+              <td class="muted">{{ idx + 1 }}</td>
+              <td>{{ st.class_name || '无班级' }}</td>
+              <td>{{ st.name }}</td>
+              <td class="mono">{{ st.exam_no }}</td>
+              <td>
+                <span v-if="submittedExamNoSet.has(st.exam_no)" class="muted" style="color: #c2410c">已提交过本试卷（补考）</span>
+                <span v-else class="muted">正常</span>
+              </td>
+            </tr>
+            <tr v-if="sessionPreview.students.length === 0"><td colspan="5" class="empty">暂无考生</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="muted" style="font-size: 12px; margin-top: 10px">请核对以上考生名单与考试时间，确认后才会{{ sessionModal.id ? '保存修改' : '创建场次并开考' }}。</div>
+      <template #footer>
+        <div style="display: flex; justify-content: flex-end; gap: 10px">
+          <n-button :disabled="sessionModal.saving" @click="sessionPreview.show = false">返回修改</n-button>
+          <n-button type="primary" :loading="sessionModal.saving" :disabled="sessionModal.saving" @click="saveSession">{{ sessionModal.saving ? '处理中…' : (sessionModal.id ? '确认保存' : '确认创建并开考') }}</n-button>
+        </div>
+      </template>
     </n-modal>
   </div>
 </template>
@@ -423,6 +460,13 @@ const sessionModal = reactive<any>({
   show: false, saving: false, id: '', exam_id: '', examTitle: '', duration: 60,
   name: '', room_id: '', startDate: null as number | null, startTime: '', student_exam_nos: [] as string[],
   extraStudents: [] as any[],
+})
+const sessionPreview = reactive({
+  show: false,
+  students: [] as any[],
+  startText: '',
+  endText: '',
+  payload: null as any,
 })
 const sessionFilter = reactive({ q: '', school: '', class_ids: [] as string[] })
 const machineSchool = ref('')
@@ -865,6 +909,9 @@ async function loadSubmittedExamNos(examID: string) {
 }
 
 async function openSessionModal(exam: any, sess?: any) {
+  sessionPreview.show = false
+  sessionPreview.payload = null
+  sessionPreview.students = []
   sessionFilter.q = ''
   sessionFilter.school = defaultSessionSchool()
   sessionFilter.class_ids = []
@@ -931,7 +978,7 @@ function removeHiddenSelected() {
   sessionModal.student_exam_nos = (sessionModal.student_exam_nos || []).filter((no: string) => visible.has(no))
 }
 
-async function saveSession() {
+function requestSaveSession() {
   if (sessionModal.saving) return
   if (!sessionStartAt.value) {
     fb.error('请选择开始日期和时间')
@@ -961,14 +1008,25 @@ async function saveSession() {
     fb.error(`本场名单中有已禁用学生（${disabledSelected.map((st: any) => st.name || st.exam_no).join('、')}），请取消勾选后再保存`)
     return
   }
-  const payload = {
+  sessionPreview.students = students.value.filter((st: any) => selectedSet.has(st.exam_no))
+  const startISO = new Date(sessionStartAt.value).toISOString()
+  const endISO = new Date(endAt).toISOString()
+  sessionPreview.startText = fmtDateTime(startISO)
+  sessionPreview.endText = fmtDateTime(endISO)
+  sessionPreview.payload = {
     exam_id: sessionModal.exam_id,
     room_id: sessionModal.room_id,
     name: sessionModal.name || '',
-    start_at: new Date(sessionStartAt.value).toISOString(),
-    end_at: new Date(endAt).toISOString(),
-    student_exam_nos: sessionModal.student_exam_nos,
+    start_at: startISO,
+    end_at: endISO,
+    student_exam_nos: sessionModal.student_exam_nos.slice(),
   }
+  sessionPreview.show = true
+}
+
+async function saveSession() {
+  if (sessionModal.saving || !sessionPreview.payload) return
+  const payload = sessionPreview.payload
   sessionModal.saving = true
   try {
     if (sessionModal.id) {
@@ -976,6 +1034,7 @@ async function saveSession() {
     } else {
       await adminApi('POST', '/api/admin/sessions', payload)
     }
+    sessionPreview.show = false
     sessionModal.show = false
     await load()
   } catch (err: any) {
@@ -1058,6 +1117,7 @@ onBeforeUnmount(() => clearInterval(refreshTimer))
 </script>
 
 <style scoped>
+.preview-info { display: grid; gap: 4px; font-size: 13px; line-height: 1.7; margin-bottom: 10px; }
 .q-edit { border-left: 4px solid var(--primary); }
 .preview-scroll { max-height: 68vh; overflow-y: auto; padding-right: 4px; }
 .start-row { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }

@@ -96,12 +96,13 @@ func (s *Server) studentRunCode(w http.ResponseWriter, r *http.Request) {
 		QuestionID string   `json:"question_id"`
 		Code       string   `json:"code"`
 		Blanks     []string `json:"blanks"`
+		Input      string   `json:"input"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
-	res, err := s.svc.RunStudentCode(subjectOf(r), in.QuestionID, in.Code, in.Blanks)
+	res, err := s.svc.RunStudentCode(subjectOf(r), in.QuestionID, in.Code, in.Blanks, in.Input)
 	if err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return

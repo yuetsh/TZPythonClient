@@ -50,7 +50,7 @@ func newRunTestService(t *testing.T) *Service {
 func TestRunStudentCodeProgramAndBlank(t *testing.T) {
 	svc := newRunTestService(t)
 
-	res, err := svc.RunStudentCode("S001", "q1", "a = int(input())\nb = int(input())\nprint(a + b)", nil)
+	res, err := svc.RunStudentCode("S001", "q1", "a = int(input())\nb = int(input())\nprint(a + b)", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestRunStudentCodeProgramAndBlank(t *testing.T) {
 	}
 
 	// 运行失败信息应返回给前端
-	res, err = svc.RunStudentCode("S001", "q1", "raise ValueError('boom')", nil)
+	res, err = svc.RunStudentCode("S001", "q1", "raise ValueError('boom')", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestRunStudentCodeProgramAndBlank(t *testing.T) {
 	}
 
 	// 代码填空：将空格代入模板后运行
-	res, err = svc.RunStudentCode("S001", "q2", "", []string{"10", "20"})
+	res, err = svc.RunStudentCode("S001", "q2", "", []string{"10", "20"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,21 +76,38 @@ func TestRunStudentCodeProgramAndBlank(t *testing.T) {
 		t.Fatalf("blank run unexpected: %+v", res)
 	}
 
+	// 学生自填测试输入（stdin）用于 input()
+	res, err = svc.RunStudentCode("S001", "q2", "", []string{"2", "int(input())"}, "4\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != "success" || strings.TrimSpace(res.Stdout) != "6" {
+		t.Fatalf("blank run with input unexpected: %+v", res)
+	}
+	// 程序题填写测试输入时覆盖题目默认 run_input
+	res, err = svc.RunStudentCode("S001", "q1", "a = int(input())\nb = int(input())\nprint(a * b)", nil, "5\n6\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != "success" || strings.TrimSpace(res.Stdout) != "30" {
+		t.Fatalf("program run with custom input unexpected: %+v", res)
+	}
+
 	// 未填写任何空格时拒绝
-	if _, err := svc.RunStudentCode("S001", "q2", "", []string{"", "  "}); err == nil {
+	if _, err := svc.RunStudentCode("S001", "q2", "", []string{"", "  "}, ""); err == nil {
 		t.Fatal("expected error for empty blanks")
 	}
 
 	// 不支持试运行的题型
-	if _, err := svc.RunStudentCode("S001", "q3", "", nil); err == nil {
+	if _, err := svc.RunStudentCode("S001", "q3", "", nil, ""); err == nil {
 		t.Fatal("expected error for judge question")
 	}
 	// 题目不存在
-	if _, err := svc.RunStudentCode("S001", "nope", "print(1)", nil); err == nil {
+	if _, err := svc.RunStudentCode("S001", "nope", "print(1)", nil, ""); err == nil {
 		t.Fatal("expected error for unknown question")
 	}
 	// 空代码
-	if _, err := svc.RunStudentCode("S001", "q1", "   ", nil); err == nil {
+	if _, err := svc.RunStudentCode("S001", "q1", "   ", nil, ""); err == nil {
 		t.Fatal("expected error for empty code")
 	}
 }
@@ -99,7 +116,7 @@ func TestRunStudentCodeRequiresRunningAndUnsubmitted(t *testing.T) {
 	svc := newRunTestService(t)
 
 	// 不在名单的学生不能运行
-	if _, err := svc.RunStudentCode("S002", "q1", "print(1)", nil); err == nil {
+	if _, err := svc.RunStudentCode("S002", "q1", "print(1)", nil, ""); err == nil {
 		t.Fatal("expected error for student without session")
 	}
 
@@ -110,7 +127,7 @@ func TestRunStudentCodeRequiresRunningAndUnsubmitted(t *testing.T) {
 	if _, _, err := svc.StudentSubmit("S001", nil, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.RunStudentCode("S001", "q1", "print(1)", nil); err == nil || !strings.Contains(err.Error(), "已提交") {
+	if _, err := svc.RunStudentCode("S001", "q1", "print(1)", nil, ""); err == nil || !strings.Contains(err.Error(), "已提交") {
 		t.Fatalf("expected submitted error, got %v", err)
 	}
 
@@ -136,13 +153,13 @@ func TestRunStudentCodeRequiresRunningAndUnsubmitted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc2.RunStudentCode("S001", "q1", "print(1)", nil); err == nil || !strings.Contains(err.Error(), "未在进行中") {
+	if _, err := svc2.RunStudentCode("S001", "q1", "print(1)", nil, ""); err == nil || !strings.Contains(err.Error(), "未在进行中") {
 		t.Fatalf("expected not running error, got %v", err)
 	}
 	if _, err := svc2.db.Exec(`UPDATE exam_sessions SET status='ended' WHERE id=?`, sess.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc2.RunStudentCode("S001", "q1", "print(1)", nil); err == nil || !strings.Contains(err.Error(), "未在进行中") {
+	if _, err := svc2.RunStudentCode("S001", "q1", "print(1)", nil, ""); err == nil || !strings.Contains(err.Error(), "未在进行中") {
 		t.Fatalf("expected not running error after end, got %v", err)
 	}
 }

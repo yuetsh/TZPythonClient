@@ -181,6 +181,10 @@
                 </div>
               </div>
               <template v-if="q.code_template">
+                <div class="run-input">
+                  <div class="muted">测试输入（可选）：代码里用到 input() 时，每行填写一个输入数据</div>
+                  <n-input v-model:value="runInputs[q.id]" type="textarea" :autosize="{ minRows: 1, maxRows: 4 }" placeholder="例如：4" style="font-family: Consolas, 'Courier New', monospace; font-size: 15px" />
+                </div>
                 <div class="run-bar">
                   <n-button size="small" :loading="runResults[q.id]?.running" :disabled="runResults[q.id]?.running" @click="runCode(q)">运行测试</n-button>
                   <span class="hint">用当前填写的代码试运行，不计入成绩</span>
@@ -218,6 +222,10 @@
                 :placeholder="q.starter_code || '请在此编写 Python 代码'"
                 height="320px"
               />
+              <div class="run-input">
+                <div class="muted">测试输入（可选）：代码里用到 input() 时，每行填写一个输入数据；留空则使用题目已设置的输入</div>
+                <n-input v-model:value="runInputs[q.id]" type="textarea" :autosize="{ minRows: 1, maxRows: 4 }" placeholder="例如：3" style="font-family: Consolas, 'Courier New', monospace; font-size: 15px" />
+              </div>
               <div v-if="runResults[q.id] && !runResults[q.id].running" class="run-result">
                 <div class="run-head">
                   <span class="run-status" :class="runStatusClass(runResults[q.id].status)">{{ runStatusLabel(runResults[q.id].status) }}</span>
@@ -531,6 +539,7 @@ function backToLogin() {
   login.exam_no = ''
   for (const k of Object.keys(answers)) delete answers[k]
   for (const k of Object.keys(runResults)) delete runResults[k]
+  for (const k of Object.keys(runInputs)) delete runInputs[k]
   loadStudents()
 }
 
@@ -572,6 +581,7 @@ async function logout() {
   login.exam_no = ''
   for (const k of Object.keys(answers)) delete answers[k]
   for (const k of Object.keys(runResults)) delete runResults[k]
+  for (const k of Object.keys(runInputs)) delete runInputs[k]
   loadStudents()
 }
 
@@ -712,6 +722,7 @@ async function submitNow(auto: boolean) {
 }
 
 const runResults = reactive<Record<string, any>>({})
+const runInputs = reactive<Record<string, string>>({})
 function runStatusLabel(st: string) {
   const m: Record<string, string> = { success: '运行成功', failed: '运行失败', timeout: '运行超时', error: '运行出错' }
   return m[st] || '运行结束'
@@ -725,7 +736,7 @@ async function runCode(q: any) {
   if (runResults[q.id]?.running) return
   runResults[q.id] = { running: true }
   try {
-    const payload: any = { question_id: q.id }
+    const payload: any = { question_id: q.id, input: runInputs[q.id] || '' }
     if (q.type === 'program') payload.code = answers[q.id]?.code || ''
     else payload.blanks = (answers[q.id]?.blanks || []).map((x: any) => String(x ?? ''))
     const res = await api<any>('POST', '/api/student/run-code', payload)
@@ -933,6 +944,8 @@ onBeforeUnmount(() => {
 .program .prog-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; font-size: 13px; color: #475569; flex-wrap: wrap; }
 .program .hint { color: var(--muted); font-size: 12px; }
 .prog-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.run-input { margin-top: 10px; }
+.run-input .muted { font-size: 12px; margin-bottom: 4px; }
 .run-bar { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
 .run-bar .hint { color: var(--muted); font-size: 12px; }
 .run-result { margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: #fbfdff; font-size: 14px; }

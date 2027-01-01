@@ -41,7 +41,8 @@ func fillBlankTemplate(tpl string, blanks []string) string {
 // RunStudentCode 学生在答题过程中试运行代码：
 // 程序题运行学生当前编写的代码（使用题目配置的输入与时限）；
 // 代码填空题将填写内容代入代码模板后运行。仅限考试进行中且未提交时使用。
-func (s *Service) RunStudentCode(examNo, questionID, code string, blanks []string) (*CodeRunResult, error) {
+// input 为学生自填的测试输入（stdin），为空时程序题使用题目配置的 run_input，代码填空题为空。
+func (s *Service) RunStudentCode(examNo, questionID, code string, blanks []string, testInput string) (*CodeRunResult, error) {
 	examNo = strings.TrimSpace(examNo)
 	questionID = strings.TrimSpace(questionID)
 	if questionID == "" {
@@ -77,6 +78,9 @@ func (s *Service) RunStudentCode(examNo, questionID, code string, blanks []strin
 	case "program":
 		runCode = code
 		input = qc.RunInput
+		if testInput != "" {
+			input = testInput
+		}
 		if strings.TrimSpace(runCode) == "" {
 			return nil, errors.New("请先编写代码再运行")
 		}
@@ -98,6 +102,7 @@ func (s *Service) RunStudentCode(examNo, questionID, code string, blanks []strin
 			}
 		}
 		runCode = fillBlankTemplate(qc.CodeTemplate, blanks)
+		input = testInput
 	default:
 		return nil, errors.New("该题型不支持试运行")
 	}

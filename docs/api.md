@@ -28,7 +28,7 @@
 | PUT | `/api/student/answers` | `{"answers": {题号: 作答}}` | -（整卷覆盖草稿） |
 | POST | `/api/student/submit` | `{"answers": {...}}`，省略 `answers` 时使用已保存草稿；仅允许提交一次 | `{"revision","submitted_at"}` |
 | GET | `/api/student/status` | - | `{"exam_status","remaining_seconds","submitted","revision","server_time"}` |
-| POST | `/api/student/run-code` | `{"question_id","code"?, "blanks"?}`（程序题传 `code`，代码填空题传 `blanks` 数组） | 试运行结果 `{"status","exit_code","stdout","stderr","duration_ms","reason"?}`，`status` 为 `success`/`failed`/`timeout`/`error`；仅考试进行中且未提交时可用，不计入成绩、不写入提交记录 |
+| POST | `/api/student/run-code` | `{"question_id","code"?, "blanks"?, "input"?}`（程序题传 `code`，代码填空题传 `blanks` 数组；`input` 为可选测试输入 stdin，程序题留空时使用题目配置的 `run_input`） | 试运行结果 `{"status","exit_code","stdout","stderr","duration_ms","reason"?}`，`status` 为 `success`/`failed`/`timeout`/`error`；仅考试进行中且未提交时可用，不计入成绩、不写入提交记录 |
 
 `GET /api/student/exam` 的 `data` 主要字段：
 

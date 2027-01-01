@@ -140,9 +140,11 @@ func scanSubmissionItem(sc interface{ Scan(...any) error }) (SubmissionListItem,
 	return it, err
 }
 
-// listExamStudents 按场次考生名单列出考生及其作答状态。
+// listExamStudents 按考生名单列出考生及其作答状态。
 // includeSubmitted=false 用于未提交学生筛选；includeSubmitted=true 用于「全部考生」。
 // 状态值：submitted（已提交）、draft（作答中/有草稿）、online（已登录未作答）、unsubmitted（未登录未作答）。
+// 同一试卷可能安排了多个场次（不同机房/时间段），这里汇总该考试所有场次的考生名单；
+// 同一考生出现在多个场次时只保留一条：已有提交记录优先，其次进行中的场次、最近的未开始场次、最近结束的场次。
 func (s *Service) listExamStudents(examID, q string, includeSubmitted bool) ([]SubmissionListItem, error) {
 	if examID == "" {
 		if cur := s.CurrentExam(); cur != nil {
@@ -152,9 +154,6 @@ func (s *Service) listExamStudents(examID, q string, includeSubmitted bool) ([]S
 	if examID == "" {
 		return []SubmissionListItem{}, nil
 	}
-	// 如果该试卷已有场次，名单按最近一个场次的考生名单统计
-	var sessID string
-	_ = s.db.QueryRow(`SELECT id FROM exam_sessions WHERE exam_id=? ORDER BY start_at DESC, id DESC LIMIT 1`, examID).Scan(&sessID)
 	// 当前处于登录态的学生（sessions 表 kind=student，subject 为考号）
 	online := map[string]bool{}
 	nowUTC := fmtTime(time.Now().UTC())
@@ -167,56 +166,118 @@ func (s *Service) listExamStudents(examID, q string, includeSubmitted bool) ([]S
 		}
 		srows.Close()
 	}
+
+	var sessionCount int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM exam_sessions WHERE exam_id=?`, examID).Scan(&sessionCount); err != nil {
+		return nil, err
+	}
+
 	var sqlStr string
 	var args []any
-	where := ""
-	if !includeSubmitted {
-		where = ` AND (s.id IS NULL OR s.status='draft')`
-	}
-	if sessID != "" {
-		sqlStr = `SELECT st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,''), s.id, s.status, s.grading_status, s.total_score, s.objective_score, s.program_score, s.revision, s.submitted_at, s.updated_at, s.synced, s.sync_error
+	if sessionCount > 0 {
+		sqlStr = `SELECT ss.session_id, COALESCE(es.name,''), COALESCE(es.start_at,''), COALESCE(es.end_at,''), COALESCE(es.status,''),
+			st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,''),
+			s.id, s.status, s.grading_status, s.total_score, s.objective_score, s.program_score, s.revision, s.submitted_at, s.updated_at, s.synced, s.sync_error
 			FROM exam_session_students ss
+			JOIN exam_sessions es ON es.id=ss.session_id
 			JOIN students st ON st.exam_no=ss.exam_no
 			LEFT JOIN classes c ON c.id=st.class_id
 			LEFT JOIN rooms r ON r.id=st.room_id
-			LEFT JOIN submissions s ON s.exam_no=st.exam_no AND s.session_id=?
-			WHERE ss.session_id=?` + where
-		args = append(args, sessID, sessID)
+			LEFT JOIN submissions s ON s.exam_no=st.exam_no AND s.session_id=ss.session_id
+			WHERE es.exam_id=?`
+		args = append(args, examID)
 	} else {
-		sqlStr = `SELECT st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,''), s.id, s.status, s.grading_status, s.total_score, s.objective_score, s.program_score, s.revision, s.submitted_at, s.updated_at, s.synced, s.sync_error
+		// 兼容未安排场次的旧数据：直接按学生名单列出
+		sqlStr = `SELECT '', '', '', '', '',
+			st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,''),
+			s.id, s.status, s.grading_status, s.total_score, s.objective_score, s.program_score, s.revision, s.submitted_at, s.updated_at, s.synced, s.sync_error
 			FROM students st
 			LEFT JOIN classes c ON c.id=st.class_id
 			LEFT JOIN rooms r ON r.id=st.room_id
 			LEFT JOIN submissions s ON s.exam_no=st.exam_no AND s.exam_id=?
-			WHERE 1=1` + where
+			WHERE 1=1`
 		args = append(args, examID)
+	}
+	if !includeSubmitted {
+		sqlStr += ` AND (s.id IS NULL OR s.status='draft')`
 	}
 	if q = strings.TrimSpace(q); q != "" {
 		sqlStr += ` AND (st.exam_no LIKE ? OR st.name LIKE ?)`
 		like := "%" + q + "%"
 		args = append(args, like, like)
 	}
-	sqlStr += ` ORDER BY st.exam_no LIMIT 5000`
+	if sessionCount > 0 {
+		sqlStr += ` ORDER BY st.exam_no, es.start_at, es.id`
+	} else {
+		sqlStr += ` ORDER BY st.exam_no`
+	}
+	sqlStr += ` LIMIT 20000`
 	rows, err := s.db.Query(sqlStr, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []SubmissionListItem{}
+
+	type studentCandidate struct {
+		it         SubmissionListItem
+		sessionID  string
+		subRank    int
+		startAt    string
+		endAt      string
+		sessStatus string
+	}
+	sessionRank := func(c *studentCandidate) int {
+		if c.sessStatus != "ended" && c.startAt <= nowUTC && c.endAt > nowUTC {
+			return 0 // 进行中
+		}
+		if c.sessStatus != "ended" && c.startAt > nowUTC {
+			return 1 // 未开始
+		}
+		return 2 // 已结束
+	}
+	better := func(a, b *studentCandidate) bool {
+		if a.subRank != b.subRank {
+			return a.subRank > b.subRank
+		}
+		ra, rb := sessionRank(a), sessionRank(b)
+		if ra != rb {
+			return ra < rb
+		}
+		ta, oka := parseTime(a.startAt)
+		tb, okb := parseTime(b.startAt)
+		if oka && okb && !ta.Equal(tb) {
+			if ra == 1 {
+				return ta.Before(tb) // 未开始的场次取最近一场
+			}
+			return ta.After(tb) // 已结束/进行中的场次取较新的
+		}
+		if a.sessionID != b.sessionID {
+			return a.sessionID > b.sessionID
+		}
+		return false
+	}
+
+	order := []string{}
+	byNo := map[string]*studentCandidate{}
 	for rows.Next() {
 		var it SubmissionListItem
+		var sessionID, sessionName, startAt, endAt, sessStatus string
 		var name, cls, room string
 		var id sql.NullInt64
 		var status, gs, subAt, updAt, syncErr sql.NullString
 		var total, obj, prog sql.NullFloat64
 		var rev, synced sql.NullInt64
-		if err := rows.Scan(&it.ExamNo, &name, &cls, &room, &id, &status, &gs, &total, &obj, &prog, &rev, &subAt, &updAt, &synced, &syncErr); err != nil {
+		if err := rows.Scan(&sessionID, &sessionName, &startAt, &endAt, &sessStatus,
+			&it.ExamNo, &name, &cls, &room,
+			&id, &status, &gs, &total, &obj, &prog, &rev, &subAt, &updAt, &synced, &syncErr); err != nil {
 			return nil, err
 		}
 		it.ExamID = examID
-		it.SessionID = sessID
+		it.SessionID = sessionID
+		it.SessionName = sessionName
 		it.Name, it.ClassName, it.RoomName = name, cls, room
 		it.ID = id.Int64
+		subRank := 1
 		if status.Valid && status.String != "" {
 			it.Status = status.String
 			it.GradingStatus = gs.String
@@ -226,6 +287,11 @@ func (s *Service) listExamStudents(examID, q string, includeSubmitted bool) ([]S
 			it.UpdatedAt = updAt.String
 			it.Synced = synced.Int64 == 1
 			it.SyncError = syncErr.String
+			if status.String == "submitted" {
+				subRank = 3
+			} else {
+				subRank = 2
+			}
 		} else {
 			it.GradingStatus = "none"
 			if online[it.ExamNo] {
@@ -234,9 +300,23 @@ func (s *Service) listExamStudents(examID, q string, includeSubmitted bool) ([]S
 				it.Status = "unsubmitted"
 			}
 		}
-		out = append(out, it)
+		cand := &studentCandidate{it: it, sessionID: sessionID, subRank: subRank, startAt: startAt, endAt: endAt, sessStatus: sessStatus}
+		prev, ok := byNo[it.ExamNo]
+		if !ok {
+			order = append(order, it.ExamNo)
+			byNo[it.ExamNo] = cand
+		} else if better(cand, prev) {
+			byNo[it.ExamNo] = cand
+		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]SubmissionListItem, 0, len(order))
+	for _, no := range order {
+		out = append(out, byNo[no].it)
+	}
+	return out, nil
 }
 
 func (s *Service) loadScores(subID int64) []ScoreRow {

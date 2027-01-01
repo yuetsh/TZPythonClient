@@ -20,7 +20,7 @@
             <tbody>
               <tr v-for="(e, idx) in exams" :key="e.id">
                 <td class="muted">{{ idx + 1 }}</td>
-                <td><strong>{{ e.title }}</strong>
+                <td class="wrap-cell"><strong>{{ e.title }}</strong>
                   <span v-if="e.source === 'center'" class="tag" style="margin-left: 6px">数据中心</span>
                   <div class="muted mono" style="font-size: 12px">{{ e.id }}</div>
                 </td>
@@ -64,7 +64,7 @@
               <tr v-for="(ss, idx) in sessions" :key="ss.id">
                 <td class="muted">{{ idx + 1 }}</td>
                 <td><strong>{{ ss.name }}</strong><div class="muted mono" style="font-size: 12px">{{ ss.id }}</div></td>
-                <td>{{ ss.exam_title }}</td>
+                <td class="wrap-cell">{{ ss.exam_title }}</td>
                 <td>{{ ss.student_count }} 人</td>
                 <td style="font-size: 12px">
                   <div>{{ fmtShort(ss.start_at) }}</div>

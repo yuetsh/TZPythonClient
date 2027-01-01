@@ -43,7 +43,11 @@
 .checkbox-row { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 14px; }
 .checkbox-row input { width: 16px; height: 16px; accent-color: var(--primary); }
 
-.table-wrap { overflow-x: auto; }
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.table-wrap table { width: 100%; }
+.table-wrap th, .table-wrap td { white-space: nowrap; }
+.table-wrap td.wrap-cell { white-space: normal; width: 220px; min-width: 180px; max-width: 340px; overflow-wrap: anywhere; word-break: break-word; }
+.table-wrap td.break { white-space: normal; word-break: break-all; width: 220px; min-width: 160px; max-width: 260px; }
 .actions { display: flex; gap: 6px; flex-wrap: wrap; }
 
 .modal-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, .5); z-index: 80; display: flex; align-items: flex-start; justify-content: center; padding: 40px 16px; overflow-y: auto; }
@@ -144,12 +148,8 @@ pre.out-block { background: #f8fafc; color: #1f2937; padding: 10px 12px; border-
   .toolbar > .n-button { flex: 1 1 auto; }
 
   .a-top .row { max-width: 100%; }
-  .table-wrap { -webkit-overflow-scrolling: touch; }
-  .table-wrap table { width: max-content; min-width: 100%; }
-  .table-wrap th, .table-wrap td { white-space: nowrap; }
   .panel > table td { overflow-wrap: anywhere; }
   .panel > table td:first-child { width: 96px !important; }
-  .table-wrap td.wrap-cell { white-space: normal; min-width: 180px; max-width: 280px; }
   .url-box { flex-wrap: wrap; font-size: 14px; }
   .url-box .mono { word-break: break-all; min-width: 0; }
   .pagination { flex-wrap: wrap; }

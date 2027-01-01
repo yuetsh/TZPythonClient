@@ -60,7 +60,7 @@
           <table>
             <thead>
               <tr>
-                <th style="width: 56px">序号</th><th>场次</th><th>试卷</th><th>考生</th><th>考试时间</th><th>状态</th><th>提交</th><th style="width: 280px">操作</th>
+                <th style="width: 56px">序号</th><th>场次</th><th>试卷</th><th>考生</th><th>考试时间</th><th>状态</th><th>提交</th><th style="width: 380px">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -79,7 +79,7 @@
                 </td>
                 <td>{{ ss.submitted_count }} / {{ ss.submission_count }}</td>
                 <td>
-                  <div class="actions">
+                  <div class="actions" style="flex-wrap: nowrap">
                     <n-button v-if="ss.status === 'scheduled'" size="small" @click="openSessionSettings(ss)">编辑场次</n-button>
                     <n-button v-if="ss.status === 'scheduled'" size="small" @click="openSessionStudents(ss)">考生名单</n-button>
                     <n-button v-if="ss.status === 'running'" size="small" @click="extendSession(ss)">延时</n-button>

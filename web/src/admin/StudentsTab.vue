@@ -25,11 +25,12 @@
         <table>
           <thead>
             <tr>
-              <th>学校</th><th>班级</th><th>姓名</th><th>准考证号</th><th>状态</th><th>更新时间</th><th style="width: 210px">操作</th>
+              <th style="width: 56px">序号</th><th>学校</th><th>班级</th><th>姓名</th><th>准考证号</th><th>状态</th><th>更新时间</th><th style="width: 210px">操作</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="s in students" :key="s.exam_no">
+            <tr v-for="(s, idx) in students" :key="s.exam_no">
+              <td class="muted">{{ idx + 1 }}</td>
               <td>{{ s.school || '-' }}</td>
               <td>{{ s.class_name || '-' }}</td>
               <td>{{ s.name }}</td>
@@ -51,7 +52,7 @@
                 </div>
               </td>
             </tr>
-            <tr v-if="students.length === 0"><td colspan="7" class="empty">{{ showDeleted ? '暂无已删除学生' : '暂无学生，请点击“从数据中心拉取”或“新增学生”' }}</td></tr>
+            <tr v-if="students.length === 0"><td colspan="8" class="empty">{{ showDeleted ? '暂无已删除学生' : '暂无学生，请点击“从数据中心拉取”或“新增学生”' }}</td></tr>
           </tbody>
         </table>
       </div>

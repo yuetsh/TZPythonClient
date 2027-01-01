@@ -61,9 +61,10 @@
       <h3>上报日志</h3>
       <div class="table-wrap" style="max-height: 300px; overflow-y: auto">
         <table>
-          <thead><tr><th>时间</th><th>类型</th><th>条数</th><th>结果</th><th>错误信息</th><th>批次</th></tr></thead>
+          <thead><tr><th style="width: 56px">序号</th><th>时间</th><th>类型</th><th>条数</th><th>结果</th><th>错误信息</th><th>批次</th></tr></thead>
           <tbody>
-            <tr v-for="l in logs" :key="l.id">
+            <tr v-for="(l, idx) in logs" :key="l.id">
+              <td class="muted">{{ idx + 1 }}</td>
               <td class="muted" style="font-size: 12px">{{ fmtDateTime(l.created_at) }}</td>
               <td>{{ l.kind }}</td>
               <td>{{ l.count }}</td>
@@ -71,7 +72,7 @@
               <td class="wrap-cell" style="color: var(--err); font-size: 13px; max-width: 360px; word-break: break-word">{{ l.error || '-' }}</td>
               <td class="mono muted" style="font-size: 11px">{{ l.payload_id }}</td>
             </tr>
-            <tr v-if="logs.length === 0"><td colspan="6" class="empty">暂无上报记录</td></tr>
+            <tr v-if="logs.length === 0"><td colspan="7" class="empty">暂无上报记录</td></tr>
           </tbody>
         </table>
       </div>

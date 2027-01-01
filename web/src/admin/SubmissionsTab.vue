@@ -16,11 +16,12 @@
         <table>
           <thead>
             <tr>
-              <th>准考证号</th><th>姓名</th><th>班级</th><th>状态</th><th>阅卷状态</th><th>总分</th><th>客观题</th><th>程序题</th><th>提交时间</th><th>上报</th><th>操作</th>
+              <th style="width: 56px">序号</th><th>准考证号</th><th>姓名</th><th>班级</th><th>状态</th><th>阅卷状态</th><th>总分</th><th>客观题</th><th>程序题</th><th>提交时间</th><th>上报</th><th>操作</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="s in list" :key="(s.id || 0) + '_' + s.exam_no">
+            <tr v-for="(s, idx) in list" :key="(s.id || 0) + '_' + s.exam_no">
+              <td class="muted">{{ idx + 1 }}</td>
               <td class="mono">{{ s.exam_no }}</td>
               <td>{{ s.name || '-' }}</td>
               <td>{{ s.class_name || '-' }}</td>
@@ -46,7 +47,7 @@
                 <span v-else class="muted">-</span>
               </td>
             </tr>
-            <tr v-if="list.length === 0"><td colspan="11" class="empty">暂无数据</td></tr>
+            <tr v-if="list.length === 0"><td colspan="12" class="empty">暂无数据</td></tr>
           </tbody>
         </table>
       </div>

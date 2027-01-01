@@ -86,9 +86,10 @@
       <h3>教师账号管理</h3>
       <div class="table-wrap" style="margin-bottom: 12px">
         <table>
-          <thead><tr><th>用户名</th><th>状态</th><th style="width: 200px">操作</th></tr></thead>
+          <thead><tr><th style="width: 56px">序号</th><th>用户名</th><th>状态</th><th style="width: 200px">操作</th></tr></thead>
           <tbody>
-            <tr v-for="a in admins" :key="a.username">
+            <tr v-for="(a, idx) in admins" :key="a.username">
+              <td class="muted">{{ idx + 1 }}</td>
               <td>
                 <strong>{{ a.username }}</strong>
                 <span v-if="me && a.username === me.username" class="badge ok" style="margin-left: 6px">当前登录</span>
@@ -101,7 +102,7 @@
                 </div>
               </td>
             </tr>
-            <tr v-if="admins.length === 0"><td colspan="3" class="empty">暂无账号</td></tr>
+            <tr v-if="admins.length === 0"><td colspan="4" class="empty">暂无账号</td></tr>
           </tbody>
         </table>
       </div>

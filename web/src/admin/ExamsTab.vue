@@ -16,11 +16,12 @@
           <table>
             <thead>
               <tr>
-                <th>标题</th><th>状态</th><th>场次</th><th>时长</th><th>题数</th><th>总分</th><th>提交</th><th>更新时间</th><th style="width: 300px">操作</th>
+                <th style="width: 56px">序号</th><th>标题</th><th>状态</th><th>场次</th><th>时长</th><th>题数</th><th>总分</th><th>提交</th><th>更新时间</th><th style="width: 300px">操作</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="e in exams" :key="e.id">
+              <tr v-for="(e, idx) in exams" :key="e.id">
+                <td class="muted">{{ idx + 1 }}</td>
                 <td><strong>{{ e.title }}</strong>
                   <span v-if="e.source === 'center'" class="tag" style="margin-left: 6px">数据中心</span>
                   <div class="muted mono" style="font-size: 12px">{{ e.id }}</div>
@@ -43,7 +44,7 @@
                   </div>
                 </td>
               </tr>
-              <tr v-if="exams.length === 0"><td colspan="9" class="empty">还没有试卷，点击右上角“新建试卷”开始出题</td></tr>
+              <tr v-if="exams.length === 0"><td colspan="10" class="empty">还没有试卷，点击右上角“新建试卷”开始出题</td></tr>
             </tbody>
           </table>
         </div>
@@ -59,11 +60,12 @@
           <table>
             <thead>
               <tr>
-                <th>场次</th><th>试卷</th><th>考生</th><th>考试时间</th><th>状态</th><th>提交</th><th style="width: 280px">操作</th>
+                <th style="width: 56px">序号</th><th>场次</th><th>试卷</th><th>考生</th><th>考试时间</th><th>状态</th><th>提交</th><th style="width: 280px">操作</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="ss in sessions" :key="ss.id">
+              <tr v-for="(ss, idx) in sessions" :key="ss.id">
+                <td class="muted">{{ idx + 1 }}</td>
                 <td><strong>{{ ss.name }}</strong><div class="muted mono" style="font-size: 12px">{{ ss.id }}</div></td>
                 <td>{{ ss.exam_title }}</td>
                 <td>{{ ss.student_count }} 人</td>
@@ -85,7 +87,7 @@
                   </div>
                 </td>
               </tr>
-              <tr v-if="sessions.length === 0"><td colspan="7" class="empty">还没有考试场次，请在试卷列表中点击“安排场次”</td></tr>
+              <tr v-if="sessions.length === 0"><td colspan="8" class="empty">还没有考试场次，请在试卷列表中点击“安排场次”</td></tr>
             </tbody>
           </table>
         </div>
@@ -275,9 +277,10 @@
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>标题</th><th>文件名</th><th>大小</th><th>更新时间</th><th style="width: 100px">操作</th></tr></thead>
+          <thead><tr><th style="width: 56px">序号</th><th>标题</th><th>文件名</th><th>大小</th><th>更新时间</th><th style="width: 100px">操作</th></tr></thead>
           <tbody>
-            <tr v-for="p in centerModal.papers" :key="p.id">
+            <tr v-for="(p, idx) in centerModal.papers" :key="p.id">
+              <td class="muted">{{ idx + 1 }}</td>
               <td><strong>{{ p.title }}</strong></td>
               <td class="muted break">{{ p.filename }}</td>
               <td class="muted" style="white-space: nowrap">{{ fmtSize(p.size) }}</td>
@@ -286,9 +289,9 @@
                 <n-button size="small" type="primary" :loading="centerModal.pullingId === p.id" :disabled="!!centerModal.pullingId" @click="pullCenterPaper(p)">拉取</n-button>
               </td>
             </tr>
-            <tr v-if="centerModal.loading"><td colspan="5" class="empty">正在拉取数据中心试卷列表…</td></tr>
-            <tr v-else-if="centerModal.netState === 'failed'"><td colspan="5" class="empty">连接数据中心失败，可点击“刷新”重试</td></tr>
-            <tr v-else-if="centerModal.papers.length === 0"><td colspan="5" class="empty">数据中心试卷库暂无试卷</td></tr>
+            <tr v-if="centerModal.loading"><td colspan="6" class="empty">正在拉取数据中心试卷列表…</td></tr>
+            <tr v-else-if="centerModal.netState === 'failed'"><td colspan="6" class="empty">连接数据中心失败，可点击“刷新”重试</td></tr>
+            <tr v-else-if="centerModal.papers.length === 0"><td colspan="6" class="empty">数据中心试卷库暂无试卷</td></tr>
           </tbody>
         </table>
       </div>

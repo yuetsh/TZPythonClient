@@ -327,7 +327,7 @@ func (s *Service) listStudentsWhere(q, school, classID, roomID, deletedCond stri
 		sqlStr += ` AND st.room_id=?`
 		args = append(args, roomID)
 	}
-	sqlStr += ` ORDER BY st.class_id, st.exam_no LIMIT 5000`
+	sqlStr += ` ORDER BY st.exam_no LIMIT 5000`
 	rows, err := s.db.Query(sqlStr, args...)
 	if err != nil {
 		return nil, err

@@ -260,7 +260,7 @@ const loginClassTiles = computed(() => {
     const cls = loginClassKey(s)
     counts.set(cls, (counts.get(cls) || 0) + 1)
   }
-  return Array.from(counts, ([name, count]) => ({ name, count }))
+  return Array.from(counts, ([name, count]) => ({ name, count })).sort((a, b) => a.name.localeCompare(b.name, 'zh'))
 })
 const selectedClassStudents = computed(() =>
   students.value.filter((s: any) => loginClassKey(s) === login.selectedClass),

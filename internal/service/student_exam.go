@@ -70,7 +70,7 @@ func (s *Service) StudentLoginOptions() []StudentLoginOption {
 	} else {
 		q += ` WHERE st.status='active' AND st.deleted_at=''`
 	}
-	q += ` ORDER BY COALESCE(c.name,''), st.name, st.exam_no`
+	q += ` ORDER BY st.exam_no`
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return []StudentLoginOption{}

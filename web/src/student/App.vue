@@ -820,7 +820,7 @@ onBeforeUnmount(() => {
 .q-no { width: 26px; height: 26px; border-radius: 50%; background: var(--primary); color: #fff; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
 .q-type { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #eef2ff; color: #4338ca; }
 .q-score { margin-left: auto; color: var(--muted); font-size: 13px; }
-.q-stem { word-break: break-word; margin-bottom: 12px; }
+.q-stem { word-break: break-word; margin-bottom: 12px; font-size: 17px; line-height: 1.75; }
 .q-stem p { margin: .4em 0; }
 .q-stem img { max-width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--line); }
 .q-stem pre { background: #f8fafc; padding: 10px; border-radius: 8px; overflow-x: auto; font-family: Consolas, "Courier New", monospace; line-height: 1.65; }
@@ -837,7 +837,7 @@ onBeforeUnmount(() => {
 
 .opts { display: flex; flex-direction: column; gap: 8px; }
 .opts.row { flex-direction: row; flex-wrap: wrap; }
-.opt { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; background: #fff; transition: border-color .15s, background .15s; }
+.opt { display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; background: #fff; font-size: 16px; line-height: 1.6; transition: border-color .15s, background .15s; }
 .opts.row .opt { flex: 1; min-width: 140px; }
 .opt:hover { border-color: #bfdbfe; background: #f8fbff; }
 .opt.active { border-color: var(--primary); background: #eff6ff; }
@@ -876,7 +876,7 @@ onBeforeUnmount(() => {
   .main { padding: 12px 10px 88px; }
   .q-card { padding: 14px 12px; border-radius: 10px; }
   .q-head { flex-wrap: wrap; }
-  .q-stem { font-size: 14px; }
+  .q-stem { font-size: 16px; }
   .q-stem table { display: block; overflow-x: auto; max-width: 100%; }
   .q-stem pre { max-width: 100%; }
   .opts.row .opt { min-width: 0; flex: 1 1 100%; }

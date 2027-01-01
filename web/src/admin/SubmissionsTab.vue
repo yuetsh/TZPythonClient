@@ -83,17 +83,26 @@
           该试卷来自数据中心，正确答案不在本机显示；客观题由考后从数据中心获取的答案自动判分。
         </n-alert>
 
-        <div v-for="(q, qi) in selected.paper?.questions || []" :key="q.id" class="q-review card" style="padding: 14px 16px; margin-bottom: 12px">
-          <div class="row" style="margin-bottom: 8px">
+        <div class="q-toolbar">
+          <span class="muted" style="font-size: 13px">共 {{ (selected.paper?.questions || []).length }} 题，点击题目可展开查看详情与阅卷</span>
+          <span style="flex: 1"></span>
+          <n-button size="tiny" @click="expandAllQuestions">展开全部</n-button>
+          <n-button size="tiny" @click="collapseAllQuestions">收起全部</n-button>
+        </div>
+        <div v-for="(q, qi) in selected.paper?.questions || []" :key="q.id" class="q-review card" :class="{ open: expandedQ.has(q.id) }">
+          <button type="button" class="q-review-head" :aria-expanded="expandedQ.has(q.id)" @click="toggleQuestion(q.id)">
+            <span class="q-chevron">{{ expandedQ.has(q.id) ? '▾' : '▸' }}</span>
             <span class="q-no-sm">{{ qi + 1 }}</span>
             <span class="tag">{{ typeLabel(q.type) }}</span>
             <span class="muted">第 {{ q.id }} 题｜满分 {{ q.score }} 分</span>
+            <span v-if="q.type !== 'program' && !selected.answers_hidden && objVerdictText(q)" class="verdict" :class="objVerdictClass(q)">{{ objVerdictText(q) }}</span>
             <span style="flex: 1"></span>
             <template v-if="scoreOf(q.id)">
               <span class="badge" :class="scoreBadge(scoreOf(q.id))">{{ scoreStatusLabel(scoreOf(q.id)) }}</span>
               <strong style="font-size: 16px">{{ scoreOf(q.id).score === null || scoreOf(q.id).score === undefined ? '—' : scoreOf(q.id).score }} / {{ scoreOf(q.id).max_score }}</strong>
             </template>
-          </div>
+          </button>
+          <div v-if="expandedQ.has(q.id)" class="q-review-body">
           <div class="qstem-view" v-html="highlightStemHtml(q.stem)"></div>
 
           <!-- 客观题作答 -->
@@ -174,6 +183,7 @@
               <div v-if="scoreOf(q.id).status === 'graded' && scoreOf(q.id).source === 'human' && scoreOf(q.id).comment" class="muted" style="font-size: 12px; margin-top: 4px">人工评语：{{ scoreOf(q.id).comment }}</div>
             </div>
           </template>
+          </div>
         </div>
       </div>
     </div>
@@ -236,6 +246,18 @@ const selected = ref<any>(null)
 const grading = ref('')
 const gradeInputs = reactive<Record<string, { score: any; comment: string }>>({})
 const dirty = reactive(new Set<string>())
+const expandedQ = reactive(new Set<string>())
+
+function toggleQuestion(qid: string) {
+  if (expandedQ.has(qid)) expandedQ.delete(qid)
+  else expandedQ.add(qid)
+}
+function expandAllQuestions() {
+  for (const q of selected.value?.paper?.questions || []) expandedQ.add(q.id)
+}
+function collapseAllQuestions() {
+  expandedQ.clear()
+}
 let listTimer: any = null
 let detailTimer: any = null
 
@@ -465,6 +487,7 @@ async function openDetail(row: any) {
   try {
     for (const k of Object.keys(gradeInputs)) delete gradeInputs[k]
     dirty.clear()
+    expandedQ.clear()
     const d = await adminApi<any>('GET', `/api/admin/submissions/${row.id}`)
     applyDetail(d)
   } catch (e: any) {
@@ -475,6 +498,7 @@ async function openDetail(row: any) {
 function closeDetail() {
   clearTimeout(detailTimer)
   selected.value = null
+  expandedQ.clear()
   loadList()
 }
 
@@ -579,6 +603,13 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.q-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.q-review { padding: 0; margin-bottom: 10px; overflow: hidden; }
+.q-review-head { appearance: none; width: 100%; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px 14px; border: none; background: transparent; font-family: inherit; font-size: 14px; color: var(--text); text-align: left; cursor: pointer; }
+.q-review-head:hover { background: #f8fafc; }
+.q-review.open .q-review-head { background: #f8fafc; }
+.q-chevron { width: 14px; color: var(--muted); font-size: 14px; flex: none; }
+.q-review-body { padding: 12px 16px 14px; border-top: 1px solid var(--line); }
 .q-no-sm { width: 22px; height: 22px; border-radius: 50%; background: var(--primary); color: #fff; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .answer-box { background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
 .answer-box.ans-ok { background: #f0fdf4; border-color: #86efac; }

@@ -4,7 +4,7 @@
 
     <div class="panel">
       <div class="panel-title-row">
-        <h3>考生名单 <span class="muted" style="font-weight: 400; font-size: 13px">共 {{ students.length }} 人</span></h3>
+        <h3>学生名单 <span class="muted" style="font-weight: 400; font-size: 13px">共 {{ students.length }} 人</span></h3>
         <div class="actions">
           <n-button size="small" type="primary" @click="openAdd">新增学生</n-button>
           <n-button size="small" @click="openCenterModal">从数据中心拉取</n-button>
@@ -68,7 +68,7 @@
       <n-alert v-if="centerModal.error" type="error" :bordered="false" style="margin-bottom: 12px">{{ centerModal.error }}</n-alert>
 
       <div class="muted" style="font-size: 13px; line-height: 1.8; margin-bottom: 10px">
-        先勾选本机房参加考试的班级（可多选，一个机房有多个班级时可同时勾选），获取考生名单后取消勾选请假不在的学生，再选择本机房参加考试的任课老师；确认后导入本机考生名单并统一归入本机机房（不绑定具体考试场次，场次考生请在「试卷与考试 → 安排场次」中勾选）。
+        先勾选本机房参加考试的班级（可多选，一个机房有多个班级时可同时勾选），获取学生名单后取消勾选请假不在的学生，再选择本机房参加考试的任课老师；确认后导入本机学生名单并统一归入本机机房（不绑定具体考试场次，场次考生请在「试卷与考试 → 安排场次」中勾选）。
       </div>
       <div class="form-row">
         <label>选择班级</label>
@@ -122,7 +122,7 @@
         </n-checkbox-group>
       </div>
       <div class="muted" style="font-size: 12px; margin-top: 8px">
-        确认后学生按所选班级、任课老师归入「教师」班级，并统一归入本机房；未填写准考证号的任课老师会自动生成考号，可在考生名单中查看。
+        确认后学生按所选班级、任课老师归入「教师」班级，并统一归入本机房；未填写准考证号的任课老师会自动生成考号，可在学生名单中查看。
       </div>
 
       <div class="row" style="margin-top: 12px; align-items: center">
@@ -136,7 +136,7 @@
           :disabled="centerModal.loading || centerModal.confirming || !centerHasSelection"
           @click="confirmCenterSelection"
         >
-          {{ centerModal.confirming ? '确认中…' : `确认导入考生名单（${centerSelectedTotal} 人）` }}
+          {{ centerModal.confirming ? '确认中…' : `确认导入学生名单（${centerSelectedTotal} 人）` }}
         </n-button>
         <span style="flex: 1"></span>
         <n-button :disabled="centerModal.confirming" @click="centerModal.show = false">关闭</n-button>
@@ -145,7 +145,7 @@
 
     <n-modal v-model:show="showClearStudents" preset="card" title="清空学生数据" style="max-width: 520px; width: calc(100% - 32px)">
       <n-alert type="error" :bordered="false" style="margin-bottom: 12px">
-        此操作不可恢复！将清空全部考生名单、班级、机房及学生会话；试卷、提交成绩、上传图片、上报日志与配置会保留。
+        此操作不可恢复！将清空全部学生名单、班级、机房及学生会话；试卷、提交成绩、上传图片、上报日志与配置会保留。
       </n-alert>
       <div class="form-hint" style="margin-bottom: 8px">请输入「清空学生数据」以确认：</div>
       <n-input v-model:value="clearStudentsConfirm" placeholder="清空学生数据" autocomplete="off" />
@@ -451,9 +451,9 @@ async function confirmCenterSelection() {
     })
     centerModal.show = false
     await loadAll()
-    fb.ok(`已导入考生名单：学生 ${students.length} 人、任课老师 ${teachers.length} 人，成功导入 ${res.imported} 人`)
+    fb.ok(`已导入学生名单：学生 ${students.length} 人、任课老师 ${teachers.length} 人，成功导入 ${res.imported} 人`)
   } catch (e: any) {
-    centerModal.error = '导入考生名单失败：' + (e.message || '未知错误')
+    centerModal.error = '导入学生名单失败：' + (e.message || '未知错误')
   } finally {
     centerModal.confirming = false
   }

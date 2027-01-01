@@ -1064,11 +1064,8 @@ async function openSessionModal(exam: any) {
   sessionModal.startDate = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime()
   sessionModal.startTime = `${String(nowDate.getHours()).padStart(2, '0')}:${String(nowDate.getMinutes()).padStart(2, '0')}`
   await loadSubmittedExamNos(exam.id)
-  // 默认选中当前学校范围内、本试卷尚未提交过的启用学生，可按需取消请假/不参加的学生
-  const submitted = submittedExamNoSet.value
-  sessionModal.student_exam_nos = filteredSessionStudents.value
-    .filter((st) => st.status === 'active' && !submitted.has(st.exam_no))
-    .map((st) => st.exam_no)
+  // 默认不选中任何考生，由教师手动勾选或点击“全选当前筛选未提交”
+  sessionModal.student_exam_nos = []
   sessionModal.show = true
 }
 

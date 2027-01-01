@@ -53,3 +53,105 @@ func TestListSubmissionsAcrossMultipleSessions(t *testing.T) {
 		t.Fatalf("unsubmitted view should include both sessions, got %+v", list)
 	}
 }
+
+func TestListExamStudentsMultiSessionDedupe(t *testing.T) {
+	svc, roomID := newSessionTestService(t)
+	exam := newTestExam(t, svc, "补考试卷")
+	now := time.Now().UTC()
+
+	// 第一场已结束，S001 已提交
+	s1, err := svc.CreateExamSession(SessionInput{
+		ExamID: exam.ID, RoomID: roomID("303"), Name: "第一场",
+		StartAt: fmtTime(now.Add(-90 * time.Minute)), EndAt: fmtTime(now.Add(-30 * time.Minute)),
+		StudentExamNos: []string{"S001"},
+	}, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := nowStr()
+	if _, err := svc.db.Exec(`INSERT INTO submissions(session_id, exam_id, exam_no, answers_json, status, grading_status, revision, client_uuid, started_at, submitted_at, ip, ua, synced, created_at, updated_at)
+		VALUES(?,?,?,'{}','submitted','graded',1,'cu1',?,?,'','',0,?,?)`, s1.ID, exam.ID, "S001", ts, ts, ts, ts); err != nil {
+		t.Fatal(err)
+	}
+
+	all, err := svc.ListSubmissions(exam.ID, "all", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 1 || all[0].Status != "submitted" || all[0].SessionID != s1.ID {
+		t.Fatalf("expected S001 submitted in first session, got %+v", all)
+	}
+	unsub, err := svc.ListSubmissions(exam.ID, "unsubmitted", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unsub) != 0 {
+		t.Fatalf("submitted student should not appear in unsubmitted view, got %+v", unsub)
+	}
+
+	// 新增补考场次（未开始）：S001 补考、S002 正常
+	s2, err := svc.CreateExamSession(SessionInput{
+		ExamID: exam.ID, RoomID: roomID("303"), Name: "补考",
+		StartAt: fmtTime(now.Add(40 * time.Minute)), EndAt: fmtTime(now.Add(100 * time.Minute)),
+		StudentExamNos: []string{"S001", "S002"},
+	}, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err = svc.ListSubmissions(exam.ID, "all", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 2 {
+		t.Fatalf("all view should list both students once, got %+v", all)
+	}
+	for _, it := range all {
+		if it.SessionID != s2.ID || it.SessionName != "补考" {
+			t.Fatalf("expected current (upcoming makeup) session for %s, got %+v", it.ExamNo, it)
+		}
+	}
+	unsub, err = svc.ListSubmissions(exam.ID, "unsubmitted", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unsub) != 2 {
+		t.Fatalf("makeup session students should appear as unsubmitted, got %+v", unsub)
+	}
+
+	// 选择「全部考试」时名单视图应返回空列表
+	if list, err := svc.ListSubmissions("", "all", ""); err != nil || len(list) != 0 {
+		t.Fatalf("all exams roster view should be empty, got %+v err=%v", list, err)
+	}
+}
+
+func TestListExamStudentsOnlineScopedToExam(t *testing.T) {
+	svc, roomID := newSessionTestService(t)
+	now := time.Now().UTC()
+
+	otherExam := newTestExam(t, svc, "另一场考试")
+	if _, err := svc.CreateExamSession(SessionInput{
+		ExamID: otherExam.ID, RoomID: roomID("303"), Name: "进行中",
+		StartAt: fmtTime(now.Add(-1 * time.Minute)), EndAt: fmtTime(now.Add(30 * time.Minute)),
+		StudentExamNos: []string{"S003"},
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	targetExam := newTestExam(t, svc, "待考考试")
+	if _, err := svc.CreateExamSession(SessionInput{
+		ExamID: targetExam.ID, RoomID: roomID("303"), Name: "未开始",
+		StartAt: fmtTime(now.Add(40 * time.Minute)), EndAt: fmtTime(now.Add(100 * time.Minute)),
+		StudentExamNos: []string{"S003"},
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StudentLogin("S003", "王五", "10.0.0.9"); err != nil {
+		t.Fatal(err)
+	}
+	list, err := svc.ListSubmissions(targetExam.ID, "all", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Status != "unsubmitted" {
+		t.Fatalf("student logged in for another exam should not be marked online, got %+v", list)
+	}
+}

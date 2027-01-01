@@ -16,7 +16,7 @@
         <table>
           <thead>
             <tr>
-              <th style="width: 56px">序号</th><th>准考证号</th><th>姓名</th><th>班级</th><th>状态</th><th>阅卷状态</th><th>总分</th><th>客观题</th><th>程序题</th><th>提交时间</th><th>上报</th><th>操作</th>
+              <th style="width: 56px">序号</th><th>准考证号</th><th>姓名</th><th>班级</th><th>场次</th><th>状态</th><th>阅卷状态</th><th>总分</th><th>客观题</th><th>程序题</th><th>提交时间</th><th>上报</th><th>操作</th>
             </tr>
           </thead>
           <tbody>
@@ -25,6 +25,7 @@
               <td class="mono">{{ s.exam_no }}</td>
               <td>{{ s.name || '-' }}</td>
               <td>{{ s.class_name || '-' }}</td>
+              <td>{{ s.session_name || '-' }}</td>
               <td>
                 <span class="badge" :class="studentStatusClass(s.status)">{{ studentStatusText(s.status) }}</span>
               </td>
@@ -47,7 +48,7 @@
                 <span v-else class="muted">-</span>
               </td>
             </tr>
-            <tr v-if="list.length === 0"><td colspan="12" class="empty">{{ emptyText }}</td></tr>
+            <tr v-if="list.length === 0"><td colspan="13" class="empty">{{ emptyText }}</td></tr>
           </tbody>
         </table>
       </div>
@@ -209,7 +210,7 @@ const statusFilter = ref('all')
 const q = ref('')
 const list = ref<any[]>([])
 const emptyText = computed(() => {
-  if (!examId.value) return '请选择考试'
+  if (!examId.value && (statusFilter.value === 'all' || statusFilter.value === 'unsubmitted')) return '请选择考试'
   if (statusFilter.value === 'all') return '所选考试暂无考生名单'
   if (!statusFilter.value) return '暂无已提交记录，可在状态下拉选择“全部考生”或“未提交学生”'
   if (statusFilter.value === 'unsubmitted') return '所选考试暂无未提交学生'

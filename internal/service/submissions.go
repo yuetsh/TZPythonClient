@@ -144,27 +144,36 @@ func scanSubmissionItem(sc interface{ Scan(...any) error }) (SubmissionListItem,
 // includeSubmitted=false 用于未提交学生筛选；includeSubmitted=true 用于「全部考生」。
 // 状态值：submitted（已提交）、draft（作答中/有草稿）、online（已登录未作答）、unsubmitted（未登录未作答）。
 // 同一试卷可能安排了多个场次（不同机房/时间段），这里汇总该考试所有场次的考生名单；
-// 同一考生出现在多个场次时只保留一条：已有提交记录优先，其次进行中的场次、最近的未开始场次、最近结束的场次。
+// 同一考生出现在多个场次时只保留一条，优先级与「学生当前场次」一致：
+// 进行中的场次 > 最近的未开始场次 > 最近结束的场次；同一优先级下优先已提交/有作答记录。
 func (s *Service) listExamStudents(examID, q string, includeSubmitted bool) ([]SubmissionListItem, error) {
 	if examID == "" {
-		if cur := s.CurrentExam(); cur != nil {
-			examID = cur.ID
-		}
-	}
-	if examID == "" {
+		// 名单视图需要指定具体考试；选择「全部考试」时由前端提示选择考试
 		return []SubmissionListItem{}, nil
 	}
-	// 当前处于登录态的学生（sessions 表 kind=student，subject 为考号）
+	// 当前处于登录态的学生（sessions 表 kind=student，subject 为考号）。
+	// 只统计其当前场次属于本考试的学生，避免把登录了其他考试的学生算作本考试在线。
 	online := map[string]bool{}
-	nowUTC := fmtTime(time.Now().UTC())
+	now := time.Now().UTC()
+	nowUTC := fmtTime(now)
+	var onlineNos []string
 	if srows, qerr := s.db.Query(`SELECT subject FROM sessions WHERE kind='student' AND expires_at > ?`, nowUTC); qerr == nil {
 		for srows.Next() {
 			var no string
 			if srows.Scan(&no) == nil {
-				online[no] = true
+				onlineNos = append(onlineNos, no)
 			}
 		}
 		srows.Close()
+	}
+	if len(onlineNos) > 0 {
+		s.mu.Lock()
+		for _, no := range onlineNos {
+			if sess, state := s.findStudentSessionLocked(no, now); sess != nil && state != "no_exam" && sess.ExamID == examID {
+				online[no] = true
+			}
+		}
+		s.mu.Unlock()
 	}
 
 	var sessionCount int
@@ -197,9 +206,6 @@ func (s *Service) listExamStudents(examID, q string, includeSubmitted bool) ([]S
 			LEFT JOIN submissions s ON s.exam_no=st.exam_no AND s.exam_id=?
 			WHERE 1=1`
 		args = append(args, examID)
-	}
-	if !includeSubmitted {
-		sqlStr += ` AND (s.id IS NULL OR s.status='draft')`
 	}
 	if q = strings.TrimSpace(q); q != "" {
 		sqlStr += ` AND (st.exam_no LIKE ? OR st.name LIKE ?)`
@@ -236,12 +242,17 @@ func (s *Service) listExamStudents(examID, q string, includeSubmitted bool) ([]S
 		return 2 // 已结束
 	}
 	better := func(a, b *studentCandidate) bool {
-		if a.subRank != b.subRank {
-			return a.subRank > b.subRank
-		}
 		ra, rb := sessionRank(a), sessionRank(b)
 		if ra != rb {
 			return ra < rb
+		}
+		if ra == 2 {
+			// 已结束的场次取最近结束的一场
+			ea, okea := parseTime(a.endAt)
+			eb, okeb := parseTime(b.endAt)
+			if okea && okeb && !ea.Equal(eb) {
+				return ea.After(eb)
+			}
 		}
 		ta, oka := parseTime(a.startAt)
 		tb, okb := parseTime(b.startAt)
@@ -249,7 +260,10 @@ func (s *Service) listExamStudents(examID, q string, includeSubmitted bool) ([]S
 			if ra == 1 {
 				return ta.Before(tb) // 未开始的场次取最近一场
 			}
-			return ta.After(tb) // 已结束/进行中的场次取较新的
+			return ta.After(tb)
+		}
+		if a.subRank != b.subRank {
+			return a.subRank > b.subRank
 		}
 		if a.sessionID != b.sessionID {
 			return a.sessionID > b.sessionID
@@ -314,7 +328,11 @@ func (s *Service) listExamStudents(examID, q string, includeSubmitted bool) ([]S
 	}
 	out := make([]SubmissionListItem, 0, len(order))
 	for _, no := range order {
-		out = append(out, byNo[no].it)
+		c := byNo[no]
+		if !includeSubmitted && c.subRank == 3 {
+			continue
+		}
+		out = append(out, c.it)
 	}
 	return out, nil
 }

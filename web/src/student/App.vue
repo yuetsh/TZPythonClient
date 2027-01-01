@@ -792,26 +792,26 @@ onBeforeUnmount(() => {
 
 .answer-sheet { position: sticky; top: 74px; padding: 14px; max-height: calc(100vh - 160px); overflow-y: auto; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
-.sheet-head strong { font-size: 14px; }
-.sheet-close { display: none; appearance: none; border: none; background: transparent; font-size: 22px; line-height: 1; color: var(--muted); cursor: pointer; padding: 0 2px; }
-.sheet-progress { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
-.sheet-progress b { color: var(--primary); font-size: 14px; }
+.sheet-head strong { font-size: 16px; }
+.sheet-close { display: none; appearance: none; border: none; background: transparent; font-size: 26px; line-height: 1; color: var(--muted); cursor: pointer; padding: 0 2px; }
+.sheet-progress { font-size: 14px; color: var(--muted); margin-bottom: 10px; }
+.sheet-progress b { color: var(--primary); font-size: 16px; }
 .sheet-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .sheet-group + .sheet-group { margin-top: 10px; }
-.sheet-group-title { font-size: 12px; font-weight: 600; color: #475569; margin-bottom: 6px; }
+.sheet-group-title { font-size: 14px; font-weight: 600; color: #475569; margin-bottom: 6px; }
 .sheet-group-title span { font-weight: 400; color: var(--muted); }
-.sheet-item { appearance: none; height: 34px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: #475569; font-size: 13px; font-weight: 600; cursor: pointer; font-family: inherit; transition: border-color .15s, background .15s, color .15s; }
+.sheet-item { appearance: none; height: 40px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: #475569; font-size: 15px; font-weight: 600; cursor: pointer; font-family: inherit; transition: border-color .15s, background .15s, color .15s; }
 .sheet-item:hover { border-color: var(--primary); color: var(--primary); }
 .sheet-item.done { background: #dcfce7; border-color: #86efac; color: #166534; }
 .sheet-item.current { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(37, 99, 235, .22); color: var(--primary); }
 .sheet-item.done.current { color: #166534; }
-.sheet-legend { display: flex; gap: 12px; margin-top: 12px; font-size: 12px; color: var(--muted); }
+.sheet-legend { display: flex; gap: 12px; margin-top: 12px; font-size: 13px; color: var(--muted); }
 .sheet-legend span { display: inline-flex; align-items: center; gap: 4px; }
-.lg { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--line); background: #fff; }
+.lg { display: inline-block; width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--line); background: #fff; }
 .lg.done { background: #dcfce7; border-color: #86efac; }
 
 .sheet-mask { display: none; }
-.sheet-toggle { display: none; align-items: center; border: 1px solid var(--line); background: #fff; color: var(--text); border-radius: 8px; padding: 8px 12px; cursor: pointer; font-size: 13px; white-space: nowrap; }
+.sheet-toggle { display: none; align-items: center; border: 1px solid var(--line); background: #fff; color: var(--text); border-radius: 8px; padding: 8px 12px; cursor: pointer; font-size: 14px; white-space: nowrap; }
 .sheet-toggle:hover { border-color: var(--primary); color: var(--primary); }
 
 .q-card { padding: 18px 20px; margin-bottom: 14px; scroll-margin-top: 76px; transition: box-shadow .15s; }

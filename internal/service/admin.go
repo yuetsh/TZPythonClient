@@ -78,24 +78,24 @@ func (s *Service) RecoverAdmin(password string) (token string, err error) {
 		return "", err
 	}
 	s.mu.Lock()
-	var n int
-	if err = s.db.QueryRow(`SELECT COUNT(*) FROM admins WHERE username=?`, DefaultAdminUser).Scan(&n); err == nil {
-		if n > 0 {
-			_, err = s.db.Exec(`UPDATE admins SET password_hash=?, must_change=0 WHERE username=?`, hash, DefaultAdminUser)
-		} else {
-			_, err = s.db.Exec(`INSERT INTO admins(username, password_hash, must_change) VALUES(?,?,0)`, DefaultAdminUser, hash)
-		}
-		if err == nil {
-			_, _ = s.db.Exec(`DELETE FROM sessions WHERE kind='admin' AND subject=?`, DefaultAdminUser)
-		}
+	var dbUser string
+	qerr := s.db.QueryRow(`SELECT username FROM admins WHERE username=? COLLATE NOCASE LIMIT 1`, DefaultAdminUser).Scan(&dbUser)
+	if qerr == nil {
+		_, err = s.db.Exec(`UPDATE admins SET password_hash=?, must_change=0 WHERE username=?`, hash, dbUser)
+	} else {
+		dbUser = DefaultAdminUser
+		_, err = s.db.Exec(`INSERT INTO admins(username, password_hash, must_change) VALUES(?,?,0)`, DefaultAdminUser, hash)
+	}
+	if err == nil {
+		_, _ = s.db.Exec(`DELETE FROM sessions WHERE kind='admin' AND subject=? COLLATE NOCASE`, dbUser)
 	}
 	s.mu.Unlock()
 	if err != nil {
 		return "", err
 	}
 	_ = os.Remove(filepath.Join(s.dataDir, "initial_admin_password.txt"))
-	s.Audit(DefaultAdminUser, "admin_recover_local", "")
-	token, err = s.CreateSession("admin", DefaultAdminUser, "", 12*time.Hour)
+	s.Audit(dbUser, "admin_recover_local", "")
+	token, err = s.CreateSession("admin", dbUser, "", 12*time.Hour)
 	if err != nil {
 		return "", err
 	}
@@ -104,29 +104,29 @@ func (s *Service) RecoverAdmin(password string) (token string, err error) {
 
 func (s *Service) AdminLogin(username, password, ip string) (token string, mustChange bool, err error) {
 	username = strings.TrimSpace(username)
-	key := "au:" + username
+	key := "au:" + strings.ToLower(username)
 	if s.isLocked(key) {
 		return "", false, errors.New("尝试次数过多，请 5 分钟后再试")
 	}
-	var hash string
+	var dbUser, hash string
 	var must int
-	err = s.db.QueryRow(`SELECT password_hash, must_change FROM admins WHERE username=?`, username).Scan(&hash, &must)
+	err = s.db.QueryRow(`SELECT username, password_hash, must_change FROM admins WHERE username=? COLLATE NOCASE`, username).Scan(&dbUser, &hash, &must)
 	if err != nil || !auth.CheckPassword(hash, password) {
 		s.recordFail(key)
 		return "", false, errors.New("用户名或密码错误")
 	}
 	s.clearFails(key)
-	token, err = s.CreateSession("admin", username, "", 12*time.Hour)
+	token, err = s.CreateSession("admin", dbUser, "", 12*time.Hour)
 	if err != nil {
 		return "", false, err
 	}
-	s.Audit(username, "admin_login", "ip="+ip)
+	s.Audit(dbUser, "admin_login", "ip="+ip)
 	return token, must == 1, nil
 }
 
 func (s *Service) GetAdmin(username string) (mustChange bool, ok bool) {
 	var must int
-	if err := s.db.QueryRow(`SELECT must_change FROM admins WHERE username=?`, username).Scan(&must); err != nil {
+	if err := s.db.QueryRow(`SELECT must_change FROM admins WHERE username=? COLLATE NOCASE`, username).Scan(&must); err != nil {
 		return false, false
 	}
 	return must == 1, true
@@ -136,8 +136,8 @@ func (s *Service) ChangeAdminPassword(username, oldPw, newPw string) error {
 	if len(newPw) < 6 {
 		return errors.New("新密码至少 6 位")
 	}
-	var hash string
-	if err := s.db.QueryRow(`SELECT password_hash FROM admins WHERE username=?`, username).Scan(&hash); err != nil {
+	var dbUser, hash string
+	if err := s.db.QueryRow(`SELECT username, password_hash FROM admins WHERE username=? COLLATE NOCASE`, username).Scan(&dbUser, &hash); err != nil {
 		return errNotFound
 	}
 	if !auth.CheckPassword(hash, oldPw) {
@@ -147,26 +147,26 @@ func (s *Service) ChangeAdminPassword(username, oldPw, newPw string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(`UPDATE admins SET password_hash=?, must_change=0 WHERE username=?`, nh, username); err != nil {
+	if _, err := s.db.Exec(`UPDATE admins SET password_hash=?, must_change=0 WHERE username=?`, nh, dbUser); err != nil {
 		return err
 	}
 	_ = os.Remove(filepath.Join(s.dataDir, "initial_admin_password.txt"))
-	s.Audit(username, "admin_change_password", "")
+	s.Audit(dbUser, "admin_change_password", "")
 	return nil
 }
 
 // ResetAdminPassword 重置默认管理员 admin 的密码并返回新的随机密码（忘记密码时由教师机命令行触发）。
 // 其他教师账号不受影响。
 func (s *Service) ResetAdminPassword() (string, error) {
-	pw := auth.RandomPassword(10)
+	pw := auth.RandomTeacherPassword()
 	hash, err := auth.HashPassword(pw)
 	if err != nil {
 		return "", err
 	}
-	_, _ = s.db.Exec(`DELETE FROM admins WHERE username=?`, DefaultAdminUser)
+	_, _ = s.db.Exec(`DELETE FROM admins WHERE username=? COLLATE NOCASE`, DefaultAdminUser)
 	if _, err := s.db.Exec(`INSERT INTO admins(username, password_hash, must_change) VALUES(?,?,1)`, DefaultAdminUser, hash); err != nil {
 		return "", err
 	}
-	_, _ = s.db.Exec(`DELETE FROM sessions WHERE kind='admin' AND subject=?`, DefaultAdminUser)
+	_, _ = s.db.Exec(`DELETE FROM sessions WHERE kind='admin' AND subject=? COLLATE NOCASE`, DefaultAdminUser)
 	return pw, nil
 }

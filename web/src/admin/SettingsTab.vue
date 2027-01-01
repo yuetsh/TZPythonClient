@@ -492,10 +492,10 @@ async function resetAdminPw(username: string) {
     title: `重置账号 ${username} 的密码`,
     content: () =>
       h('div', { style: 'margin-top: 12px' }, [
-        h('div', { style: 'margin-bottom: 8px; color: #6b7280; font-size: 13px' }, '留空则自动生成随机密码'),
+        h('div', { style: 'margin-bottom: 8px; color: #6b7280; font-size: 13px' }, '留空则自动生成 TA+4位数字密码（不区分大小写）'),
         h(NInput, {
           value: input.value,
-          placeholder: '新密码（留空自动生成）',
+          placeholder: '新密码（留空自动生成 TA+4位数字密码）',
           'onUpdate:value': (v: string) => {
             input.value = v
           },

@@ -4,15 +4,22 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"math/big"
+	"strings"
 
 	"golang.org/x/crypto/bcrypt"
 )
 
 const passwordCost = 10
 
+// normalizePassword 将密码统一为小写，实现密码不区分大小写。
+func normalizePassword(pw string) string {
+	return strings.ToLower(pw)
+}
+
 func HashPassword(pw string) (string, error) {
-	b, err := bcrypt.GenerateFromPassword([]byte(pw), passwordCost)
+	b, err := bcrypt.GenerateFromPassword([]byte(normalizePassword(pw)), passwordCost)
 	if err != nil {
 		return "", err
 	}
@@ -20,6 +27,10 @@ func HashPassword(pw string) (string, error) {
 }
 
 func CheckPassword(hash, pw string) bool {
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(normalizePassword(pw))) == nil {
+		return true
+	}
+	// 兼容历史按原始大小写保存的密码哈希。
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(pw)) == nil
 }
 
@@ -63,4 +74,14 @@ func RandomPassword(n int) string {
 		out[i] = passwordAlphabet[v.Int64()]
 	}
 	return string(out)
+}
+
+// RandomTeacherPassword 生成任课老师默认密码：TA + 4 位数字。
+func RandomTeacherPassword() string {
+	max := big.NewInt(9000)
+	v, err := rand.Int(rand.Reader, max)
+	if err != nil {
+		panic(err)
+	}
+	return fmt.Sprintf("TA%04d", v.Int64()+1000)
 }

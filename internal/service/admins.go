@@ -70,10 +70,10 @@ func (s *Service) CreateAdmins(accounts []AdminAccountInput, actor string) (crea
 			continue
 		}
 		if pw == "" {
-			pw = auth.RandomPassword(10)
+			pw = auth.RandomTeacherPassword()
 		}
 		var n int
-		if e := s.db.QueryRow(`SELECT COUNT(*) FROM admins WHERE username=?`, u).Scan(&n); e != nil {
+		if e := s.db.QueryRow(`SELECT COUNT(*) FROM admins WHERE username=? COLLATE NOCASE`, u).Scan(&n); e != nil {
 			errs = append(errs, fmt.Sprintf("第 %d 行（%s）：查询失败", i+1, u))
 			continue
 		}
@@ -105,14 +105,11 @@ func (s *Service) DeleteAdmin(actor, username string) error {
 	if username == "" {
 		return errors.New("用户名不能为空")
 	}
-	if username == actor {
+	if strings.EqualFold(username, actor) {
 		return errors.New("不能删除当前登录的账号")
 	}
-	var n int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM admins WHERE username=?`, username).Scan(&n); err != nil {
-		return err
-	}
-	if n == 0 {
+	var dbUser string
+	if err := s.db.QueryRow(`SELECT username FROM admins WHERE username=? COLLATE NOCASE`, username).Scan(&dbUser); err != nil {
 		return errors.New("账号不存在")
 	}
 	var total int
@@ -122,11 +119,11 @@ func (s *Service) DeleteAdmin(actor, username string) error {
 	if total <= 1 {
 		return errors.New("至少保留一个管理员账号")
 	}
-	if _, err := s.db.Exec(`DELETE FROM admins WHERE username=?`, username); err != nil {
+	if _, err := s.db.Exec(`DELETE FROM admins WHERE username=?`, dbUser); err != nil {
 		return err
 	}
-	_, _ = s.db.Exec(`DELETE FROM sessions WHERE kind='admin' AND subject=?`, username)
-	s.Audit(actor, "admin_delete", username)
+	_, _ = s.db.Exec(`DELETE FROM sessions WHERE kind='admin' AND subject=? COLLATE NOCASE`, dbUser)
+	s.Audit(actor, "admin_delete", dbUser)
 	return nil
 }
 
@@ -136,19 +133,16 @@ func (s *Service) ResetAdminAccountPassword(actor, username, password string) (s
 	if username == "" {
 		return "", errors.New("用户名不能为空")
 	}
-	if username == actor {
+	if strings.EqualFold(username, actor) {
 		return "", errors.New("请使用“修改管理员密码”修改当前登录账号的密码")
 	}
-	var n int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM admins WHERE username=?`, username).Scan(&n); err != nil {
-		return "", err
-	}
-	if n == 0 {
+	var dbUser string
+	if err := s.db.QueryRow(`SELECT username FROM admins WHERE username=? COLLATE NOCASE`, username).Scan(&dbUser); err != nil {
 		return "", errors.New("账号不存在")
 	}
 	pw := strings.TrimSpace(password)
 	if pw == "" {
-		pw = auth.RandomPassword(10)
+		pw = auth.RandomTeacherPassword()
 	} else if len(pw) < 6 {
 		return "", errors.New("密码至少 6 位")
 	}
@@ -156,10 +150,10 @@ func (s *Service) ResetAdminAccountPassword(actor, username, password string) (s
 	if err != nil {
 		return "", err
 	}
-	if _, err := s.db.Exec(`UPDATE admins SET password_hash=?, must_change=0 WHERE username=?`, hash, username); err != nil {
+	if _, err := s.db.Exec(`UPDATE admins SET password_hash=?, must_change=0 WHERE username=?`, hash, dbUser); err != nil {
 		return "", err
 	}
-	_, _ = s.db.Exec(`DELETE FROM sessions WHERE kind='admin' AND subject=?`, username)
-	s.Audit(actor, "admin_reset_password", username)
+	_, _ = s.db.Exec(`DELETE FROM sessions WHERE kind='admin' AND subject=? COLLATE NOCASE`, dbUser)
+	s.Audit(actor, "admin_reset_password", dbUser)
 	return pw, nil
 }

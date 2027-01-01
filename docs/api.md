@@ -77,9 +77,9 @@
 | GET | `/api/admin/me` | `{username, must_change, csrf_token, app_name}` |
 | POST | `/api/admin/password` | `{old_password, new_password}` |
 | GET | `/api/admin/admins` | 教师/管理员账号列表 `[{username, must_change}]` |
-| POST | `/api/admin/admins` | 批量创建教师账号 `{accounts:[{username,password}]}`（密码留空自动生成，用户名 2-32 位字母数字 `_ . -`），返回 `{created:[{username,password}], errors:[]}` |
+| POST | `/api/admin/admins` | 批量创建教师账号 `{accounts:[{username,password}]}`（密码留空自动生成 `TA`+4 位数字，用户名 2-32 位字母数字 `_ . -`；用户名与密码校验均不区分大小写），返回 `{created:[{username,password}], errors:[]}` |
 | DELETE | `/api/admin/admins/{username}` | 删除教师账号（不能删除自己或最后一个管理员，删除后其会话失效） |
-| POST | `/api/admin/admins/reset-password` | `{username, password?}` 重置其他教师账号密码（留空自动生成），返回 `{username, password}`，其原有会话失效 |
+| POST | `/api/admin/admins/reset-password` | `{username, password?}` 重置其他教师账号密码（留空自动生成 `TA`+4 位数字，密码校验不区分大小写），返回 `{username, password}`，其原有会话失效 |
 | GET | `/api/admin/info` | 服务概览（地址、Python 状态、统计、当前考试） |
 | GET/POST | `/api/admin/settings` | `{school, room_id, room_name?, python_path}`；`room_id` 为空且填了 `room_name` 时按名称查找或自动创建机房 |
 | POST | `/api/admin/settings/backup` | `{"path"}` |

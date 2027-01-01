@@ -180,19 +180,60 @@
                   <n-input v-model:value="answers[q.id].blanks[bi]" :placeholder="`请输入第 ${bi + 1} 空的答案`" style="font-family: Consolas, 'Courier New', monospace; font-size: 18px" />
                 </div>
               </div>
+              <template v-if="q.code_template">
+                <div class="run-bar">
+                  <n-button size="small" :loading="runResults[q.id]?.running" :disabled="runResults[q.id]?.running" @click="runCode(q)">运行测试</n-button>
+                  <span class="hint">用当前填写的代码试运行，不计入成绩</span>
+                </div>
+                <div v-if="runResults[q.id] && !runResults[q.id].running" class="run-result">
+                  <div class="run-head">
+                    <span class="run-status" :class="runStatusClass(runResults[q.id].status)">{{ runStatusLabel(runResults[q.id].status) }}</span>
+                    <span class="muted">用时 {{ runResults[q.id].duration_ms || 0 }} ms</span>
+                    <span v-if="runResults[q.id].status === 'failed' && runResults[q.id].exit_code >= 0" class="muted">退出码 {{ runResults[q.id].exit_code }}</span>
+                  </div>
+                  <div v-if="runResults[q.id].stdout" class="run-block">
+                    <div class="muted">输出</div>
+                    <pre>{{ runResults[q.id].stdout }}</pre>
+                  </div>
+                  <div v-if="runResults[q.id].stderr" class="run-block">
+                    <div class="muted">错误信息</div>
+                    <pre class="err">{{ runResults[q.id].stderr }}</pre>
+                  </div>
+                  <div v-if="!runResults[q.id].stdout && !runResults[q.id].stderr" class="muted">（无输出）</div>
+                </div>
+              </template>
             </div>
 
             <!-- 程序题 -->
             <div v-else-if="q.type === 'program'" class="program">
               <div class="prog-bar">
                 <span>Python 代码</span>
-                <span class="hint">运行时限 {{ (q.time_limit_ms || 2000) / 1000 }} 秒</span>
+                <div class="prog-actions">
+                  <span class="hint">运行时限 {{ (q.time_limit_ms || 2000) / 1000 }} 秒</span>
+                  <n-button size="small" :loading="runResults[q.id]?.running" :disabled="runResults[q.id]?.running" @click="runCode(q)">运行测试</n-button>
+                </div>
               </div>
               <CodeEditor
                 v-model="answers[q.id].code"
                 :placeholder="q.starter_code || '请在此编写 Python 代码'"
                 height="320px"
               />
+              <div v-if="runResults[q.id] && !runResults[q.id].running" class="run-result">
+                <div class="run-head">
+                  <span class="run-status" :class="runStatusClass(runResults[q.id].status)">{{ runStatusLabel(runResults[q.id].status) }}</span>
+                  <span class="muted">用时 {{ runResults[q.id].duration_ms || 0 }} ms</span>
+                  <span v-if="runResults[q.id].status === 'failed' && runResults[q.id].exit_code >= 0" class="muted">退出码 {{ runResults[q.id].exit_code }}</span>
+                </div>
+                <div v-if="runResults[q.id].stdout" class="run-block">
+                  <div class="muted">输出</div>
+                  <pre>{{ runResults[q.id].stdout }}</pre>
+                </div>
+                <div v-if="runResults[q.id].stderr" class="run-block">
+                  <div class="muted">错误信息</div>
+                  <pre class="err">{{ runResults[q.id].stderr }}</pre>
+                </div>
+                <div v-if="!runResults[q.id].stdout && !runResults[q.id].stderr" class="muted">（无输出）</div>
+              </div>
             </div>
               </section>
             </div>
@@ -489,6 +530,7 @@ function backToLogin() {
   loginError.value = ''
   login.exam_no = ''
   for (const k of Object.keys(answers)) delete answers[k]
+  for (const k of Object.keys(runResults)) delete runResults[k]
   loadStudents()
 }
 
@@ -529,6 +571,7 @@ async function logout() {
   exam.value = null
   login.exam_no = ''
   for (const k of Object.keys(answers)) delete answers[k]
+  for (const k of Object.keys(runResults)) delete runResults[k]
   loadStudents()
 }
 
@@ -665,6 +708,38 @@ async function submitNow(auto: boolean) {
     }
   } finally {
     submitting.value = false
+  }
+}
+
+const runResults = reactive<Record<string, any>>({})
+function runStatusLabel(st: string) {
+  const m: Record<string, string> = { success: '运行成功', failed: '运行失败', timeout: '运行超时', error: '运行出错' }
+  return m[st] || '运行结束'
+}
+function runStatusClass(st: string) {
+  if (st === 'success') return 'ok'
+  if (st === 'timeout') return 'warn'
+  return 'err'
+}
+async function runCode(q: any) {
+  if (runResults[q.id]?.running) return
+  runResults[q.id] = { running: true }
+  try {
+    const payload: any = { question_id: q.id }
+    if (q.type === 'program') payload.code = answers[q.id]?.code || ''
+    else payload.blanks = (answers[q.id]?.blanks || []).map((x: any) => String(x ?? ''))
+    const res = await api<any>('POST', '/api/student/run-code', payload)
+    runResults[q.id] = { running: false, ...res }
+  } catch (e: any) {
+    if (e instanceof ApiError && (e.code === 40100 || e.code === 40101)) {
+      runResults[q.id] = { running: false }
+      onKicked(e.message)
+      return
+    }
+    runResults[q.id] = {
+      running: false, status: 'error', exit_code: -1, duration_ms: 0,
+      stdout: '', stderr: e.message || '试运行失败',
+    }
   }
 }
 
@@ -857,6 +932,19 @@ onBeforeUnmount(() => {
 
 .program .prog-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; font-size: 13px; color: #475569; flex-wrap: wrap; }
 .program .hint { color: var(--muted); font-size: 12px; }
+.prog-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.run-bar { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+.run-bar .hint { color: var(--muted); font-size: 12px; }
+.run-result { margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: #fbfdff; font-size: 14px; }
+.run-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+.run-status { font-weight: 700; font-size: 14px; }
+.run-status.ok { color: var(--ok); }
+.run-status.warn { color: #b45309; }
+.run-status.err { color: var(--err); }
+.run-block { margin-top: 6px; }
+.run-block .muted { font-size: 12px; margin-bottom: 2px; }
+.run-block pre { margin: 0; padding: 8px 10px; background: #f1f5f9; border-radius: 6px; font-family: Consolas, "Courier New", monospace; font-size: 15px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto; }
+.run-block pre.err { background: #fef2f2; color: #b91c1c; }
 
 .save-status { font-size: 13px; color: var(--muted); white-space: nowrap; }
 .save-status.error { color: var(--err); }

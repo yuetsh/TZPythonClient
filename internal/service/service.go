@@ -47,6 +47,7 @@ type Service struct {
 	mu       sync.Mutex // 保护考试状态与提交相关的读-改-写
 	runCh    chan runJob
 	aiCh     chan aiJob
+	runSem   chan struct{} // 学生试运行并发限制
 	stopCh   chan struct{}
 	stopOnce sync.Once
 	wg       sync.WaitGroup
@@ -67,6 +68,7 @@ func New(db *sql.DB, dataDir, version string, logf func(string, ...any)) *Servic
 		logf:    logf,
 		runCh:   make(chan runJob, 512),
 		aiCh:    make(chan aiJob, 512),
+		runSem:  make(chan struct{}, 8),
 		stopCh:  make(chan struct{}),
 	}
 }

@@ -1,0 +1,148 @@
+package service
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"tzpython/internal/model"
+)
+
+func newRunTestService(t *testing.T) *Service {
+	t.Helper()
+	svc, roomID := newSessionTestService(t)
+	svc.RefreshPython()
+	if p, err := svc.PythonPath(); err != nil || p == "" {
+		t.Skipf("Python 不可用，跳过试运行测试: %v", err)
+	}
+	paper := model.Paper{Questions: []model.Question{
+		{
+			ID: "q1", Type: "program", Stem: "<p>编程题</p>", Score: 30,
+			Language: "python", RunInput: "3\n4\n", TimeLimitMS: 2000,
+			Reference: "print(int(input()) + int(input()))",
+		},
+		{
+			ID: "q2", Type: "blank", Stem: "<p>代码填空</p>", Score: 10,
+			CodeTemplate: "print({{1}} + {{2}})",
+			Blanks:       []model.BlankSpec{{Accept: []string{"3"}}, {Accept: []string{"4"}}},
+		},
+		{
+			ID: "q3", Type: "judge", Stem: "<p>1+1=2</p>", Score: 5, Answer: json.RawMessage(`true`),
+		},
+	}}
+	exam, err := svc.SaveExam(ExamInput{Title: "试运行试卷", DurationMin: 60, Paper: paper}, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if _, err := svc.CreateExamSession(SessionInput{
+		ExamID: exam.ID, RoomID: roomID("303"), Name: "试运行场",
+		StartAt: fmtTime(now.Add(-1 * time.Minute)), EndAt: fmtTime(now.Add(30 * time.Minute)),
+		StudentExamNos: []string{"S001"},
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	_ = exam
+	return svc
+}
+
+func TestRunStudentCodeProgramAndBlank(t *testing.T) {
+	svc := newRunTestService(t)
+
+	res, err := svc.RunStudentCode("S001", "q1", "a = int(input())\nb = int(input())\nprint(a + b)", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != "success" || strings.TrimSpace(res.Stdout) != "7" {
+		t.Fatalf("program run unexpected: %+v", res)
+	}
+
+	// 运行失败信息应返回给前端
+	res, err = svc.RunStudentCode("S001", "q1", "raise ValueError('boom')", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != "failed" || !strings.Contains(res.Stderr, "boom") {
+		t.Fatalf("program failure unexpected: %+v", res)
+	}
+
+	// 代码填空：将空格代入模板后运行
+	res, err = svc.RunStudentCode("S001", "q2", "", []string{"10", "20"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != "success" || strings.TrimSpace(res.Stdout) != "30" {
+		t.Fatalf("blank run unexpected: %+v", res)
+	}
+
+	// 未填写任何空格时拒绝
+	if _, err := svc.RunStudentCode("S001", "q2", "", []string{"", "  "}); err == nil {
+		t.Fatal("expected error for empty blanks")
+	}
+
+	// 不支持试运行的题型
+	if _, err := svc.RunStudentCode("S001", "q3", "", nil); err == nil {
+		t.Fatal("expected error for judge question")
+	}
+	// 题目不存在
+	if _, err := svc.RunStudentCode("S001", "nope", "print(1)", nil); err == nil {
+		t.Fatal("expected error for unknown question")
+	}
+	// 空代码
+	if _, err := svc.RunStudentCode("S001", "q1", "   ", nil); err == nil {
+		t.Fatal("expected error for empty code")
+	}
+}
+
+func TestRunStudentCodeRequiresRunningAndUnsubmitted(t *testing.T) {
+	svc := newRunTestService(t)
+
+	// 不在名单的学生不能运行
+	if _, err := svc.RunStudentCode("S002", "q1", "print(1)", nil); err == nil {
+		t.Fatal("expected error for student without session")
+	}
+
+	// 提交后不能运行
+	if err := svc.StudentSaveDraft("S001", map[string]json.RawMessage{"q1": json.RawMessage(`{"code":"print(1)"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StudentSubmit("S001", nil, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RunStudentCode("S001", "q1", "print(1)", nil); err == nil || !strings.Contains(err.Error(), "已提交") {
+		t.Fatalf("expected submitted error, got %v", err)
+	}
+
+	// 考试结束后不能运行
+	svc2, roomID := newSessionTestService(t)
+	svc2.RefreshPython()
+	if p, err := svc2.PythonPath(); err != nil || p == "" {
+		t.Skipf("Python 不可用: %v", err)
+	}
+	exam2, err := svc2.SaveExam(ExamInput{
+		Title: "已结束试卷", DurationMin: 60,
+		Paper: model.Paper{Questions: []model.Question{{ID: "q1", Type: "program", Stem: "<p>p</p>", Score: 10, Language: "python"}}},
+	}, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().UTC().Add(2 * time.Hour)
+	sess, err := svc2.CreateExamSession(SessionInput{
+		ExamID: exam2.ID, RoomID: roomID("303"), Name: "未来场",
+		StartAt: fmtTime(future), EndAt: fmtTime(future.Add(30 * time.Minute)),
+		StudentExamNos: []string{"S001"},
+	}, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc2.RunStudentCode("S001", "q1", "print(1)", nil); err == nil || !strings.Contains(err.Error(), "未在进行中") {
+		t.Fatalf("expected not running error, got %v", err)
+	}
+	if _, err := svc2.db.Exec(`UPDATE exam_sessions SET status='ended' WHERE id=?`, sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc2.RunStudentCode("S001", "q1", "print(1)", nil); err == nil || !strings.Contains(err.Error(), "未在进行中") {
+		t.Fatalf("expected not running error after end, got %v", err)
+	}
+}

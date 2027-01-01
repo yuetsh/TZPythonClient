@@ -90,3 +90,21 @@ func (s *Server) studentStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 var _ = service.StudentStatus{}
+
+func (s *Server) studentRunCode(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		QuestionID string   `json:"question_id"`
+		Code       string   `json:"code"`
+		Blanks     []string `json:"blanks"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	res, err := s.svc.RunStudentCode(subjectOf(r), in.QuestionID, in.Code, in.Blanks)
+	if err != nil {
+		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	ok(w, res)
+}

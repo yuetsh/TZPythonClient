@@ -155,7 +155,6 @@
             <span v-if="machine.school || machine.roomName" class="muted">
               {{ machine.school || '未设置学校' }} / {{ machine.roomName || '未设置机房' }}
             </span>
-            <span class="muted">管理员：{{ me.username }}</span>
           </div>
         </header>
         <div class="a-content">

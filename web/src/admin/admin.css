@@ -143,6 +143,7 @@ pre.out-block { background: #f8fafc; color: #1f2937; padding: 10px 12px; border-
   .toolbar .grow { display: none; }
   .toolbar > .n-button { flex: 1 1 auto; }
 
+  .a-top .row { max-width: 100%; }
   .table-wrap { -webkit-overflow-scrolling: touch; }
   .table-wrap table { width: max-content; min-width: 100%; }
   .table-wrap th, .table-wrap td { white-space: nowrap; }
@@ -151,6 +152,10 @@ pre.out-block { background: #f8fafc; color: #1f2937; padding: 10px 12px; border-
   .table-wrap td.wrap-cell { white-space: normal; min-width: 180px; max-width: 280px; }
   .url-box { flex-wrap: wrap; font-size: 14px; }
   .url-box .mono { word-break: break-all; min-width: 0; }
+  .pagination { flex-wrap: wrap; }
+  .n-modal .row > .n-input,
+  .n-modal .row > .n-select,
+  .n-modal .row > .n-input-number { max-width: 100%; }
 
   .form-row { align-items: stretch; }
   .form-row > label { width: 100%; }
@@ -167,6 +172,16 @@ pre.out-block { background: #f8fafc; color: #1f2937; padding: 10px 12px; border-
   .a-login-card { padding: 24px 18px 20px; }
   .a-brand h1 { font-size: 18px; }
   .actions { row-gap: 6px; }
+}
+
+@media (max-width: 640px) {
+  .n-modal .n-card-header { padding: 14px 14px 8px; }
+  .n-modal .n-card__content { padding: 8px 14px 4px; }
+  .n-modal .n-card__footer { padding: 8px 14px 12px; }
+  .n-modal .row > .n-button { flex: 1 1 auto; }
+  .modal { padding: 16px 14px; }
+  .modal-foot { flex-wrap: wrap; }
+  .panel-title-row .actions { width: 100%; }
 }
 
 @media (max-width: 480px) {

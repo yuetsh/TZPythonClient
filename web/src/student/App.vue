@@ -70,7 +70,7 @@
 
     <!-- 已登录 -->
     <template v-else>
-      <header class="topbar">
+      <header ref="topbarRef" class="topbar">
         <div class="tb-left">
           <strong class="tb-title">{{ exam.title || '考试' }}</strong>
           <span v-if="exam.session_name" class="tb-session">{{ exam.session_name }}</span>
@@ -337,6 +337,26 @@ const saveStatus = ref('') // saving | saved | error | ''
 const submitted = computed(() => !!exam.value?.submitted)
 const sheetOpen = ref(false)
 const activeQid = ref('')
+// 顶部栏在窄屏会换行变高，测量实际高度供吸顶栏与题卡滚动定位使用
+const topbarRef = ref<HTMLElement | null>(null)
+let topbarObserver: ResizeObserver | null = null
+function syncTopbarHeight() {
+  const h = topbarRef.value?.offsetHeight || 58
+  document.documentElement.style.setProperty('--topbar-h', `${h}px`)
+}
+watch(topbarRef, (el) => {
+  topbarObserver?.disconnect()
+  topbarObserver = null
+  if (el) {
+    if (typeof ResizeObserver !== 'undefined') {
+      topbarObserver = new ResizeObserver(syncTopbarHeight)
+      topbarObserver.observe(el)
+    }
+    syncTopbarHeight()
+  } else {
+    document.documentElement.style.removeProperty('--topbar-h')
+  }
+})
 const totalQuestions = computed(() => (exam.value?.questions || []).length)
 const answeredCount = computed(() => (exam.value?.questions || []).filter((q: any) => isAnswered(q)).length)
 const saveText = computed(() => {
@@ -757,7 +777,7 @@ function setupQuestionObserver() {
         const first = (exam.value?.questions || []).find((q: any) => visibleQids.has(q.id))
         if (first) activeQid.value = first.id
       },
-      { rootMargin: '-70px 0px -55% 0px', threshold: 0 },
+      { rootMargin: `-${(topbarRef.value?.offsetHeight || 58) + 12}px 0px -55% 0px`, threshold: 0 },
     )
     document.querySelectorAll<HTMLElement>('.q-card[data-qid]').forEach((el) => qObserver!.observe(el))
   })
@@ -1010,6 +1030,9 @@ onBeforeUnmount(() => {
   clearInterval(tickTimer)
   clearInterval(pollTimer)
   clearTimeout(saveTimer)
+  topbarObserver?.disconnect()
+  topbarObserver = null
+  document.documentElement.style.removeProperty('--topbar-h')
   qObserver?.disconnect()
 })
 </script>
@@ -1059,14 +1082,14 @@ onBeforeUnmount(() => {
 
 .main { max-width: 1180px; margin: 0 auto; padding: 18px 16px 24px; }
 .notice { margin-bottom: 14px; }
-.finish-soon { position: sticky; top: 66px; z-index: 15; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; padding: 10px 14px; border: 1px solid #fcd34d; border-radius: 10px; background: #fffbeb; color: #92400e; box-shadow: 0 4px 12px rgba(180, 83, 9, .08); font-size: 15px; line-height: 1.6; }
+.finish-soon { position: sticky; top: calc(var(--topbar-h, 58px) + 8px); z-index: 15; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; padding: 10px 14px; border: 1px solid #fcd34d; border-radius: 10px; background: #fffbeb; color: #92400e; box-shadow: 0 4px 12px rgba(180, 83, 9, .08); font-size: 15px; line-height: 1.6; }
 .finish-soon.urgent { border-color: #fca5a5; background: #fef2f2; color: #b91c1c; }
 .finish-soon strong { margin-right: 8px; }
 
 .exam-layout { display: grid; grid-template-columns: minmax(0, 1fr) 216px; gap: 16px; align-items: start; }
 .exam-content { min-width: 0; }
 
-.answer-sheet { position: sticky; top: 74px; padding: 14px; max-height: calc(100vh - 160px); overflow-y: auto; }
+.answer-sheet { position: sticky; top: calc(var(--topbar-h, 58px) + 16px); padding: 14px; max-height: calc(100vh - var(--topbar-h, 58px) - 102px); overflow-y: auto; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
 .sheet-head strong { font-size: 16px; }
 .sheet-close { display: none; appearance: none; border: none; background: transparent; font-size: 26px; line-height: 1; color: var(--muted); cursor: pointer; padding: 0 2px; }
@@ -1090,7 +1113,7 @@ onBeforeUnmount(() => {
 .sheet-toggle { display: none; align-items: center; border: 1px solid var(--line); background: #fff; color: var(--text); border-radius: 8px; padding: 6px 10px; cursor: pointer; font-size: 14px; white-space: nowrap; }
 .sheet-toggle:hover { border-color: var(--primary); color: var(--primary); }
 
-.q-card { padding: 18px 20px; margin-bottom: 14px; scroll-margin-top: 76px; transition: box-shadow .15s; }
+.q-card { padding: 18px 20px; margin-bottom: 14px; scroll-margin-top: calc(var(--topbar-h, 58px) + 18px); transition: box-shadow .15s; }
 .q-card.current { box-shadow: 0 0 0 2px rgba(37, 99, 235, .16); }
 .q-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .q-no { width: 26px; height: 26px; border-radius: 50%; background: var(--primary); color: #fff; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
@@ -1180,6 +1203,8 @@ onBeforeUnmount(() => {
   .msg-card { margin: 28px auto; padding: 24px 16px; }
   .center-box { padding: 40px 16px; }
   .save-status { font-size: 12px; min-width: 0; }
+  .finish-soon { font-size: 14px; padding: 8px 10px; gap: 8px; }
+  .sheet-toggle { padding: 5px 8px; font-size: 13px; }
 }
 
 @media (max-width: 1024px) {
@@ -1190,7 +1215,7 @@ onBeforeUnmount(() => {
     top: 0;
     right: 0;
     bottom: 0;
-    width: 250px;
+    width: min(250px, 86vw);
     max-height: none;
     border-radius: 0;
     border-top: none;

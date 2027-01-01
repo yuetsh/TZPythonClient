@@ -958,5 +958,7 @@ onBeforeUnmount(() => clearInterval(refreshTimer))
 @media (max-width: 900px) {
   .opt-row { flex-wrap: wrap; }
   .opt-row > .opt-text { flex: 1 1 140px; }
+  .start-row { flex-wrap: wrap; }
+  .start-row > label { flex: 1 1 100%; }
 }
 </style>

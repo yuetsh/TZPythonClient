@@ -165,6 +165,8 @@
             </template>
             <div v-else-if="scoreOf(q.id) && scoreOf(q.id).status === 'pending_run'" class="alert info" style="margin-top: 10px">排队运行中，稍后自动刷新…</div>
 
+            <div v-if="scoreOf(q.id) && scoreOf(q.id).comment && scoreOf(q.id).source !== 'ai'" class="alert info" style="margin-top: 10px">{{ scoreOf(q.id).comment }}</div>
+
             <!-- AI 信息 -->
             <div v-if="scoreOf(q.id) && scoreOf(q.id).ai_error" class="alert error" style="margin-top: 10px">AI 阅卷失败：{{ scoreOf(q.id).ai_error }}（已转人工阅卷）</div>
             <div v-if="scoreOf(q.id) && scoreOf(q.id).status === 'ai_pending'" class="alert info" style="margin-top: 10px">AI 正在阅卷，稍后自动刷新…</div>
@@ -309,22 +311,33 @@ function scoreStatusLabel(sc: any) {
   if (!sc) return ''
   if (sc.status === 'auto') return '自动判分'
   if (sc.status === 'pending_run') return '排队运行中'
-  if (sc.status === 'run_fail') return '运行失败（0分）'
+  if (sc.status === 'run_fail') return '运行未通过'
   if (sc.status === 'pending_grade') return '待阅卷'
   if (sc.status === 'ai_pending') return 'AI 阅卷中'
   if (sc.status === 'ai_suggested') return 'AI 已评分（待确认）'
-  if (sc.status === 'graded') return sc.source === 'run_ok' ? '运行成功（满分）' : sc.source === 'ai' ? '已评分（AI）' : sc.source === 'human' ? '已评分（人工）' : '已评分'
+  if (sc.status === 'graded') {
+    if (sc.source === 'run_ok') return '运行通过（满分）'
+    if (sc.source === 'run_partial') return '部分通过'
+    if (sc.source === 'run_fail') return '运行未通过'
+    if (sc.source === 'ai') return '已评分（AI）'
+    if (sc.source === 'human') return '已评分（人工）'
+    return '已评分'
+  }
   return sc.status
 }
 function scoreBadge(sc: any) {
   if (!sc) return ''
-  if (sc.status === 'auto' || sc.status === 'graded') return 'ok'
+  if (sc.status === 'auto' || sc.status === 'graded') {
+    if (sc.source === 'run_fail') return 'err'
+    if (sc.source === 'run_partial') return 'warn'
+    return 'ok'
+  }
   if (sc.status === 'run_fail') return 'err'
   if (sc.status === 'ai_suggested') return 'info'
   return 'warn'
 }
 function runStatusLabel(s: string) {
-  const m: Record<string, string> = { success: '运行成功', failed: '运行失败', timeout: '运行超时', error: '运行错误' }
+  const m: Record<string, string> = { success: '运行成功', failed: '运行失败', timeout: '运行超时', error: '运行错误', wrong_answer: '输出不一致' }
   return m[s] || s
 }
 function scoreOf(qid: string) {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"strconv"
 	"strings"
 
 	"tzpython/internal/judge"
@@ -79,8 +81,8 @@ func (s *Service) processRun(job runJob) {
 	if isProgram {
 		var ans studentAnswerProgram
 		_ = json.Unmarshal(raw, &ans)
-		res := judge.RunPython(context.Background(), python, ans.Code, qc.RunInput, qc.TimeLimitMS)
-		s.finishProgramRun(job, qc, paper, res)
+		out := gradeProgramByRun(python, qc, ans.Code)
+		s.finishProgramRun(job, qc, paper, out)
 		return
 	}
 
@@ -107,7 +109,100 @@ func (s *Service) processRun(job runJob) {
 	s.finishBlankRun(job, qc, paper, score, source, comment)
 }
 
-func (s *Service) finishProgramRun(job runJob, q model.Question, paper *model.Paper, res judge.RunResult) {
+// programOutcome 程序题运行判分结果。
+type programOutcome struct {
+	RunStatus  string
+	ExitCode   int
+	Stdout     string
+	Stderr     string
+	DurationMS int
+	Score      float64
+	Source     string // run_ok / run_partial / run_fail
+	Comment    string
+}
+
+// gradeProgramByRun 按测试用例运行并比对输出（OJ 方式）。
+// 配置了 test_cases 时逐个用例运行，按通过比例给分；未配置时兼容旧试卷，仅按能否运行成功判分。
+func gradeProgramByRun(python string, q model.Question, code string) programOutcome {
+	if len(q.TestCases) == 0 {
+		res := judge.RunPython(context.Background(), python, code, q.RunInput, q.TimeLimitMS)
+		out := programOutcome{RunStatus: res.Status, ExitCode: res.ExitCode, Stdout: res.Stdout, Stderr: res.Stderr, DurationMS: res.DurationMS}
+		if res.Status == "success" {
+			out.Score = round2(q.Score)
+			out.Source = "run_ok"
+			out.Comment = "未配置测试用例，按运行是否成功判分"
+		} else {
+			out.Source = "run_fail"
+			out.Comment = "未配置测试用例，运行未成功"
+		}
+		return out
+	}
+	total := len(q.TestCases)
+	passed := 0
+	totalDur := 0
+	var failOut *programOutcome
+	failReason := ""
+	for i, tc := range q.TestCases {
+		res := judge.RunPython(context.Background(), python, code, tc.Input, q.TimeLimitMS)
+		totalDur += res.DurationMS
+		if res.Status == "success" && normalizeRunOutput(res.Stdout) == normalizeRunOutput(tc.Output) {
+			passed++
+			continue
+		}
+		if failOut != nil {
+			continue
+		}
+		status := res.Status
+		reason := ""
+		if res.Status == "success" {
+			status = "wrong_answer"
+			reason = fmt.Sprintf("第 %d 个测试用例输出不一致（期望 %s，实际 %s）", i+1, shortQuote(normalizeRunOutput(tc.Output)), shortQuote(normalizeRunOutput(res.Stdout)))
+		} else {
+			label := "运行失败"
+			switch res.Status {
+			case "timeout":
+				label = "运行超时"
+			case "error":
+				label = "运行出错"
+			}
+			reason = fmt.Sprintf("第 %d 个测试用例%s", i+1, label)
+		}
+		failOut = &programOutcome{RunStatus: status, ExitCode: res.ExitCode, Stdout: res.Stdout, Stderr: res.Stderr, DurationMS: res.DurationMS}
+		failReason = reason
+	}
+	if passed == total {
+		return programOutcome{
+			RunStatus:  "success",
+			DurationMS: totalDur,
+			Score:      round2(q.Score),
+			Source:     "run_ok",
+			Comment:    fmt.Sprintf("通过全部 %d 个测试用例", total),
+		}
+	}
+	out := *failOut
+	out.DurationMS = totalDur
+	if passed > 0 {
+		out.Score = round2(q.Score * float64(passed) / float64(total))
+		out.Source = "run_partial"
+		out.Comment = fmt.Sprintf("通过 %d/%d 个测试用例；%s", passed, total, failReason)
+	} else {
+		out.Source = "run_fail"
+		out.Comment = fmt.Sprintf("通过 0/%d 个测试用例；%s", total, failReason)
+	}
+	return out
+}
+
+// shortQuote 将输出转成便于展示的单行字符串，过长截断。
+func shortQuote(s string) string {
+	q := strconv.Quote(s)
+	r := []rune(q)
+	if len(r) > 80 {
+		return string(r[:80]) + "…"
+	}
+	return q
+}
+
+func (s *Service) finishProgramRun(job runJob, q model.Question, paper *model.Paper, out programOutcome) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// 执行期间提交可能被终止或重置，需再次校验版本与状态
@@ -124,17 +219,11 @@ func (s *Service) finishProgramRun(job runJob, q model.Question, paper *model.Pa
 		VALUES(?,?,?,?,?,?,?,?)
 		ON CONFLICT(submission_id, question_id) DO UPDATE SET run_status=excluded.run_status, exit_code=excluded.exit_code,
 		stdout=excluded.stdout, stderr=excluded.stderr, duration_ms=excluded.duration_ms, ran_at=excluded.ran_at`,
-		job.SubmissionID, job.QuestionID, res.Status, res.ExitCode, res.Stdout, res.Stderr, res.DurationMS, now)
+		job.SubmissionID, job.QuestionID, out.RunStatus, out.ExitCode, out.Stdout, out.Stderr, out.DurationMS, now)
 
-	if res.Status == "success" {
-		_, _ = s.db.Exec(`UPDATE submission_scores SET status='graded', score=?, source='run_ok', run_status='success', comment='', ai_error='', updated_at=?
-			WHERE submission_id=? AND question_id=?`, q.Score, now, job.SubmissionID, job.QuestionID)
-		s.recomputeLocked(job.SubmissionID, paper)
-	} else {
-		_, _ = s.db.Exec(`UPDATE submission_scores SET status='graded', score=0, source='run_fail', run_status=?, comment='', ai_error='', updated_at=?
-			WHERE submission_id=? AND question_id=?`, res.Status, now, job.SubmissionID, job.QuestionID)
-		s.recomputeLocked(job.SubmissionID, paper)
-	}
+	_, _ = s.db.Exec(`UPDATE submission_scores SET status='graded', score=?, source=?, run_status=?, comment=?, ai_error='', updated_at=?
+		WHERE submission_id=? AND question_id=?`, out.Score, out.Source, out.RunStatus, out.Comment, now, job.SubmissionID, job.QuestionID)
+	s.recomputeLocked(job.SubmissionID, paper)
 }
 
 func (s *Service) finishBlankRun(job runJob, q model.Question, paper *model.Paper, score float64, source, comment string) {

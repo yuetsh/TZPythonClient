@@ -78,6 +78,9 @@ func (s *Service) RunStudentCode(examNo, questionID, code string, blanks []strin
 	case "program":
 		runCode = code
 		input = qc.RunInput
+		if input == "" && len(qc.TestCases) > 0 {
+			input = qc.TestCases[0].Input
+		}
 		if testInput != "" {
 			input = testInput
 		}

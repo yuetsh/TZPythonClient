@@ -103,11 +103,38 @@ func (s *Service) PythonPath() (string, error) {
 
 // Start 启动后台 worker：程序运行队列、AI 阅卷队列、考试超时检查。
 func (s *Service) Start() {
-	s.wg.Add(4)
+	s.wg.Add(5)
 	go s.runWorker()
+	go s.recoverPendingRuns()
 	go s.aiWorker()
 	go s.aiWorker()
 	go s.tickLoop()
+}
+
+// recoverPendingRuns 启动时把上次未跑完的待运行判分任务重新入队（如程序题、代码填空题）。
+func (s *Service) recoverPendingRuns() {
+	defer s.wg.Done()
+	rows, err := s.db.Query(`SELECT s.id, s.revision, sc.question_id FROM submission_scores sc
+		JOIN submissions s ON s.id=sc.submission_id
+		WHERE sc.status='pending_run' AND s.status='submitted'`)
+	if err != nil {
+		return
+	}
+	var jobs []runJob
+	for rows.Next() {
+		var j runJob
+		if rows.Scan(&j.SubmissionID, &j.Revision, &j.QuestionID) == nil {
+			jobs = append(jobs, j)
+		}
+	}
+	rows.Close()
+	for _, j := range jobs {
+		select {
+		case s.runCh <- j:
+		case <-s.stopCh:
+			return
+		}
+	}
 }
 
 func (s *Service) Stop() {

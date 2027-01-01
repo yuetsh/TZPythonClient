@@ -146,7 +146,8 @@ func scanSubmissionItem(sc interface{ Scan(...any) error }) (SubmissionListItem,
 
 // listExamStudents 按考生名单列出考生及其作答状态。
 // includeSubmitted=false 用于未提交学生筛选；includeSubmitted=true 用于「全部考生」。
-// 状态值：submitted（已提交）、draft（作答中/有草稿）、online（已登录未作答）、unsubmitted（未登录未作答）。
+// 状态值：submitted（已提交）、draft（作答中：在线且有草稿）、draft_offline（已退出但有草稿）、
+// online（已登录未作答）、unsubmitted（未登录未作答）。
 // 同一试卷可能安排了多个场次（不同机房/时间段），这里汇总该考试所有场次的考生名单；
 // 同一考生出现在多个场次时只保留一条，优先级与「学生当前场次」一致：
 // 进行中的场次 > 最近的未开始场次 > 最近结束的场次；同一优先级下优先已提交/有作答记录。
@@ -319,6 +320,10 @@ func (s *Service) listExamStudents(examID, sessionID, q string, includeSubmitted
 				subRank = 3
 			} else {
 				subRank = 2
+				// 有草稿但当前不在登录态（已退出或会话过期）时不再显示作答中
+				if !online[it.ExamNo] {
+					it.Status = "draft_offline"
+				}
 			}
 		} else {
 			it.GradingStatus = "none"

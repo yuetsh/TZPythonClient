@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 )
@@ -145,6 +146,89 @@ func TestListExamStudentsMultiSessionDedupe(t *testing.T) {
 	// 选择「全部考试」时名单视图应返回空列表
 	if list, err := svc.ListSubmissions("", "", "all", ""); err != nil || len(list) != 0 {
 		t.Fatalf("all exams roster view should be empty, got %+v err=%v", list, err)
+	}
+}
+
+func TestListExamStudentsStatusMatrix(t *testing.T) {
+	svc, roomID := newSessionTestService(t)
+	exam := newTestExam(t, svc, "状态检查")
+	now := time.Now().UTC()
+	if _, err := svc.CreateExamSession(SessionInput{
+		ExamID: exam.ID, RoomID: roomID("303"), Name: "进行中",
+		StartAt: fmtTime(now.Add(-1 * time.Minute)), EndAt: fmtTime(now.Add(30 * time.Minute)),
+		StudentExamNos: []string{"S001", "S002", "S003"},
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	statusOf := func() map[string]string {
+		list, err := svc.ListSubmissions(exam.ID, "", "all", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, it := range list {
+			out[it.ExamNo] = it.Status
+		}
+		return out
+	}
+
+	// 未登录且无草稿：未登录未作答
+	if st := statusOf(); st["S001"] != "unsubmitted" || st["S002"] != "unsubmitted" || st["S003"] != "unsubmitted" {
+		t.Fatalf("initial statuses = %v", st)
+	}
+	// 已登录未作答
+	token, _, err := svc.StudentLogin("S001", "张三", "10.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := statusOf(); st["S001"] != "online" {
+		t.Fatalf("after login = %v", st)
+	}
+	// 已登录且有草稿：作答中
+	if err := svc.StudentSaveDraft("S001", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if st := statusOf(); st["S001"] != "draft" {
+		t.Fatalf("after draft = %v", st)
+	}
+	// 退出登录后保留草稿，不再显示作答中
+	svc.DeleteSession("student", token)
+	if st := statusOf(); st["S001"] != "draft_offline" {
+		t.Fatalf("after logout = %v", st)
+	}
+	// 未提交学生视图仍包含离线草稿学生
+	unsub, err := svc.ListSubmissions(exam.ID, "", "unsubmitted", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unsub) != 3 {
+		t.Fatalf("unsubmitted view should include offline draft, got %+v", unsub)
+	}
+	// 重新登录后恢复作答中
+	if _, _, err := svc.StudentLogin("S001", "张三", "10.0.0.2"); err != nil {
+		t.Fatal(err)
+	}
+	if st := statusOf(); st["S001"] != "draft" {
+		t.Fatalf("after re-login = %v", st)
+	}
+	// 已提交状态不受登录态影响
+	if _, _, err := svc.StudentSubmit("S001", nil, "10.0.0.2", "test"); err != nil {
+		t.Fatal(err)
+	}
+	if st := statusOf(); st["S001"] != "submitted" {
+		t.Fatalf("after submit = %v", st)
+	}
+	// 登录了但已退出且无草稿：未登录未作答
+	token2, _, err := svc.StudentLogin("S002", "李四", "10.0.0.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := statusOf(); st["S002"] != "online" {
+		t.Fatalf("S002 after login = %v", st)
+	}
+	svc.DeleteSession("student", token2)
+	if st := statusOf(); st["S002"] != "unsubmitted" {
+		t.Fatalf("S002 after logout = %v", st)
 	}
 }
 

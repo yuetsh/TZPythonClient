@@ -248,13 +248,13 @@ function statusLabel(s: string) {
   return m[s] || s
 }
 function studentStatusText(s: string) {
-  const m: Record<string, string> = { submitted: '已提交', draft: '作答中', online: '已登录未作答', unsubmitted: '未登录未作答' }
+  const m: Record<string, string> = { submitted: '已提交', draft: '作答中', draft_offline: '已退出（有草稿）', online: '已登录未作答', unsubmitted: '未登录未作答' }
   return m[s] || '未提交'
 }
 function studentStatusClass(s: string) {
   if (s === 'submitted') return 'ok'
   if (s === 'draft') return 'warn'
-  if (s === 'online') return 'info'
+  if (s === 'online' || s === 'draft_offline') return 'info'
   return ''
 }
 function gradeLabel(s: string) {

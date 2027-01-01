@@ -305,17 +305,40 @@
 
     <!-- 新建场次 / 编辑场次信息 / 编辑考生名单 -->
     <n-modal v-model:show="sessionModal.show" preset="card" :title="sessionModalTitle" :mask-closable="false" style="max-width: 720px; width: calc(100% - 32px)">
+      <div v-if="sessionMode === 'full'" class="wizard-steps">
+        <span :class="{ active: createStep === 1 }">1 场次信息</span>
+        <em>›</em>
+        <span :class="{ active: createStep === 2 }">2 选择考生</span>
+        <em>›</em>
+        <span :class="{ active: createStep === 3 }">3 预览考生</span>
+      </div>
       <div v-if="sessionMode === 'students'" class="preview-info" style="margin-bottom: 12px">
         <div><span class="muted">试卷：</span><strong>{{ sessionModal.examTitle }}</strong></div>
         <div><span class="muted">场次：</span>{{ sessionModal.name || '—' }}</div>
         <div><span class="muted">时间：</span>{{ sessionTimeRangeText }}</div>
       </div>
-      <template v-if="sessionMode !== 'students'">
+      <template v-if="sessionMode !== 'students' && (sessionMode !== 'full' || createStep === 1)">
       <div class="start-row">
         <label>场次名称</label>
         <n-input v-model:value="sessionModal.name" placeholder="如：上午第一场（留空自动命名）" :maxlength="60" />
       </div>
       <div class="start-row">
+        <label>开始方式</label>
+        <n-radio-group v-model:value="sessionModal.startMode">
+          <n-radio value="absolute">指定开始时间</n-radio>
+          <n-radio value="delay">距现在 X 分钟后开始</n-radio>
+        </n-radio-group>
+      </div>
+      <div class="start-row" v-if="sessionModal.startMode === 'delay'">
+        <label>开始时间</label>
+        <div class="row" style="align-items: center; gap: 8px; flex-wrap: wrap">
+          <span>现在起</span>
+          <n-input-number v-model:value="sessionModal.delayMinutes" :min="1" :max="1440" :step="1" style="width: 110px" />
+          <span>分钟后开始</span>
+          <span class="muted">（预计 {{ delayStartText }} 开始，以确认创建时刻为准）</span>
+        </div>
+      </div>
+      <div class="start-row" v-else>
         <label>开始时间</label>
         <div class="row" style="align-items: center; gap: 8px; flex: 1">
           <n-date-picker
@@ -346,7 +369,36 @@
         <span>{{ sessionEndText }}</span>
       </div>
       </template>
-      <template v-if="sessionMode !== 'settings'">
+      <template v-if="sessionMode === 'full' && createStep === 3">
+        <div class="preview-info">
+          <div><span class="muted">试卷：</span><strong>{{ sessionModal.examTitle }}</strong></div>
+          <div><span class="muted">场次：</span>{{ sessionModal.name || '（留空自动命名）' }}</div>
+          <div><span class="muted">时间：</span>{{ sessionPreview.startText }} 至 {{ sessionPreview.endText }}</div>
+          <div><span class="muted">本场考生：</span><strong>{{ sessionPreview.students.length }}</strong> 人</div>
+        </div>
+        <div class="table-wrap" style="max-height: 360px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px">
+          <table>
+            <thead>
+              <tr><th style="width: 56px">序号</th><th>班级</th><th>姓名</th><th>准考证号</th><th>备注</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="(st, idx) in sessionPreview.students" :key="st.exam_no">
+                <td class="muted">{{ idx + 1 }}</td>
+                <td>{{ st.class_name || '无班级' }}</td>
+                <td>{{ st.name }}</td>
+                <td class="mono">{{ st.exam_no }}</td>
+                <td>
+                  <span v-if="submittedExamNoSet.has(st.exam_no)" class="muted" style="color: #c2410c">已提交过本试卷（补考）</span>
+                  <span v-else class="muted">正常</span>
+                </td>
+              </tr>
+              <tr v-if="sessionPreview.students.length === 0"><td colspan="5" class="empty">暂无考生</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="muted" style="font-size: 12px; margin-top: 10px">请核对以上考生名单与考试时间，确认后才会创建场次并开考。</div>
+      </template>
+      <template v-if="sessionMode !== 'settings' && (sessionMode !== 'full' || createStep === 2)">
       <div class="muted" style="margin: 4px 0 10px">
         考生名单（已选 <strong>{{ sessionModal.student_exam_nos.length }}</strong> 人）：只有名单内的学生能看到并参加本场考试；已提交过本试卷的考生标记“已提交”，默认不选中，如需补考可手动勾选
       </div>
@@ -381,8 +433,16 @@
       </template>
       <div class="row" style="justify-content: flex-end; margin-top: 16px">
         <n-button @click="sessionModal.show = false">取消</n-button>
-        <n-button v-if="sessionMode === 'settings'" type="primary" :loading="sessionModal.saving" :disabled="sessionModal.saving" @click="saveSessionSettings">{{ sessionModal.saving ? '保存中…' : '保存' }}</n-button>
-        <n-button v-else type="primary" @click="requestSaveSession">{{ sessionMode === 'students' ? '下一步：预览考生' : '下一步：预览本场考生' }}</n-button>
+        <template v-if="sessionMode === 'settings'">
+          <n-button type="primary" :loading="sessionModal.saving" :disabled="sessionModal.saving" @click="saveSessionSettings">{{ sessionModal.saving ? '保存中…' : '保存' }}</n-button>
+        </template>
+        <template v-else-if="sessionMode === 'full'">
+          <n-button v-if="createStep > 1" @click="createStep--">上一步</n-button>
+          <n-button v-if="createStep === 1" type="primary" @click="goCreateStep2">下一步：选择考生</n-button>
+          <n-button v-else-if="createStep === 2" type="primary" @click="requestSaveSession">下一步：预览考生</n-button>
+          <n-button v-else type="primary" :loading="sessionModal.saving" :disabled="sessionModal.saving" @click="saveSession">{{ sessionModal.saving ? '处理中…' : '确认创建并开考' }}</n-button>
+        </template>
+        <n-button v-else type="primary" @click="requestSaveSession">下一步：预览考生</n-button>
       </div>
     </n-modal>
 
@@ -470,8 +530,9 @@ const form = reactive<any>({ id: '', title: '', duration_min: 60, multiple_parti
 const sessionModal = reactive<any>({
   show: false, saving: false, id: '', exam_id: '', examTitle: '', duration: 60,
   name: '', room_id: '', startDate: null as number | null, startTime: '', student_exam_nos: [] as string[],
-  extraStudents: [] as any[],
+  extraStudents: [] as any[], startMode: 'absolute' as 'absolute' | 'delay', delayMinutes: 10,
 })
+const createStep = ref(1)
 const sessionMode = ref<'full' | 'settings' | 'students'>('full')
 const sessionModalTitle = computed(() => {
   if (sessionMode.value === 'settings') return '编辑场次'
@@ -487,7 +548,12 @@ const sessionPreview = reactive({
 })
 const sessionFilter = reactive({ q: '', school: '', class_ids: [] as string[] })
 const machineSchool = ref('')
+const sessionNowTick = ref(Date.now())
 const sessionStartAt = computed(() => {
+  if (sessionModal.startMode === 'delay') {
+    const mins = Number(sessionModal.delayMinutes || 0)
+    return mins > 0 ? sessionNowTick.value + mins * 60000 : 0
+  }
   if (!sessionModal.startDate || !sessionModal.startTime) return 0
   const m = /^(\d{1,2}):(\d{2})/.exec(String(sessionModal.startTime))
   if (!m) return 0
@@ -495,6 +561,9 @@ const sessionStartAt = computed(() => {
   d.setHours(Number(m[1]), Number(m[2]), 0, 0)
   return d.getTime()
 })
+const delayStartText = computed(() =>
+  sessionStartAt.value ? fmtShort(new Date(sessionStartAt.value).toISOString()) : '—',
+)
 const sessionEndAt = computed(() => {
   const start = sessionStartAt.value
   const dur = Number(sessionModal.duration || 0)
@@ -938,6 +1007,9 @@ function resetSessionState() {
   sessionFilter.q = ''
   sessionFilter.school = defaultSessionSchool()
   sessionFilter.class_ids = []
+  createStep.value = 1
+  sessionModal.startMode = 'absolute'
+  sessionNowTick.value = Date.now()
 }
 
 async function loadSessionIntoModal(sess: any) {
@@ -948,6 +1020,7 @@ async function loadSessionIntoModal(sess: any) {
   sessionModal.examTitle = full.exam_title
   sessionModal.name = full.name || ''
   sessionModal.room_id = full.room_id || ''
+  sessionModal.startMode = 'absolute'
   const st = new Date(full.start_at)
   sessionModal.startDate = new Date(st.getFullYear(), st.getMonth(), st.getDate()).getTime()
   sessionModal.startTime = `${String(st.getHours()).padStart(2, '0')}:${String(st.getMinutes()).padStart(2, '0')}`
@@ -1024,12 +1097,20 @@ function removeHiddenSelected() {
 }
 
 function validateSessionTime(): { startISO: string; endISO: string } | null {
-  if (!sessionStartAt.value) {
-    fb.error('请选择开始日期和时间')
-    return null
-  }
   if (!sessionModal.duration || Number(sessionModal.duration) <= 0) {
     fb.error('请填写考试时长')
+    return null
+  }
+  if (sessionModal.startMode === 'delay') {
+    const mins = Number(sessionModal.delayMinutes || 0)
+    if (!mins || mins <= 0) {
+      fb.error('请填写延迟开始的分钟数')
+      return null
+    }
+    sessionNowTick.value = Date.now()
+  }
+  if (!sessionStartAt.value) {
+    fb.error(sessionModal.startMode === 'delay' ? '请填写延迟开始的分钟数' : '请选择开始日期和时间')
     return null
   }
   const endAt = sessionEndAt.value
@@ -1041,6 +1122,11 @@ function validateSessionTime(): { startISO: string; endISO: string } | null {
     startISO: new Date(sessionStartAt.value).toISOString(),
     endISO: new Date(endAt).toISOString(),
   }
+}
+
+function goCreateStep2() {
+  if (!validateSessionTime()) return
+  createStep.value = 2
 }
 
 function buildSessionPayload(startISO: string, endISO: string) {
@@ -1098,7 +1184,11 @@ function requestSaveSession() {
   sessionPreview.startText = fmtDateTime(startISO)
   sessionPreview.endText = fmtDateTime(endISO)
   sessionPreview.payload = buildSessionPayload(startISO, endISO)
-  sessionPreview.show = true
+  if (sessionMode.value === 'full') {
+    createStep.value = 3
+  } else {
+    sessionPreview.show = true
+  }
 }
 
 async function saveSession() {
@@ -1194,6 +1284,10 @@ onBeforeUnmount(() => clearInterval(refreshTimer))
 </script>
 
 <style scoped>
+.wizard-steps { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; font-size: 13px; color: var(--muted); }
+.wizard-steps span { padding: 2px 10px; border-radius: 999px; background: #f1f5f9; }
+.wizard-steps span.active { background: var(--primary); color: #fff; }
+.wizard-steps em { font-style: normal; color: #cbd5e1; }
 .preview-info { display: grid; gap: 4px; font-size: 13px; line-height: 1.7; margin-bottom: 10px; }
 .q-edit { border-left: 4px solid var(--primary); }
 .preview-scroll { max-height: 68vh; overflow-y: auto; padding-right: 4px; }

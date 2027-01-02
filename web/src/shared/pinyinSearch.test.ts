@@ -28,13 +28,13 @@ test('matches by chinese, full pinyin, initials and exam number', () => {
   expect(matchesPersonSearch(han, '')).toBe(true)
 })
 
-test('space-separated multiple terms must all match', () => {
+test('space-separated multiple terms search several people at once (OR)', () => {
   const han = { name: '韩可', exam_no: '2026120101' }
   expect(matchesPersonSearch(han, 'h k')).toBe(true)
-  expect(matchesPersonSearch(han, 'han ke')).toBe(true)
-  expect(matchesPersonSearch(han, '韩 20261201')).toBe(true)
-  expect(matchesPersonSearch(han, '韩 2027')).toBe(false)
-  expect(matchesPersonSearch(han, 'han fg')).toBe(false)
+  expect(matchesPersonSearch(han, 'hanke')).toBe(true)
+  expect(matchesPersonSearch(han, '韩 2027')).toBe(true)
+  expect(matchesPersonSearch(han, 'hanke fg')).toBe(true)
+  expect(matchesPersonSearch(han, 'fg zw')).toBe(false)
 })
 
 test('matches surname pronunciation and v spelling', () => {

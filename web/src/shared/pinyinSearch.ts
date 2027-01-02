@@ -43,7 +43,7 @@ function matchTerm(nameLower: string, examNo: string, py: NamePinyin, term: stri
 /**
  * 判断姓名/准考证号是否匹配搜索词：
  * 支持姓名原文、准考证号、完整拼音（hanke）和拼音缩写（hk）。
- * 多个关键词以空格分隔，需全部匹配（AND）。
+ * 多个关键词以空格分隔，可同时搜索多人，匹配任一关键词即命中（OR）。
  */
 export function matchesPersonSearch(person: { name?: string; exam_no?: string }, query: string): boolean {
   const terms = splitSearchTerms(query)
@@ -52,5 +52,5 @@ export function matchesPersonSearch(person: { name?: string; exam_no?: string },
   const nameLower = name.toLowerCase()
   const examNo = String(person.exam_no || '').toLowerCase().replace(/\s+/g, '')
   const py = namePinyin(name)
-  return terms.every((term) => matchTerm(nameLower, examNo, py, term))
+  return terms.some((term) => matchTerm(nameLower, examNo, py, term))
 }

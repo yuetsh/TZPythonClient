@@ -518,7 +518,7 @@ async function remove(s: any) {
 }
 
 async function resetLoginCode(s: any) {
-  if (!(await fb.confirm(`确定重置学生 ${s.exam_no}（${s.name}）的登录码吗？旧登录码将立即失效。`))) return
+  if (!(await fb.confirm(`确定重置学生 ${s.exam_no}（${s.name}）的登录码吗？本机会立即退出该学生的登录。使用统一登录码的其他机房将在联网同步后生效。`))) return
   try {
     const res = await adminApi<any>('POST', `/api/admin/students/${encodeURIComponent(s.exam_no)}/reset-login-code`)
     fb.ok(`已重置登录码：${res.login_code}，请重新告知学生`)

@@ -24,16 +24,16 @@
 | POST | `/api/student/login` | `{"exam_no","login_code"}`（校验准考证号与登录码，登录码不区分大小写） | `{"name"}` |
 | POST | `/api/student/logout` | - | - |
 | GET | `/api/student/exam` | - | 考试状态、题目、本人草稿（见下） |
-| PUT | `/api/student/answers` | `{"answers": {题号: 作答}}` | -（整卷覆盖草稿） |
-| POST | `/api/student/submit` | `{"answers": {...}}`，省略 `answers` 时使用已保存草稿；仅允许提交一次 | `{"revision","submitted_at"}` |
-| GET | `/api/student/status` | - | `{"exam_status","remaining_seconds","submitted","revision","server_time"}` |
-| POST | `/api/student/run-code` | `{"question_id","code"?, "blanks"?, "input"?}`（程序题传 `code`，代码填空题传 `blanks` 数组；`input` 为可选测试输入 stdin，程序题留空时使用第一个测试用例的输入，代码填空题留空时使用题目配置的 `run_input`） | 试运行结果 `{"status","exit_code","stdout","stderr","duration_ms","reason"?}`，`status` 为 `success`/`failed`/`timeout`/`error`；仅考试进行中且未提交时可用，不计入成绩、不写入提交记录 |
+| PUT | `/api/student/answers` | `{"session_id":"s_xxxx", "answers": {题号: 作答}}` | -（整卷覆盖草稿） |
+| POST | `/api/student/submit` | `{"session_id":"s_xxxx", "answers": {...}}`，省略 `answers` 时使用已保存草稿；仅允许提交一次 | `{"revision","submitted_at"}` |
+| GET | `/api/student/status` | - | `{"exam_status","session_id","paper_version","remaining_seconds","submitted","revision","server_time"}` |
+| POST | `/api/student/run-code` | `{"session_id","question_id","code"?, "blanks"?, "input"?}`（程序题传 `code`，代码填空题传 `blanks` 数组；`input` 为可选测试输入 stdin，程序题留空时使用第一个测试用例的输入，代码填空题留空时使用题目配置的 `run_input`） | 试运行结果 `{"status","exit_code","stdout","stderr","duration_ms","reason"?}`，`status` 为 `success`/`failed`/`timeout`/`error`；仅考试进行中且未提交时可用，不计入成绩、不写入提交记录 |
 
 `GET /api/student/exam` 的 `data` 主要字段：
 
 ```json
 {
-  "status": "running",          // no_exam / ready / running / ended
+  "status": "running",          // no_exam / ready / running / closing / ended
   "exam_id": "e_xxx",
   "title": "第一次模拟测试",
   "duration_min": 30,
@@ -63,7 +63,7 @@
 | blank | `{"blanks":["第一空","第二空"]}` |
 | program | `{"code":"print(1)\n"}` |
 
-说明：`PUT /answers` 与 `POST /submit` 在考试进行中允许；场次到点后保留 30 秒宽限期（`graceSeconds=30`），宽限期内仍可保存/提交，宽限期结束后场次才自动结束并拒绝保存/提交（超时草稿会以最新答案自动提交，试运行在 `end_at` 后即被拒绝）。每人每场只能提交一次，提交成功后再次调用 `PUT /answers` 或 `POST /submit` 会返回错误（“试卷已提交，不能修改答案” / “试卷已提交，不能重复提交”）。前端提交前会弹出二次确认框。
+保存、提交和试运行都必须提供当前 `session_id`。到达 `end_at` 后进入 `closing`，不再下发题目，也不再接受保存或试运行。30 秒内只能交回指定场次的最后一份答卷。切换到下一场后，迟到的旧请求仍只作用于原场次。收卷完成时，教师机自动提交该场尚未交卷的非空草稿。每人每场只能提交一次，提交成功后再次调用 `PUT /answers` 或 `POST /submit` 会返回错误（“试卷已提交，不能修改答案” / “试卷已提交，不能重复提交”）。前端提交前会弹出二次确认框。
 
 ## 3. 管理端接口
 
@@ -94,7 +94,7 @@
 | POST | `/api/admin/students` | `{exam_no, school, name, class_id, room_id, status}`（新增时自动生成登录码，编辑保留原登录码） |
 | DELETE | `/api/admin/students/{examNo}` | 删除学生（软删除：不再显示且不能登录，保留场次名单与历史数据，可恢复） |
 | POST | `/api/admin/students/{examNo}/restore` | 恢复已删除学生 |
-| POST | `/api/admin/students/{examNo}/reset-login-code` | 重新生成学生登录码（旧登录码立即失效），返回 `{login_code}` |
+| POST | `/api/admin/students/{examNo}/reset-login-code` | 重新生成学生登录码（本机立即注销旧会话，其他机房同步后生效），返回 `{login_code}` |
 | GET | `/api/admin/students/center?kind=student\|teacher` | 从数据中心拉取本校名单库列表（`GET {中心}/api/rosters?school=<本机学校>[&kind=teacher]`，本机学校未设置时返回错误），返回 `[{id, school, kind, title, filename, size, updated_at, created_at}]` |
 | POST | `/api/admin/students/import-center` | `{"id", "kind"?, "replace"?}`：从数据中心下载该名单（`GET {中心}/api/rosters/{id}/download`，`.csv` / `.json` / `.xlsx`）并走本机名单导入流程（`kind=teacher` 时未填班级归入「教师」；非本机学校的行跳过），返回 `{imported, errors, filename}` |
 | GET | `/api/admin/students/center/candidates` | 从数据中心拉取本校学生/教师名单并解析为结构化候选：`{classes:[{name, student_count}], students:[{exam_no, school, name, class_name}], teachers:[{exam_no, school, name}]}`（需已设置本机学校；教师名单未填准考证号时按学校+姓名生成 `TA`+4 位稳定考号） |
@@ -174,7 +174,7 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 [{"exam_no":"S001","school":"台州市第一职业技术学校","class_name":"计算机1班","name":"张三"}]
 ```
 
-`school` 直接保存学生所属学校（未填时取本机学校）；本机已设置学校时，`school` 与本校不符的行会被跳过（如全市一张覆盖多所学校的教师名单，导入时只保留本校教师）；`class_name` 按名称匹配班级，不存在自动创建；`room_id` 可填机房名称或机房 ID，不存在自动创建；不填时导入后班级、机房为空，可在学生名单中再编辑补填。学生登录使用准考证号 + 登录码校验，不需要密码；登录码在导入/新增学生时自动生成（8 位十六进制），管理台学生名单中可查看，也可重置。
+`school` 直接保存学生所属学校（未填时取本机学校）；本机已设置学校时，`school` 与本校不符的行会被跳过（如全市一张覆盖多所学校的教师名单，导入时只保留本校教师）；`class_name` 按名称匹配班级，不存在自动创建；`room_id` 可填机房名称或机房 ID，不存在自动创建；不填时导入后班级、机房为空，可在学生名单中再编辑补填。学生登录使用准考证号 + 登录码校验，不需要密码；已绑定机房导入中心名单时按学校和考号领取统一的 8 位十六进制登录码。本机单独新增的学生使用本机生成的码，管理台学生名单中可查看，也可重置。
 
 **关于机房信息**：从数据中心拉取的名单通常**不含机房信息**，学生导入后 `room_id` 为空，不预先指定机房；学生登录与场次考生筛选均不以机房归属拦截学生（场次按机房筛选时不会排除未填写机房的学生）。学生参加哪一场考试由场次考生名单决定。
 
@@ -193,6 +193,7 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
   "session_name": "上午场",
   "exam_id": "e_xxxx",
   "batch_id": "uuid",
+  "paper_version": "v1",
   "multiple_partial": true,
   "questions": [
     {"id": "q1", "type": "single", "stem": "纯文本题干（图片以 [图片] 占位）", "score": 5,
@@ -205,6 +206,7 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
     {
       "client_uuid": "uuid（提交时生成的幂等键）",
       "revision": 1,
+      "score_version": 2,
       "exam_no": "S001",
       "school": "台州市第一职业技术学校",
       "name": "张三",
@@ -242,7 +244,8 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 
 响应约定：
 
-- 返回任意 2xx 视为成功，本程序将本批提交标记 `synced=1` 并写成功日志。
+- 教师机仅在收卷完成后推送。中心需返回 2xx、`code=0` 和匹配的 `data.batch_id`。`received` 必须等于批次数量且等于 `inserted + updated + ignored`。`duplicates` 必须存在且等于 `ignored`。
+- 只有内容和版本相同的重复记录可确认同步。回执缺失或含冲突时保留待上报状态。写回 `synced=1` 前还会校验 `client_uuid`、`revision` 和 `score_version` 未变。
 - 非 2xx 或网络错误：记录 `sync_error` 与失败日志，提交保持未同步，待下次手动“立即上报”重试（同一时间只允许一个上报任务，重复触发返回“正在上报中，请稍候”）。
 - 中心端按 `(room_id, session_id, exam_no)` 做 upsert，`client_uuid` 用于幂等去重；`session_id` 缺省时回退为 `exam_id`。
 - 失败时不会丢失本地数据；也可随时用“导出成绩 JSON/CSV”导出成绩。

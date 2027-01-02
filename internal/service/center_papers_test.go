@@ -347,14 +347,15 @@ func TestResyncRunningPaperPropagatesToStudent(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	if _, err := svc.CreateExamSession(SessionInput{
+	sess, err := svc.CreateExamSession(SessionInput{
 		ExamID: exam.ID, RoomID: roomID("303"), Name: "进行中场",
 		StartAt: fmtTime(now.Add(-1 * time.Minute)), EndAt: fmtTime(now.Add(30 * time.Minute)),
 		StudentExamNos: []string{"S001"},
-	}, "admin"); err != nil {
+	}, "admin")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.StudentSaveDraft("S001", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}); err != nil {
+	if err := svc.StudentSaveDraft("S001", sess.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}); err != nil {
 		t.Fatal(err)
 	}
 	before, err := svc.StudentStatus("S001")
@@ -415,7 +416,7 @@ func TestCenterCorrectionPreservesImagesAndRegradesSubmittedWork(t *testing.T) {
 	}
 	first := pull("v1", paper)
 	now := time.Now()
-	_, err := s.CreateExamSession(SessionInput{
+	sess, err := s.CreateExamSession(SessionInput{
 		ExamID: first.ID, RoomID: room("303"), StartAt: fmtTime(now.Add(-time.Minute)), EndAt: fmtTime(now.Add(time.Hour)),
 		StudentExamNos: []string{"S001"},
 	}, "admin")
@@ -423,12 +424,12 @@ func TestCenterCorrectionPreservesImagesAndRegradesSubmittedWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	answers := map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`), "q2": json.RawMessage(`{"code":"print(1)"}`)}
-	if _, _, err := s.StudentSubmit("S001", answers, "", ""); err != nil {
+	if _, _, err := s.StudentSubmit("S001", sess.ID, answers, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	runAndCheck := func(want float64) {
 		t.Helper()
-		jobs, err := s.pendingRuns()
+		jobs, err := s.pendingRuns(-1)
 		if err != nil || len(jobs) != 1 {
 			t.Fatalf("pending: %+v, %v", jobs, err)
 		}
@@ -450,7 +451,7 @@ func TestCenterCorrectionPreservesImagesAndRegradesSubmittedWork(t *testing.T) {
 	if replaced.Paper.Questions[0].Stem == first.Paper.Questions[0].Stem || uploadCount(t, s.dataDir) != 1 {
 		t.Fatal("a changed image must get a new URL and replace the unused image")
 	}
-	if _, _, err := s.StudentSubmit("S001", answers, "", ""); err == nil {
+	if _, _, err := s.StudentSubmit("S001", sess.ID, answers, "", ""); err == nil {
 		t.Fatal("a correction must not unlock a submitted exam")
 	}
 }
@@ -473,17 +474,17 @@ func TestDisputeRulesForEarlierAndLaterSubmissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	_, err = s.CreateExamSession(SessionInput{
+	sess, err := s.CreateExamSession(SessionInput{
 		ExamID: e.ID, RoomID: room("303"), StartAt: fmtTime(now.Add(-time.Minute)), EndAt: fmtTime(now.Add(time.Hour)),
 		StudentExamNos: []string{"S001", "S002"},
 	}, "admin")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.StudentSubmit("S001", map[string]json.RawMessage{"a": json.RawMessage(`{"bool":false}`)}, "", ""); err != nil {
+	if _, _, err := s.StudentSubmit("S001", sess.ID, map[string]json.RawMessage{"a": json.RawMessage(`{"bool":false}`)}, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	jobs, err := s.pendingRuns()
+	jobs, err := s.pendingRuns(-1)
 	if err != nil || len(jobs) != 1 {
 		t.Fatalf("expected one pending program: %v %v", jobs, err)
 	}
@@ -495,7 +496,7 @@ func TestDisputeRulesForEarlierAndLaterSubmissions(t *testing.T) {
 		t.Fatalf("corrected paper: %+v %v", e, err)
 	}
 	s.processRun(jobs[0])
-	if _, _, err := s.StudentSubmit("S002", map[string]json.RawMessage{}, "", ""); err != nil {
+	if _, _, err := s.StudentSubmit("S002", sess.ID, map[string]json.RawMessage{}, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	graded, err := s.ListSubmissions(e.ID, "", "graded", "")
@@ -515,7 +516,7 @@ func TestDisputeRulesForEarlierAndLaterSubmissions(t *testing.T) {
 	if e, err := pull("v3", paper); err != nil || e.TotalScore != 35 {
 		t.Fatalf("restored paper: %+v %v", e, err)
 	}
-	if pending, err := s.pendingRuns(); err != nil || len(pending) != 2 {
+	if pending, err := s.pendingRuns(-1); err != nil || len(pending) != 2 {
 		t.Fatalf("restored tasks: %v %v", pending, err)
 	}
 	d, err := s.GetSubmissionDetail(jobs[0].SubmissionID)

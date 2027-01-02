@@ -28,10 +28,10 @@ func buildPythonCommand(python, mainPy string, timeoutMS int) *exec.Cmd {
 	}
 	cpuSecs++ // 留 1 秒余量，由墙钟超时负责精确终止
 	script := fmt.Sprintf(
-		`ulimit -c 0 2>/dev/null; ulimit -t %d 2>/dev/null; ulimit -v %d 2>/dev/null; ulimit -f %d 2>/dev/null; ulimit -n %d 2>/dev/null; exec "$@"`,
+		`set -e; ulimit -c 0 2>/dev/null; ulimit -t %d 2>/dev/null; ulimit -v %d 2>/dev/null; ulimit -f %d 2>/dev/null; ulimit -n %d 2>/dev/null; exec "$@"`,
 		cpuSecs, sandboxMemLimitKB, sandboxFileLimitKB, sandboxOpenFiles,
 	)
-	cmd := exec.Command("/bin/sh", "-c", script, "sh", python, "-I", "-B", mainPy)
+	cmd := exec.Command("/bin/sh", "-c", script, "sh", python, "-I", "-B", "-X", "utf8", "-c", pythonLauncher, mainPy)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	return cmd
 }
@@ -42,7 +42,7 @@ type procSandbox struct {
 
 func attachSandbox(cmd *exec.Cmd) *procSandbox {
 	if cmd.Process == nil {
-		return &procSandbox{}
+		return nil
 	}
 	return &procSandbox{pid: cmd.Process.Pid}
 }

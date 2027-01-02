@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -80,6 +81,7 @@ type ReportQuestion struct {
 }
 
 type ReportBatch struct {
+	PaperVersion    string           `json:"paper_version,omitempty"`
 	RoomID          string           `json:"room_id"`
 	School          string           `json:"school,omitempty"`
 	RoomName        string           `json:"room_name,omitempty"`
@@ -94,22 +96,15 @@ type ReportBatch struct {
 
 var (
 	reportImgTagRe  = regexp.MustCompile(`(?i)<img\b[^>]*>`)
-	reportLineTagRe = regexp.MustCompile(`(?i)<\s*(?:br|/p|/div|/li|/tr|/h[1-4])\b[^>]*>`)
+	reportLineTagRe = regexp.MustCompile(`(?i)<\s*(?:br|/p|/pre|/div|/li|/tr|/h[1-4])\b[^>]*>`)
 )
 
 // reportPlainStem 把富文本题干转为纯文本摘要，图片替换为占位符，供数据中心只读展示。
 func reportPlainStem(stem string) string {
 	s := reportImgTagRe.ReplaceAllString(stem, "[图片]")
 	s = reportLineTagRe.ReplaceAllString(s, "\n")
-	s = StripHTML(s)
-	lines := strings.Split(s, "\n")
-	out := make([]string, 0, len(lines))
-	for _, line := range lines {
-		if line = strings.TrimSpace(line); line != "" {
-			out = append(out, line)
-		}
-	}
-	s = strings.Join(out, "\n")
+	// 严格清洗后再解码实体。前端用文本节点显示，保留 Python 代码的缩进和空行。
+	s = strings.Trim(html.UnescapeString(StripHTML(s)), "\r\n")
 	if r := []rune(s); len(r) > 2000 {
 		s = string(r[:2000]) + "…"
 	}
@@ -126,12 +121,8 @@ func reportTruncate(s string, max int) string {
 	return s
 }
 
-// reportPaperMeta 读取试卷题目快照，供数据中心提交详情展示。
-func (s *Service) reportPaperMeta(examID string) (bool, []ReportQuestion) {
-	exam, err := s.loadExam(examID)
-	if err != nil || exam == nil || exam.Paper == nil {
-		return false, nil
-	}
+// reportPaperMeta 从锁内读取的同一版试卷构造快照。
+func reportPaperMeta(exam *Exam) (bool, []ReportQuestion) {
 	paper := exam.Paper
 	out := make([]ReportQuestion, 0, len(paper.Questions))
 	for _, q := range paper.Questions {
@@ -179,6 +170,10 @@ var pushMu sync.Mutex
 func (s *Service) buildReportRecords(examID, sessionID string, cfg ReportConfig, onlyUnsynced bool) ([]ReportRecord, []int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.reportRecordsLocked(examID, sessionID, cfg, onlyUnsynced)
+}
+
+func (s *Service) reportRecordsLocked(examID, sessionID string, cfg ReportConfig, onlyUnsynced bool) ([]ReportRecord, []int64, error) {
 	var title string
 	if err := s.db.QueryRow(`SELECT title FROM exams WHERE id=?`, examID).Scan(&title); err != nil {
 		return nil, nil, err
@@ -265,6 +260,59 @@ func (s *Service) reportScores(subID int64) []ReportScore {
 	return out
 }
 
+// 构造批次时与试卷同步、重判共用锁，网络请求期间不占锁。
+func (s *Service) buildReportBatch(examID, sessionID, sessionName string, cfg ReportConfig) (ReportBatch, []int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	exam, err := s.loadExam(examID)
+	if err != nil {
+		return ReportBatch{}, nil, err
+	}
+	var open int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM exam_sessions WHERE exam_id=? AND status<>'ended' AND (id=? OR start_at<=?)`, examID, sessionID, nowStr()).Scan(&open); err != nil {
+		return ReportBatch{}, nil, err
+	}
+	if open > 0 {
+		return ReportBatch{}, nil, errors.New("考试尚未结束或正在收卷，请收卷完成后再上报")
+	}
+	records, ids, err := s.reportRecordsLocked(examID, sessionID, cfg, true)
+	if err != nil {
+		return ReportBatch{}, nil, err
+	}
+	partial, questions := reportPaperMeta(exam)
+	version := exam.CenterPaperVersion
+	if version == "" {
+		version = exam.PaperVersion
+	}
+	return ReportBatch{RoomID: s.reportRoomID(cfg), School: cfg.School, RoomName: cfg.RoomName,
+		SessionID: sessionID, SessionName: sessionName, ExamID: examID, BatchID: auth.NewUUID(), Records: records,
+		PaperVersion: version, MultiplePartial: partial, Questions: questions}, ids, nil
+}
+
+// 仅在中心确认整批已落库或重复内容完全相同时标记同步。
+// 冲突或回执丢失时整批保留，已写入的记录重试时按幂等重复处理。
+func verifyReceipt(body []byte, batch ReportBatch) error {
+	var r struct {
+		Code *int `json:"code"`
+		Data struct {
+			BatchID                              string `json:"batch_id"`
+			Received, Inserted, Updated, Ignored int
+			Duplicates                           *int `json:"duplicates"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &r); err != nil || r.Code == nil || *r.Code != 0 || r.Data.BatchID != batch.BatchID || r.Data.Received != len(batch.Records) {
+		return errors.New("中心回执无效或批次不匹配，未标记同步")
+	}
+	d := r.Data
+	if d.Duplicates == nil {
+		return errors.New("中心不支持成绩版本回执，请先升级数据中心")
+	}
+	if d.Inserted < 0 || d.Updated < 0 || d.Ignored < 0 || d.Inserted+d.Updated+d.Ignored != d.Received || d.Ignored != *d.Duplicates {
+		return errors.New("中心未确认全部成绩，请核对中心与本机的成绩版本后重试")
+	}
+	return nil
+}
+
 // PushNow 把符合条件且未上报的提交推送到外部中心。返回推送条数。
 func (s *Service) PushNow() (int, error) {
 	if !pushMu.TryLock() {
@@ -281,6 +329,13 @@ func (s *Service) PushNow() (int, error) {
 		return 0, errors.New("请先在「数据中心上报」页完成机房绑定")
 	}
 	s.FillReportDefaults(&cfg)
+	var closing int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM exam_sessions WHERE status<>'ended' AND end_at<=?`, nowStr()).Scan(&closing); err != nil {
+		return 0, err
+	}
+	if closing > 0 {
+		return 0, errors.New("仍有场次正在收卷，请稍后再上报")
+	}
 	var ungraded int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM submissions s JOIN exams e ON e.id=s.exam_id
 		WHERE s.status='submitted' AND s.synced=0 AND s.grading_status<>'graded'
@@ -304,19 +359,14 @@ func (s *Service) PushNow() (int, error) {
 		if sessionID != "" {
 			_ = s.db.QueryRow(`SELECT COALESCE(name,'') FROM exam_sessions WHERE id=?`, sessionID).Scan(&sessionName)
 		}
-		records, ids, err := s.buildReportRecords(examID, sessionID, cfg, true)
+		batch, ids, err := s.buildReportBatch(examID, sessionID, sessionName, cfg)
 		if err != nil {
 			return total, err
 		}
 		if len(ids) == 0 {
 			break
 		}
-		multiplePartial, questions := s.reportPaperMeta(examID)
-		batch := ReportBatch{
-			RoomID: s.reportRoomID(cfg), School: cfg.School, RoomName: cfg.RoomName,
-			SessionID: sessionID, SessionName: sessionName,
-			ExamID: examID, BatchID: auth.NewUUID(), MultiplePartial: multiplePartial, Questions: questions, Records: records,
-		}
+		records := batch.Records
 		body, err := json.Marshal(batch)
 		if err != nil {
 			return total, err
@@ -344,6 +394,8 @@ func (s *Service) PushNow() (int, error) {
 			resp.Body.Close()
 			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 				failMsg = fmt.Sprintf("中心返回 %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+			} else if err := verifyReceipt(respBody, batch); err != nil {
+				failMsg = err.Error()
 			}
 		}
 		now := nowStr()

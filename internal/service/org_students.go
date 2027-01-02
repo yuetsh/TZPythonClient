@@ -421,23 +421,6 @@ func newStudentLoginCode() string {
 	return strings.ToLower(auth.RandomToken(4))
 }
 
-// ResetStudentLoginCode 重新生成学生登录码，旧登录码立即失效。
-func (s *Service) ResetStudentLoginCode(examNo string) (string, error) {
-	examNo = strings.TrimSpace(examNo)
-	if examNo == "" {
-		return "", errors.New("准考证号不能为空")
-	}
-	code := newStudentLoginCode()
-	res, err := s.db.Exec(`UPDATE students SET login_code=?, updated_at=? WHERE exam_no=? AND deleted_at=''`, code, nowStr(), examNo)
-	if err != nil {
-		return "", err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return "", errNotFound
-	}
-	return code, nil
-}
-
 // DeleteStudent 软删除学生：只标记 deleted_at，保留学生行与场次考生名单，
 // 以免破坏历史场次、提交记录、导出与上报中的姓名/学校/班级；可在管理台恢复。
 func (s *Service) DeleteStudent(examNo string) error {
@@ -510,6 +493,26 @@ func (s *Service) ImportStudentsWithDefaultClass(rows []ImportRow, replace bool,
 	}
 	defaultClass = strings.TrimSpace(defaultClass)
 	localSchool := s.localSchool()
+	s.codesMu.Lock()
+	defer s.codesMu.Unlock()
+	var codes map[string]string
+	if localSchool != "" && s.GetReportConfig().Token != "" {
+		var nos []string
+		for _, row := range rows {
+			school, no := strings.TrimSpace(row.School), strings.TrimSpace(row.ExamNo)
+			if no != "" && strings.TrimSpace(row.Name) != "" && (school == "" || school == localSchool) {
+				nos = append(nos, no)
+			}
+		}
+		if len(nos) > 0 {
+			codes, err = s.fetchLoginCodes(localSchool, nos, "", false)
+			if err != nil {
+				return 0, nil, err
+			}
+		}
+	}
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, nil, err
@@ -558,12 +561,22 @@ func (s *Service) ImportStudentsWithDefaultClass(rows []ImportRow, replace bool,
 			errs = append(errs, fmt.Sprintf("第 %d 行：机房处理失败: %v", i+1, e))
 			continue
 		}
-		if _, e = tx.Exec(`INSERT INTO students(exam_no, school, name, class_id, room_id, login_code, password_hash, status, updated_at, deleted_at)
-			VALUES(?,?,?,?,?,?,'','active',?,'')
+		code := codes[r.ExamNo]
+		managed := code != ""
+		if !managed {
+			code = newStudentLoginCode()
+		}
+		if _, err = tx.Exec(`DELETE FROM sessions WHERE kind='student' AND subject=? AND EXISTS
+			(SELECT 1 FROM students WHERE exam_no=? AND (school<>? OR (? AND login_code<>?)))`, r.ExamNo, r.ExamNo, r.School, managed, code); err != nil {
+			return
+		}
+		if _, e = tx.Exec(`INSERT INTO students(exam_no, school, name, class_id, room_id, login_code, login_code_center, password_hash, status, updated_at, deleted_at)
+			VALUES(?,?,?,?,?,?,?,'','active',?,'')
 			ON CONFLICT(exam_no) DO UPDATE SET school=excluded.school, name=excluded.name, class_id=excluded.class_id, room_id=excluded.room_id,
-			login_code=CASE WHEN students.login_code='' THEN excluded.login_code ELSE students.login_code END,
+			login_code=CASE WHEN excluded.login_code_center OR students.login_code='' OR students.school<>excluded.school THEN excluded.login_code ELSE students.login_code END,
+			login_code_center=CASE WHEN students.school=excluded.school THEN MAX(students.login_code_center,excluded.login_code_center) ELSE excluded.login_code_center END,
 			password_hash='', status='active', updated_at=excluded.updated_at, deleted_at=''`,
-			r.ExamNo, r.School, r.Name, classID, roomID, newStudentLoginCode(), now); e != nil {
+			r.ExamNo, r.School, r.Name, classID, roomID, code, managed, now); e != nil {
 			errs = append(errs, fmt.Sprintf("第 %d 行：写入失败: %v", i+1, e))
 			continue
 		}

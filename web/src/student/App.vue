@@ -43,7 +43,7 @@
             <span class="tb-student">{{ exam.student_name }}｜{{ exam.exam_no }}</span>
           </div>
           <div class="tb-right">
-            <template v-if="exam.status === 'running' && !submitted">
+            <template v-if="canEdit">
               <span class="save-status" :class="saveStatus">{{ saveText }}</span>
               <button type="button" class="sheet-toggle" @click="sheetOpen = true">
                 答题卡<span v-if="totalQuestions">（{{ answeredCount }}/{{ totalQuestions }}）</span>
@@ -51,13 +51,13 @@
             </template>
             <span v-if="exam.status === 'running'" class="timer" :class="{ warn: remaining <= 300 }">{{ fmtTime(remaining) }}</span>
             <span class="badge status-badge" :class="submitted ? 'ok' : ''">{{ submitted ? '已提交' : '未提交' }}</span>
-            <n-button v-if="exam.status === 'running' && !submitted" type="primary" size="small" :disabled="submitting" :loading="submitting" @click="submitNow(false)">
+            <n-button v-if="canEdit" type="primary" size="small" :disabled="submitting" :loading="submitting" @click="submitNow(false)">
               {{ submitting ? '提交中…' : '提交试卷' }}
             </n-button>
             <n-button size="small" @click="logout">退出</n-button>
           </div>
         </div>
-        <div v-if="updatedQuestions.length && exam.status === 'running' && !submitted" class="paper-update" role="status">
+        <div v-if="updatedQuestions.length && canEdit" class="paper-update" role="status">
           <strong>试题已更新，请复查</strong>
           <div class="updated-questions">
             <n-button v-for="item in updatedQuestions" :key="item.id" size="small" @click="jumpTo(item.id)">第 {{ item.no }} 题</n-button>
@@ -85,6 +85,11 @@
           </div>
           <p class="muted" v-if="exam.start_at">考试开始时间：{{ fmtDateTime(exam.start_at) }}</p>
           <p class="muted">请稍候，开始时间到达后页面会自动进入答题。</p>
+        </div>
+
+        <div v-else-if="exam.status === 'closing' || (exam.status === 'running' && !submitted && remaining <= 0)" class="center-box card msg-card">
+          <h2>收卷中</h2>
+          <p class="muted">{{ submitted ? '试卷已提交。' : '答题时间已到，答案已锁定。请保持页面打开，等待交卷结果。' }}</p>
         </div>
 
         <div v-else-if="exam.status === 'ended'" class="center-box card msg-card">
@@ -308,7 +313,23 @@ const saveText = computed(() => {
 let saveTimer: any = null
 let tickTimer: any = null
 let pollTimer: any = null
-let autoSubmitted = false
+const canEdit = computed(() => exam.value?.status === 'running' && !submitted.value && remaining.value > 0 && !kicked.value)
+let loginEpoch = 0
+let loadId = 0
+let saveId = 0
+function cancelSave() {
+  clearTimeout(saveTimer)
+  saveId++
+  savingEnabled = false
+  saveStatus.value = ''
+}
+function leaveAccount() {
+  loginEpoch++
+  loadId++
+  cancelSave()
+  submitting.value = false
+  loading.value = false
+}
 let savingEnabled = false
 let pollBusy = false
 const remindedFiveMin = ref(false)
@@ -552,15 +573,22 @@ function collectAnswers() {
 }
 
 async function loadExam(silent = false) {
+  const id = ++loadId
   if (!silent) loading.value = true
   try {
     const data = await api<any>('GET', '/api/student/exam')
+    if (id !== loadId) return
     const prevStatus = exam.value?.status
     const wasSameExam = exam.value && exam.value.exam_id === data.exam_id && exam.value.session_id === data.session_id
+    if (!wasSameExam || data.status !== 'running' || data.submitted) cancelSave()
+    if (!wasSameExam) {
+      submitting.value = false
+      for (const k of Object.keys(runResults)) delete runResults[k]
+      for (const k of Object.keys(runInputs)) delete runInputs[k]
+    }
     if (data.status === 'running' && (prevStatus !== 'running' || !wasSameExam)) {
       updatedQuestions.value = []
       buildAnswers(data)
-      autoSubmitted = false
     } else if (data.status === 'running' && !data.submitted && data.paper_version !== exam.value.paper_version) {
       // 同步时题号和顺序固定。只比较学生可见字段，保留尚未自动保存的输入。
       const pending = new Set(updatedQuestions.value.map(item => item.id))
@@ -579,31 +607,29 @@ async function loadExam(silent = false) {
       anchorStartCountdown(data.start_at, data.server_time)
     }
   } finally {
-    if (!silent) loading.value = false
+    if (id === loadId) loading.value = false
   }
 }
 
 function scheduleSave() {
-  if (!exam.value || exam.value.status !== 'running' || submitted.value) return
+  if (!canEdit.value) return
+  const session_id = exam.value.session_id
+  const id = ++saveId
   saveStatus.value = 'saving'
   clearTimeout(saveTimer)
   saveTimer = setTimeout(async () => {
+    if (id !== saveId || !canEdit.value || exam.value.session_id !== session_id) return
     try {
-      await api('PUT', '/api/student/answers', { answers: collectAnswers() })
-      if (saveStatus.value === 'saving') saveStatus.value = 'saved'
+      await api('PUT', '/api/student/answers', { session_id, answers: collectAnswers() })
+      if (id !== saveId) return
+      saveStatus.value = 'saved'
       setTimeout(() => {
-        if (saveStatus.value === 'saved') saveStatus.value = ''
+        if (id === saveId) saveStatus.value = ''
       }, 2000)
     } catch (e: any) {
-      if (e instanceof ApiError && e.code === 40101) {
-        onKicked(e.message)
-        return
-      }
-      if (e instanceof ApiError && e.message.indexOf('结束') >= 0) {
-        exam.value.status = 'ended'
-        return
-      }
-      saveStatus.value = 'error'
+      if (id !== saveId) return
+      if (e instanceof ApiError && (e.code === 40100 || e.code === 40101)) onKicked(e.message)
+      else saveStatus.value = 'error'
     }
   }, 1000)
 }
@@ -618,8 +644,7 @@ watch(
 )
 
 function onKicked(msg: string) {
-  clearTimeout(saveTimer)
-  savingEnabled = false
+  leaveAccount()
   kickedMsg.value = msg || '你的账号已在其他设备登录，请重新登录'
   kicked.value = true
 }
@@ -663,8 +688,7 @@ async function doLogin() {
 }
 
 async function logout() {
-  clearTimeout(saveTimer)
-  savingEnabled = false
+  leaveAccount()
   try {
     await api('POST', '/api/student/logout')
   } catch (e) {
@@ -730,7 +754,7 @@ function setupQuestionObserver() {
 }
 
 watch(
-  [() => exam.value?.status, () => exam.value?.submitted, () => exam.value?.exam_id, () => (exam.value?.questions || []).length],
+  [() => exam.value?.status, () => exam.value?.submitted, () => exam.value?.session_id, () => (exam.value?.questions || []).length],
   () => {
     sheetOpen.value = false
     const key = scrollStorageKey()
@@ -791,71 +815,77 @@ function confirmSubmit(): Promise<boolean> {
 }
 
 async function submitNow(auto: boolean) {
-  if (submitting.value || !exam.value || exam.value.status !== 'running') return
-  if (!auto) {
-    if (!(await confirmSubmit())) return
-  }
+  if (kicked.value || submitting.value || submitted.value || exam.value?.status !== 'running') return
+  const session_id = exam.value.session_id
+  const epoch = loginEpoch
+  const current = () => epoch === loginEpoch && exam.value?.session_id === session_id
+  if (!auto && (!(await confirmSubmit()) || !current() || !canEdit.value || submitting.value)) return
+
+  // 只在原场次读取一次答案。重试可以跨过下一场开考，但不能读取或修改下一场的状态。
+  const payload = { session_id, answers: collectAnswers() }
+  const retryUntil = Math.min(monoNow(), deadlineMono) + 30000
   submitting.value = true
-  clearTimeout(saveTimer)
-  savingEnabled = false
+  cancelSave()
   try {
-    const res = await api<any>('POST', '/api/student/submit', { answers: collectAnswers() })
-    clearScrollState()
-    exam.value.submitted = true
-    exam.value.revision = res.revision
-    exam.value.submitted_at = res.submitted_at
-    saveStatus.value = ''
-    savingEnabled = false
-    if (auto) {
-      exam.value.status = 'ended'
-    }
-  } catch (e: any) {
-    if (e instanceof ApiError && e.code === 40101) {
-      onKicked(e.message)
-      return
-    }
-    if (auto) {
-      // 截止后的宽限期内继续重试提交，避免网络抖动丢失最后一次作答
-      const retry = () => {
-        if (autoSubmitted && exam.value && exam.value.status === 'running' && !exam.value.submitted) {
-          autoSubmitted = false
-          submitNow(true)
-        }
-      }
+    while (epoch === loginEpoch) {
       try {
-        await loadExam(true)
-        setTimeout(retry, 1500)
-      } catch (e2) {
-        setTimeout(retry, 1500)
+        const res = await api<any>('POST', '/api/student/submit', payload)
+        if (!current()) return
+        clearScrollState()
+        exam.value.submitted = true
+        exam.value.revision = res.revision
+        exam.value.submitted_at = res.submitted_at
+        return
+      } catch (e: any) {
+        if (epoch !== loginEpoch) return
+        if (e instanceof ApiError && (e.code === 40100 || e.code === 40101)) {
+          onKicked(e.message)
+          return
+        }
+        if (!auto && current() && canEdit.value) {
+          savingEnabled = true
+          scheduleSave()
+          fb.error(e.message || '提交失败，请重试')
+          return
+        }
+        if (e instanceof ApiError && e.status >= 400 && e.status < 500) return
+        await new Promise(resolve => setTimeout(resolve, 1500))
+        if (monoNow() >= retryUntil || (current() && submitted.value)) return
       }
-    } else {
-      savingEnabled = true
-      fb.error(e.message || '提交失败，请重试')
     }
   } finally {
-    submitting.value = false
+    if (current()) submitting.value = false
   }
+}
+
+function closeForSubmission() {
+  if (exam.value?.status !== 'running') return
+  remaining.value = 0
+  sheetOpen.value = false
+  cancelSave()
+  void submitNow(true)
+  exam.value.status = 'closing'
 }
 
 const runResults = reactive<Record<string, any>>({})
 const runInputs = reactive<Record<string, string>>({})
 async function runCode(q: any) {
-  if (runResults[q.id]?.running) return
+  if (!canEdit.value || runResults[q.id]?.running) return
   runResults[q.id] = { running: true }
   const pending = runResults[q.id]
   try {
-    const payload: any = { question_id: q.id, input: runInputs[q.id] || '' }
+    const payload: any = { session_id: exam.value.session_id, question_id: q.id, input: runInputs[q.id] || '' }
     if (q.type === 'program') payload.code = answers[q.id]?.code || ''
     else payload.blanks = (answers[q.id]?.blanks || []).map((x: any) => String(x ?? ''))
     const res = await api<any>('POST', '/api/student/run-code', payload)
     if (runResults[q.id] === pending) runResults[q.id] = { running: false, ...res }
   } catch (e: any) {
+    if (runResults[q.id] !== pending) return
     if (e instanceof ApiError && (e.code === 40100 || e.code === 40101)) {
       runResults[q.id] = { running: false }
       onKicked(e.message)
       return
     }
-    if (runResults[q.id] !== pending) return
     runResults[q.id] = {
       running: false, status: 'error', exit_code: -1, duration_ms: 0,
       stdout: '', stderr: e.message || '试运行失败',
@@ -878,7 +908,7 @@ function showFiveMinReminder() {
 }
 
 function tick() {
-  if (!exam.value) return
+  if (!exam.value || kicked.value) return
   if (exam.value.status === 'ready') {
     const sec = Math.max(0, Math.ceil((startDeadlineMono - monoNow()) / 1000))
     startRemaining.value = sec
@@ -894,9 +924,8 @@ function tick() {
   if (exam.value.status !== 'running') return
   const sec = Math.max(0, Math.ceil((deadlineMono - monoNow()) / 1000))
   remaining.value = sec
-  if (sec <= 0 && !autoSubmitted) {
-    autoSubmitted = true
-    submitNow(true)
+  if (sec <= 0) {
+    closeForSubmission()
     return
   }
   if (sec <= 300 && sec > 0 && !remindedFiveMin.value && !exam.value.submitted) {
@@ -906,44 +935,29 @@ function tick() {
 }
 
 async function poll() {
-  if (pollBusy || !exam.value) return
+  if (pollBusy || kicked.value || !exam.value) return
+  const epoch = loginEpoch
+  const previous = exam.value
   pollBusy = true
   try {
     const st = await api<any>('GET', '/api/student/status')
-    if (!exam.value) return
-    const prev = exam.value.status
-    if (st.exam_status === 'running') {
-      if (prev !== 'running') {
-        await loadExam(true)
-        return
-      }
-      if (typeof st.remaining_seconds === 'number') {
-        deadlineMono = monoNow() + st.remaining_seconds * 1000
-        remaining.value = st.remaining_seconds
-      }
-      if (st.submitted && !exam.value.submitted) {
-        await loadExam(true)
-      } else if (st.paper_version && st.paper_version !== exam.value.paper_version) {
-        // 教师同步了数据中心试卷的最新内容。
-        await loadExam(true)
-      }
-    } else if (st.exam_status === 'ended') {
-      if (prev !== 'ended') {
-        clearTimeout(saveTimer)
-        savingEnabled = false
-        await loadExam(true)
-      }
-    } else if (st.exam_status === 'ready') {
-      if (prev !== 'ready') {
-        await loadExam(true)
-      } else if (exam.value.start_at && (st as any).server_time) {
-        anchorStartCountdown(exam.value.start_at, (st as any).server_time)
-      }
-    } else if (prev !== 'no_exam') {
+    if (epoch !== loginEpoch || exam.value !== previous) return
+    const changed = st.session_id !== previous.session_id
+    if (previous.status === 'running' && (changed || st.exam_status === 'closing')) {
+      closeForSubmission()
+    }
+    if (changed || previous.status !== st.exam_status ||
+        (st.submitted && !previous.submitted) ||
+        (st.exam_status === 'running' && st.paper_version && st.paper_version !== previous.paper_version)) {
       await loadExam(true)
+    } else if (st.exam_status === 'running' && typeof st.remaining_seconds === 'number') {
+      deadlineMono = monoNow() + st.remaining_seconds * 1000
+      remaining.value = st.remaining_seconds
+    } else if (st.exam_status === 'ready') {
+      anchorStartCountdown(previous.start_at, st.server_time)
     }
   } catch (e: any) {
-    if (e instanceof ApiError && (e.code === 40100 || e.code === 40101)) {
+    if (epoch === loginEpoch && e instanceof ApiError && (e.code === 40100 || e.code === 40101)) {
       onKicked(e.message)
     }
   } finally {
@@ -976,6 +990,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  leaveAccount()
   onPageHide()
   if (scrollSaveRaf) cancelAnimationFrame(scrollSaveRaf)
   restoreGen++

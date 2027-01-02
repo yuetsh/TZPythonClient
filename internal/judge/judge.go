@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -112,6 +113,17 @@ func (l *limitedBuffer) String() string {
 	return l.buf.String()
 }
 
+// 在资源限制生效后才放行学生代码。用独立的启动标记区分解释器故障和学生主动退出。
+const pythonReady = "TZ_READY\n"
+const pythonLauncher = `import sys, runpy
+if sys.stdin.buffer.read(1) != b"1":
+    raise SystemExit(1)
+sys.argv = sys.argv[1:]
+sys.stderr.buffer.write(b"TZ_READY\n")
+sys.stderr.buffer.flush()
+runpy.run_path(sys.argv[0], run_name="__main__")
+`
+
 // RunPython 在临时目录执行学生代码。timeoutMS<=0 用默认值，上限 MaxTimeLimitMS。
 func RunPython(ctx context.Context, python, code, input string, timeoutMS int) RunResult {
 	if strings.TrimSpace(code) == "" {
@@ -145,9 +157,12 @@ func RunPython(ctx context.Context, python, code, input string, timeoutMS int) R
 
 	cmd := buildPythonCommand(python, mainPy, timeoutMS)
 	cmd.Dir = tmp
-	cmd.Stdin = strings.NewReader(input)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return RunResult{SystemError: true, Status: "error", ExitCode: -1, Stderr: err.Error()}
+	}
 	stdout := &limitedBuffer{limit: OutputLimit}
-	stderr := &limitedBuffer{limit: OutputLimit}
+	stderr := &limitedBuffer{limit: OutputLimit + len(pythonReady)}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	// 精简环境变量，避免读取教师机敏感信息
@@ -165,7 +180,7 @@ func RunPython(ctx context.Context, python, code, input string, timeoutMS int) R
 
 	start := time.Now()
 	if err := cmd.Start(); err != nil {
-		os.RemoveAll(tmp)
+		_ = stdin.Close()
 		res := RunResult{SystemError: true, Status: "error", ExitCode: -1, Stdout: stdout.String(), Stderr: stderr.String(), DurationMS: int(time.Since(start).Milliseconds())}
 		if res.Stderr == "" {
 			res.Stderr = "无法启动 Python，请检查解释器路径和执行权限。"
@@ -174,20 +189,35 @@ func RunPython(ctx context.Context, python, code, input string, timeoutMS int) R
 		return res
 	}
 	sb := attachSandbox(cmd)
-	done := make(chan struct{})
+	if sb == nil {
+		_ = stdin.Close()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return RunResult{SystemError: true, Status: "error", ExitCode: -1, Stderr: "无法启用判题资源限制"}
+	}
 	go func() {
-		select {
-		case <-tctx.Done():
-			sb.Kill()
-		case <-done:
-		}
+		defer stdin.Close()
+		_, _ = io.WriteString(stdin, "1"+input)
 	}()
-	runErr := cmd.Wait()
-	close(done)
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	var runErr error
+	select {
+	case runErr = <-done:
+	case <-tctx.Done():
+		sb.Kill()
+		runErr = <-done
+	}
 	sb.Close()
 	dur := int(time.Since(start).Milliseconds())
-
-	res := RunResult{Stdout: stdout.String(), Stderr: stderr.String(), DurationMS: dur}
+	msg := stderr.String()
+	if !strings.HasPrefix(msg, pythonReady) || ctx.Err() != nil {
+		if msg == "" {
+			msg = "Python 启动失败，请检查解释器和资源限制"
+		}
+		return RunResult{SystemError: true, Status: "error", ExitCode: -1, Stderr: msg, Reason: msg, DurationMS: dur}
+	}
+	res := RunResult{Stdout: stdout.String(), Stderr: strings.TrimPrefix(msg, pythonReady), DurationMS: dur}
 
 	if tctx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
 		res.Status = "timeout"

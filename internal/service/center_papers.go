@@ -14,6 +14,8 @@ import (
 
 // CenterPaper 是数据中心试卷库中的一份可拉取试卷。
 type CenterPaper struct {
+	Version         string `json:"version,omitempty"`
+	AnswersReleased bool   `json:"answers_released"`
 	FullCreditCount int    `json:"full_credit_count,omitempty"`
 	VoidCount       int    `json:"void_count,omitempty"`
 	ID              string `json:"id"`
@@ -25,6 +27,10 @@ type CenterPaper struct {
 }
 
 func (s *Service) centerRequest(method, path string, timeout time.Duration) (*http.Response, error) {
+	return s.centerRequestBody(method, path, nil, timeout)
+}
+
+func (s *Service) centerRequestBody(method, path string, body io.Reader, timeout time.Duration) (*http.Response, error) {
 	s.tryCompleteRoomBinding("system")
 	cfg := s.GetReportConfig()
 	reportURL := strings.TrimSpace(cfg.URL)
@@ -35,9 +41,12 @@ func (s *Service) centerRequest(method, path string, timeout time.Duration) (*ht
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequest(method, base+path, nil)
+	req, err := http.NewRequest(method, base+path, body)
 	if err != nil {
 		return nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	if tok := strings.TrimSpace(cfg.Token); tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)

@@ -64,25 +64,22 @@ type jobObjectExtendedLimitInformationStruct struct {
 
 // buildPythonCommand 使用 -I 隔离模式启动 Python，并由调用方在启动后挂入 Job Object。
 func buildPythonCommand(python, mainPy string, timeoutMS int) *exec.Cmd {
-	cmd := exec.Command(python, "-I", "-B", mainPy)
+	cmd := exec.Command(python, "-I", "-B", "-X", "utf8", "-c", pythonLauncher, mainPy)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
 	return cmd
 }
 
 type procSandbox struct {
 	job syscall.Handle
-	pid int
 }
 
 func attachSandbox(cmd *exec.Cmd) *procSandbox {
-	sb := &procSandbox{}
 	if cmd.Process == nil {
-		return sb
+		return nil
 	}
-	sb.pid = cmd.Process.Pid
 	job, _, _ := procCreateJobObjectW.Call(0, 0)
 	if job == 0 {
-		return sb
+		return nil
 	}
 	var info jobObjectExtendedLimitInformationStruct
 	info.BasicLimitInformation.LimitFlags = jobObjectLimitKillOnJobClose | jobObjectLimitProcessMemory | jobObjectLimitActiveProcess
@@ -96,35 +93,24 @@ func attachSandbox(cmd *exec.Cmd) *procSandbox {
 	)
 	if ok == 0 {
 		syscall.CloseHandle(syscall.Handle(job))
-		return sb
+		return nil
 	}
 	h, _, _ := procOpenProcess.Call(processSetQuota|processTerminate|processQueryLimited, 0, uintptr(uint32(cmd.Process.Pid)))
 	if h == 0 {
 		syscall.CloseHandle(syscall.Handle(job))
-		return sb
+		return nil
 	}
 	assigned, _, _ := procAssignProcessToJob.Call(job, h)
 	syscall.CloseHandle(syscall.Handle(h))
 	if assigned == 0 {
 		syscall.CloseHandle(syscall.Handle(job))
-		return sb
+		return nil
 	}
-	sb.job = syscall.Handle(job)
-	return sb
+	return &procSandbox{job: syscall.Handle(job)}
 }
 
-// Kill 终止 Job 内的全部进程；Job 不可用时回退为终止主进程。
 func (s *procSandbox) Kill() {
-	if s.job != 0 {
-		procTerminateJobObject.Call(uintptr(s.job), 1)
-		return
-	}
-	if s.pid > 0 {
-		if p, err := syscall.OpenProcess(processTerminate, false, uint32(s.pid)); err == nil {
-			_ = syscall.TerminateProcess(p, 1)
-			syscall.CloseHandle(p)
-		}
-	}
+	procTerminateJobObject.Call(uintptr(s.job), 1)
 }
 
 // Close 关闭 Job 句柄：KILL_ON_JOB_CLOSE 会清掉残留子进程。

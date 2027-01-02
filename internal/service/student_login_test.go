@@ -72,9 +72,16 @@ func TestStudentLoginByExamNoAndLoginCode(t *testing.T) {
 	}
 
 	// 重置登录码后旧码失效
+	oldSession, _, err := svc.StudentLogin("S001", code, "10.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	newCode, err := svc.ResetStudentLoginCode("S001")
 	if err != nil || newCode == "" || newCode == code {
 		t.Fatalf("reset login code: %q err=%v", newCode, err)
+	}
+	if _, _, ok := svc.GetSession("student", oldSession); ok {
+		t.Fatal("old session remains valid after login code reset")
 	}
 	if _, _, err := svc.StudentLogin("S001", code, "10.0.0.7"); err == nil {
 		t.Fatal("old login_code should fail after reset")

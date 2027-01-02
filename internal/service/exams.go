@@ -37,7 +37,7 @@ var stemPolicy = func() *bluemonday.Policy {
 }()
 
 func StripHTML(s string) string {
-	return strings.TrimSpace(bluemonday.StrictPolicy().Sanitize(s))
+	return bluemonday.StrictPolicy().Sanitize(s)
 }
 
 const ExamSourceCenter = "center"
@@ -281,7 +281,7 @@ func (s *Service) applySessions(e *Exam) {
 		return
 	}
 	now := time.Now().UTC()
-	var active, scheduled, ended *sessionBrief
+	var active, closing, scheduled, ended *sessionBrief
 	for i := range list {
 		it := &list[i]
 		switch sessionState(it.status, it.startAt, it.endAt, now) {
@@ -289,6 +289,8 @@ func (s *Service) applySessions(e *Exam) {
 			if active == nil || it.startAt > active.startAt {
 				active = it
 			}
+		case "closing":
+			closing = it
 		case "scheduled":
 			if scheduled == nil || it.startAt < scheduled.startAt {
 				scheduled = it
@@ -303,6 +305,9 @@ func (s *Service) applySessions(e *Exam) {
 	case active != nil:
 		e.Status = "running"
 		e.StartAt, e.EndAt = active.startAt, active.endAt
+	case closing != nil:
+		e.Status = "closing"
+		e.StartAt, e.EndAt = closing.startAt, closing.endAt
 	case scheduled != nil:
 		e.Status = "ready"
 		e.StartAt, e.EndAt = scheduled.startAt, scheduled.endAt
@@ -471,6 +476,9 @@ func (s *Service) saveExamLocked(in ExamInput, actor, source, centerPaperID, cen
 		return s.loadExam(id)
 	}
 	if source == ExamSourceCenter {
+		if cur.Status == "closing" {
+			return nil, errors.New("正在收卷，暂不能同步试卷")
+		}
 		compatible := papersCompatibleForSync(cur.Paper, &in.Paper)
 		if cur.Status == "running" && !compatible {
 			return nil, errors.New("考试进行中且试卷结构发生变化（题目/题型/选项/填空数量不同），不能更新；考试期间只能同步题干、选项文字、分值等不改变作答结构的修正")
@@ -523,8 +531,8 @@ func (s *Service) DeleteExam(id string, actor string) error {
 	if err != nil {
 		return err
 	}
-	if cur.Status == "running" {
-		return errors.New("考试进行中，不能删除")
+	if cur.Status == "running" || cur.Status == "closing" {
+		return errors.New("考试进行中或正在收卷，不能删除")
 	}
 	var n int
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM submissions WHERE exam_id=?`, id).Scan(&n)
@@ -591,7 +599,7 @@ func (s *Service) StartExam(id, actor string, startAt, endAt time.Time) (*Sessio
 func (s *Service) CurrentSession() *Session {
 	now := nowStr()
 	var id string
-	if err := s.db.QueryRow(`SELECT id FROM exam_sessions WHERE status<>'ended' AND start_at<=? AND end_at>? ORDER BY start_at DESC, id DESC LIMIT 1`, now, now).Scan(&id); err == nil {
+	if err := s.db.QueryRow(`SELECT id FROM exam_sessions WHERE status<>'ended' AND start_at<=? AND end_at>? ORDER BY start_at DESC, id DESC LIMIT 1`, now, fmtTime(time.Now().Add(-graceSeconds*time.Second))).Scan(&id); err == nil {
 		if ss, err := s.loadSession(id, false); err == nil {
 			return ss
 		}

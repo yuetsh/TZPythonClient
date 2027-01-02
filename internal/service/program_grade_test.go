@@ -51,10 +51,10 @@ func TestProgramOJTestCasesGrading(t *testing.T) {
 	}
 	for _, c := range cases {
 		answers := map[string]json.RawMessage{"q1": json.RawMessage(`{"code":` + mustJSON(t, c.code) + `}`)}
-		if err := svc.StudentSaveDraft(c.examNo, answers); err != nil {
+		if err := svc.StudentSaveDraft(c.examNo, sess.ID, answers); err != nil {
 			t.Fatal(err)
 		}
-		rev, _, err := svc.StudentSubmit(c.examNo, answers, "", "")
+		rev, _, err := svc.StudentSubmit(c.examNo, sess.ID, answers, "", "")
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -283,7 +283,7 @@ function typeLabel(t: string) {
   return m[t] || t
 }
 function statusLabel(s: string) {
-  const m: Record<string, string> = { draft: '草稿', ready: '待开考', running: '进行中', ended: '已结束' }
+  const m: Record<string, string> = { draft: '草稿', ready: '待开考', running: '进行中', closing: '收卷中', ended: '已结束' }
   return m[s] || s
 }
 function studentStatusText(s: string) {

@@ -31,3 +31,26 @@ func TestClaimNextJobPreventsDuplicateClaims(t *testing.T) {
 	}
 	svc.releaseJob(job, false)
 }
+
+func TestWorkerBackoffReachesNextJob(t *testing.T) {
+	s, _ := newSessionTestService(t)
+	n := nowStr()
+	if _, err := s.db.Exec(`INSERT INTO submissions(session_id,exam_id,exam_no,status,grading_status,created_at,updated_at) VALUES ('','missing','S001','submitted','grading',?,?)`, n, n); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"a", "b"} {
+		if _, err := s.db.Exec(`INSERT INTO submission_scores(submission_id,question_id,qtype,max_score,status,updated_at) VALUES(1,?,'program',5,'pending_run',?)`, id, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, ok := s.claimNextJob()
+	if !ok {
+		t.Fatal("expected task")
+	}
+	done := s.processRun(first)
+	s.releaseJob(first, !done)
+	next, ok := s.claimNextJob()
+	if !ok || next.QuestionID != "b" {
+		t.Fatalf("missing paper should back off rather than starve next job: %+v", next)
+	}
+}

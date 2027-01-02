@@ -142,16 +142,16 @@ func TestSessionsRosterScopeAndTime(t *testing.T) {
 	if err != nil || got.Status != "ready" || got.SessionID != s3.ID || got.StartAt == "" {
 		t.Fatalf("S002 should be ready with start time, got %+v err=%v", got, err)
 	}
-	if err := svc.StudentSaveDraft("S002", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}); err == nil {
+	if err := svc.StudentSaveDraft("S002", s3.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}); err == nil {
 		t.Fatal("draft before start should fail")
 	}
 
 	// 进行中场次可保存草稿并提交
 	answers := map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}
-	if err := svc.StudentSaveDraft("S001", answers); err != nil {
+	if err := svc.StudentSaveDraft("S001", s1.ID, answers); err != nil {
 		t.Fatalf("save draft: %v", err)
 	}
-	if _, _, err := svc.StudentSubmit("S001", answers, "10.0.0.1", "test"); err != nil {
+	if _, _, err := svc.StudentSubmit("S001", s1.ID, answers, "10.0.0.1", "test"); err != nil {
 		t.Fatalf("submit: %v", err)
 	}
 	got, err = svc.StudentGetExam("S001")
@@ -160,7 +160,7 @@ func TestSessionsRosterScopeAndTime(t *testing.T) {
 	}
 
 	// 结束场次后状态变为 ended，草稿自动提交
-	_ = svc.StudentSaveDraft("S001", answers)
+	_ = svc.StudentSaveDraft("S001", s1.ID, answers)
 	if err := svc.EndExamSession(s1.ID, "admin", false); err != nil {
 		t.Fatal(err)
 	}
@@ -362,18 +362,18 @@ func TestServerEnforcesEndTimeAgainstClockTampering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.StudentSaveDraft("S001", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}); err != nil {
+	if err := svc.StudentSaveDraft("S001", sess.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}); err != nil {
 		t.Fatal(err)
 	}
-	// 结束时间后的宽限期内仍可保存最后一次作答，但不再允许试运行
+	// 收卷期间禁止修改草稿和试运行，保留截止前已保存的作答
 	past := fmtTime(now.Add(-10 * time.Second))
 	if _, err := svc.db.Exec(`UPDATE exam_sessions SET end_at=? WHERE id=?`, past, sess.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.StudentSaveDraft("S001", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":false}`)}); err != nil {
-		t.Fatalf("draft within grace should be accepted: %v", err)
+	if err := svc.StudentSaveDraft("S001", sess.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":false}`)}); err == nil {
+		t.Fatal("draft within grace should be locked")
 	}
-	if _, err := svc.RunStudentCode("S001", "q1", "print(1)", nil, ""); err == nil || !strings.Contains(err.Error(), "结束") {
+	if _, err := svc.RunStudentCode("S001", sess.ID, "q1", "print(1)", nil, ""); err == nil || !strings.Contains(err.Error(), "结束") {
 		t.Fatalf("run after end should be rejected, got %v", err)
 	}
 	// 宽限期内的自动交卷不应提前触发
@@ -390,10 +390,10 @@ func TestServerEnforcesEndTimeAgainstClockTampering(t *testing.T) {
 	if _, err := svc.db.Exec(`UPDATE exam_sessions SET end_at=? WHERE id=?`, tooLate, sess.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.StudentSaveDraft("S001", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}); err == nil {
+	if err := svc.StudentSaveDraft("S001", sess.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}); err == nil {
 		t.Fatal("draft after grace should be rejected")
 	}
-	if _, _, err := svc.StudentSubmit("S001", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}, "", ""); err == nil {
+	if _, _, err := svc.StudentSubmit("S001", sess.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}, "", ""); err == nil {
 		t.Fatal("submit after grace should be rejected")
 	}
 	// 超过宽限期后服务端自动把已保存草稿交卷，不依赖学生端脚本
@@ -401,7 +401,7 @@ func TestServerEnforcesEndTimeAgainstClockTampering(t *testing.T) {
 	if err := svc.db.QueryRow(`SELECT status, answers_json FROM submissions WHERE session_id=? AND exam_no='S001'`, sess.ID).Scan(&subStatus, &answers); err != nil {
 		t.Fatal(err)
 	}
-	if subStatus != "submitted" || !strings.Contains(answers, "false") {
+	if subStatus != "submitted" || !strings.Contains(answers, "true") {
 		t.Fatalf("draft should be auto-submitted after grace, got status=%s answers=%s", subStatus, answers)
 	}
 }

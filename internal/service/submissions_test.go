@@ -153,11 +153,12 @@ func TestListExamStudentsStatusMatrix(t *testing.T) {
 	svc, roomID := newSessionTestService(t)
 	exam := newTestExam(t, svc, "状态检查")
 	now := time.Now().UTC()
-	if _, err := svc.CreateExamSession(SessionInput{
+	sess, err := svc.CreateExamSession(SessionInput{
 		ExamID: exam.ID, RoomID: roomID("303"), Name: "进行中",
 		StartAt: fmtTime(now.Add(-1 * time.Minute)), EndAt: fmtTime(now.Add(30 * time.Minute)),
 		StudentExamNos: []string{"S001", "S002", "S003"},
-	}, "admin"); err != nil {
+	}, "admin")
+	if err != nil {
 		t.Fatal(err)
 	}
 	statusOf := func() map[string]string {
@@ -185,7 +186,7 @@ func TestListExamStudentsStatusMatrix(t *testing.T) {
 		t.Fatalf("after login = %v", st)
 	}
 	// 已登录且有草稿：作答中
-	if err := svc.StudentSaveDraft("S001", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}); err != nil {
+	if err := svc.StudentSaveDraft("S001", sess.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}); err != nil {
 		t.Fatal(err)
 	}
 	if st := statusOf(); st["S001"] != "draft" {
@@ -212,7 +213,7 @@ func TestListExamStudentsStatusMatrix(t *testing.T) {
 		t.Fatalf("after re-login = %v", st)
 	}
 	// 已提交状态不受登录态影响
-	if _, _, err := svc.StudentSubmit("S001", nil, "10.0.0.2", "test"); err != nil {
+	if _, _, err := svc.StudentSubmit("S001", sess.ID, nil, "10.0.0.2", "test"); err != nil {
 		t.Fatal(err)
 	}
 	if st := statusOf(); st["S001"] != "submitted" {
@@ -275,7 +276,7 @@ func TestListExamStudentsEndedSessionStatus(t *testing.T) {
 	if st := statusOf(); st["S001"] != "online" || st["S002"] != "unsubmitted" {
 		t.Fatalf("running statuses = %v", st)
 	}
-	if _, _, err := svc.StudentSubmit("S002", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}, "10.0.0.2", "test"); err != nil {
+	if _, _, err := svc.StudentSubmit("S002", s.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}, "10.0.0.2", "test"); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.EndExamSession(s.ID, "admin", false); err != nil {
@@ -299,11 +300,12 @@ func TestListExamStudentsHeartbeatTimeout(t *testing.T) {
 	svc, roomID := newSessionTestService(t)
 	exam := newTestExam(t, svc, "心跳检查")
 	now := time.Now().UTC()
-	if _, err := svc.CreateExamSession(SessionInput{
+	sess, err := svc.CreateExamSession(SessionInput{
 		ExamID: exam.ID, RoomID: roomID("303"), Name: "进行中",
 		StartAt: fmtTime(now.Add(-1 * time.Minute)), EndAt: fmtTime(now.Add(30 * time.Minute)),
 		StudentExamNos: []string{"S001"},
-	}, "admin"); err != nil {
+	}, "admin")
+	if err != nil {
 		t.Fatal(err)
 	}
 	statusOf := func() string {
@@ -323,7 +325,7 @@ func TestListExamStudentsHeartbeatTimeout(t *testing.T) {
 	if st := statusOf(); st != "online" {
 		t.Fatalf("after login = %s", st)
 	}
-	if err := svc.StudentSaveDraft("S001", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}); err != nil {
+	if err := svc.StudentSaveDraft("S001", sess.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}); err != nil {
 		t.Fatal(err)
 	}
 	if st := statusOf(); st != "draft" {

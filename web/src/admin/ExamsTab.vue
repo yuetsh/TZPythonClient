@@ -22,6 +22,7 @@
                 <td class="muted">{{ idx + 1 }}</td>
                 <td class="wrap-cell"><strong>{{ e.title }}</strong>
                   <span v-if="e.source === 'center'" class="tag" style="margin-left: 6px">数据中心</span>
+                  <div v-if="e.source === 'center' && !e.center_paper_version" class="muted">旧版试卷，请重新拉取后再获取答案</div>
                   <div class="muted mono" style="font-size: 12px">{{ e.id }}</div>
                 </td>
                 <td><n-tag size="small" :type="statusType(e.status)" :bordered="false" round>{{ statusLabel(e.status) }}</n-tag></td>
@@ -78,9 +79,10 @@
                   <div class="actions" style="flex-wrap: nowrap">
                     <n-button v-if="ss.status === 'scheduled'" size="small" @click="openSessionSettings(ss)">编辑场次</n-button>
                     <n-button v-if="ss.status === 'scheduled' || ss.status === 'running'" size="small" @click="openSessionStudents(ss)">考生名单</n-button>
+                    <n-button v-if="ss.status === 'scheduled' || ss.status === 'running'" size="small" :disabled="!!printing" @click="printSlips(ss)">打印凭条</n-button>
                     <n-button v-if="ss.status === 'running'" size="small" @click="extendSession(ss)">延时</n-button>
-                    <n-button v-if="ss.status !== 'ended'" size="small" type="error" secondary @click="endSession(ss)">结束</n-button>
-                    <n-button v-if="ss.status !== 'running' && ss.submission_count === 0" size="small" type="error" secondary @click="deleteSession(ss)">删除</n-button>
+                    <n-button v-if="ss.status === 'scheduled' || ss.status === 'running'" size="small" type="error" secondary @click="endSession(ss)">结束</n-button>
+                    <n-button v-if="ss.status !== 'running' && ss.status !== 'closing' && ss.submission_count === 0" size="small" type="error" secondary @click="deleteSession(ss)">删除</n-button>
                   </div>
                 </td>
               </tr>
@@ -121,6 +123,7 @@
             <tr v-for="(p, idx) in centerModal.papers" :key="p.id">
               <td class="muted">{{ idx + 1 }}</td>
               <td><strong>{{ p.title }}</strong>
+                <div class="muted">{{ p.answers_released ? '答案已发布' : '答案未发布' }}</div>
                 <div v-if="p.full_credit_count || p.void_count" class="muted">全员给分 {{ p.full_credit_count || 0 }} 题 · 作废 {{ p.void_count || 0 }} 题</div>
               </td>
               <td class="muted break">{{ p.filename }}</td>
@@ -309,11 +312,22 @@
         </div>
       </template>
     </n-modal>
+    <Teleport to="body">
+      <div v-if="printing" class="login-slips">
+        <article v-for="st in printing.students" :key="st.exam_no">
+          <strong>{{ printing.session.exam_title }} · {{ printing.session.name }}</strong>
+          <div>{{ st.school }} {{ printing.session.room_name || st.room_name }} {{ st.class_name }}</div>
+          <div>{{ st.name }}　准考证号 <b>{{ st.exam_no }}</b></div>
+          <div>登录码 <b class="code">{{ st.login_code }}</b></div>
+          <small>请本人保管，切勿转发或分享。</small>
+        </article>
+      </div>
+    </Teleport>
   </div>
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent, h, reactive, ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { nextTick, defineAsyncComponent, h, reactive, ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { NInputNumber } from 'naive-ui'
 import { adminApi, fmtDateTime } from '../shared/api'
 import { useFeedback } from '../shared/feedback'
@@ -449,14 +463,14 @@ function fmtShort(s?: string | null) {
   return full ? full.slice(0, 16) : ''
 }
 function statusLabel(s: string) {
-  const m: Record<string, string> = { draft: '草稿', ready: '待开考', running: '进行中', ended: '已结束' }
+  const m: Record<string, string> = { draft: '草稿', ready: '待开考', running: '进行中', closing: '收卷中', ended: '已结束' }
   return m[s] || s
 }
 function statusType(s: string): 'success' | 'default' | 'warning' | 'error' {
   return s === 'running' ? 'success' : s === 'ended' ? 'default' : 'warning'
 }
 function sessionStatusLabel(s: string) {
-  const m: Record<string, string> = { scheduled: '未开始', running: '进行中', ended: '已结束' }
+  const m: Record<string, string> = { scheduled: '未开始', running: '进行中', closing: '收卷中', ended: '已结束' }
   return m[s] || s
 }
 function sessionStatusType(s: string): 'success' | 'default' | 'warning' | 'error' {
@@ -525,6 +539,33 @@ async function load() {
   }
 }
 
+const printing = ref<{ session: any; students: any[] } | null>(null)
+function finishPrinting() {
+  document.body.classList.remove('printing-slips')
+  printing.value = null
+  window.removeEventListener('afterprint', finishPrinting)
+}
+async function printSlips(session: any) {
+  try {
+    const [full, roster] = await Promise.all([
+      adminApi<any>('GET', `/api/admin/sessions/${session.id}`),
+      adminApi<any[]>('GET', '/api/admin/students'),
+    ])
+    const members = new Set(full.student_exam_nos)
+    const active = roster.filter(st => members.has(st.exam_no) && st.status === 'active' && st.login_code)
+    if (!active.length) return fb.error('本场没有可打印登录凭条的考生')
+    printing.value = { session: full, students: active }
+    await nextTick()
+    document.body.classList.add('printing-slips')
+    window.addEventListener('afterprint', finishPrinting)
+    window.print()
+  } catch (err: any) {
+    finishPrinting()
+    fb.error(err.message || '打印失败')
+  }
+}
+onBeforeUnmount(finishPrinting)
+
 async function openPreview(id: string) {
   previewModal.show = true
   previewModal.loading = true
@@ -586,6 +627,7 @@ function localExamFor(p: any) {
 function hasCenterUpdate(p: any) {
   const local = localExamFor(p)
   if (!local) return false
+  if (p.version) return local.center_paper_version !== p.version
   const centerAt = (p.updated_at || '').trim()
   if (!centerAt) return false
   return (local.center_updated_at || '') !== centerAt
@@ -961,5 +1003,25 @@ onBeforeUnmount(() => clearInterval(refreshTimer))
   .opt-row > .opt-text { flex: 1 1 140px; }
   .start-row { flex-wrap: wrap; }
   .start-row > label { flex: 1 1 100%; }
+}
+</style>
+
+<style>
+.login-slips { display: none; }
+@media print {
+  body.printing-slips > :not(.login-slips) { display: none !important; }
+  body.printing-slips { background: white; margin: 0; }
+  .login-slips { display: block; color: #111; font: 11pt/1.6 sans-serif; }
+  .login-slips article {
+    display: inline-block;
+    vertical-align: top;
+    width: 49%;
+    padding: 5mm;
+    border: 1px dashed #555;
+    box-sizing: border-box;
+    break-inside: avoid;
+    overflow-wrap: anywhere;
+  }
+  .login-slips .code { font: bold 15pt monospace; letter-spacing: 1pt; }
 }
 </style>

@@ -517,6 +517,14 @@ func (s *Service) ImportAllData(zipData []byte, actor string) (TransferImportRes
 		}
 	}
 
+	// 旧版迁移包在数据库迁移完成后才插入学生，需另行补齐登录码。
+	if _, err := tx.Exec(`UPDATE students SET login_code=lower(hex(randomblob(4))) WHERE trim(login_code)=''`); err != nil {
+		return TransferImportResult{}, err
+	}
+	if _, err := tx.Exec(`UPDATE submissions SET synced_version=score_version WHERE synced=1 AND synced_version=0`); err != nil {
+		return TransferImportResult{}, err
+	}
+
 	// 覆盖学校机房 / 上报配置（不存在则清空，保持与源数据一致）。
 	ph := make([]string, len(transferSettingKeys))
 	arr := make([]any, len(transferSettingKeys))

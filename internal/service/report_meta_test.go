@@ -56,7 +56,7 @@ func TestReportPaperMeta(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	partial, questions := svc.reportPaperMeta(exam.ID)
+	partial, questions := reportPaperMeta(exam)
 	if !partial || len(questions) != 3 {
 		t.Fatalf("meta = %v len=%d", partial, len(questions))
 	}
@@ -94,21 +94,25 @@ func TestPushNowIncludesPaperMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	if _, err := svc.CreateExamSession(SessionInput{
+	sess, err := svc.CreateExamSession(SessionInput{
 		ExamID: exam.ID, RoomID: roomID("303"), Name: "第一场",
 		StartAt: fmtTime(now.Add(-time.Minute)), EndAt: fmtTime(now.Add(10 * time.Minute)),
 		StudentExamNos: []string{"S001"},
-	}, "admin"); err != nil {
+	}, "admin")
+	if err != nil {
 		t.Fatal(err)
 	}
 	answers := map[string]json.RawMessage{
 		"q1": json.RawMessage(`{"choice":"B"}`),
 		"q2": json.RawMessage(`{"blanks":["x"]}`),
 	}
-	if _, _, err := svc.StudentSubmit("S001", answers, "10.0.0.1", "test"); err != nil {
+	if _, _, err := svc.StudentSubmit("S001", sess.ID, answers, "10.0.0.1", "test"); err != nil {
 		t.Fatal(err)
 	}
 
+	if err := svc.EndExamSession(sess.ID, "admin", false); err != nil {
+		t.Fatal(err)
+	}
 	var mu sync.Mutex
 	var batches []ReportBatch
 	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -121,7 +125,7 @@ func TestPushNowIncludesPaperMetadata(t *testing.T) {
 		batches = append(batches, b)
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"code":0,"message":"ok"}`))
+		writeReceipt(w, b)
 	}))
 	defer center.Close()
 	if err := svc.SaveReportConfig(ReportConfig{

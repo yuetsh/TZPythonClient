@@ -51,6 +51,9 @@ type Service struct {
 	stopOnce sync.Once
 	wg       sync.WaitGroup
 
+	codesMu sync.Mutex // 串行同步与重置，避免较早的中心响应覆盖新码
+	loginMu sync.Mutex // 登录校验、发放会话与本机登录码变更互斥
+
 	claimMu    sync.Mutex
 	runClaims  map[string]bool
 	runBackoff map[string]time.Time
@@ -69,7 +72,7 @@ func New(db *sql.DB, dataDir, version string, logf func(string, ...any)) *Servic
 		dataDir:    dataDir,
 		version:    version,
 		logf:       logf,
-		runWake:    make(chan struct{}, 1),
+		runWake:    make(chan struct{}, gradingWorkerCount),
 		runSem:     make(chan struct{}, 8),
 		stopCh:     make(chan struct{}),
 		runClaims:  map[string]bool{},
@@ -110,12 +113,13 @@ const gradingWorkerCount = 4
 
 // Start 启动后台 worker：程序运行队列与考试超时检查。
 func (s *Service) Start() {
-	s.wg.Add(gradingWorkerCount + 1)
+	s.wg.Add(gradingWorkerCount + 2)
 	for i := 0; i < gradingWorkerCount; i++ {
 		go s.runWorker()
 	}
 	s.wakeRunner()
 	go s.tickLoop()
+	go s.loginCodeLoop()
 }
 
 func (s *Service) Stop() {

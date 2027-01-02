@@ -99,7 +99,7 @@ let timer: any = null
 let loadTimer: any = null
 
 function sessionLabel(s: string) {
-  const m: Record<string, string> = { scheduled: '未开始', running: '进行中', ended: '已结束' }
+  const m: Record<string, string> = { scheduled: '未开始', running: '进行中', closing: '收卷中', ended: '已结束' }
   return m[s] || s
 }
 function statusClass(s: string) {

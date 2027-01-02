@@ -28,7 +28,7 @@ type Session struct {
 	Name             string           `json:"name"`
 	StartAt          string           `json:"start_at"`
 	EndAt            string           `json:"end_at"`
-	Status           string           `json:"status"` // scheduled / running / ended
+	Status           string           `json:"status"` // scheduled / running / closing / ended
 	RemainingSeconds int64            `json:"remaining_seconds"`
 	StudentCount     int              `json:"student_count"`
 	SubmissionCount  int              `json:"submission_count"`
@@ -61,12 +61,15 @@ func parseSessionTime(v string) (time.Time, error) {
 	return time.Time{}, errors.New("时间格式不正确")
 }
 
-// sessionState 返回场次此刻状态：早于开始时间为 scheduled，窗口内为 running，否则 ended。
+// sessionState 返回场次此刻状态：早于开始时间为 scheduled，截止后进入收卷期 closing，手动结束立即生效。
 func sessionState(storedStatus, startAt, endAt string, now time.Time) string {
 	if storedStatus == "ended" {
 		return "ended"
 	}
-	if end, ok := parseTime(endAt); ok && !end.After(now) {
+	if end, ok := parseTime(endAt); !ok || !end.After(now) {
+		if ok && now.Before(end.Add(graceSeconds*time.Second)) {
+			return "closing"
+		}
 		return "ended"
 	}
 	if start, ok := parseTime(startAt); ok && now.Before(start) {
@@ -351,7 +354,7 @@ func (s *Service) UpdateExamSession(id string, in SessionInput, actor string) (*
 	if err != nil {
 		return nil, err
 	}
-	if cur.Status == "ended" {
+	if cur.Status == "ended" || cur.Status == "closing" {
 		return nil, errors.New("场次已结束，不能修改")
 	}
 	if cur.Status == "running" {
@@ -567,30 +570,46 @@ func (s *Service) updateRunningSessionRoster(id string, cur *Session, in Session
 // endSessionLocked 结束场次并自动提交草稿。调用方需持有 s.mu。
 func (s *Service) endSessionLocked(cur *Session, actor string, auto bool) error {
 	now := nowStr()
-	if _, err := s.db.Exec(`UPDATE exam_sessions SET status='ended', end_at=?, updated_at=? WHERE id=?`, now, now, cur.ID); err != nil {
-		return err
-	}
 	exam, err := s.loadExam(cur.ExamID)
 	if err != nil {
 		return err
 	}
 	type pending struct{ examNo, answers string }
 	rows, err := s.db.Query(`SELECT exam_no, answers_json FROM submissions WHERE session_id=? AND status='draft'`, cur.ID)
-	if err == nil {
-		var list []pending
-		for rows.Next() {
-			var p pending
-			if rows.Scan(&p.examNo, &p.answers) == nil {
-				list = append(list, p)
+	if err != nil {
+		return err
+	}
+	var list []pending
+	for rows.Next() {
+		var p pending
+		if err := rows.Scan(&p.examNo, &p.answers); err != nil {
+			rows.Close()
+			return err
+		}
+		list = append(list, p)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, p := range list {
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(p.answers), &m); err != nil {
+			return err
+		}
+		if len(m) > 0 {
+			if _, _, err := s.submitLocked(exam, cur.ID, p.examNo, m, "", "", true); err != nil {
+				return err
 			}
 		}
-		rows.Close()
-		for _, p := range list {
-			var m map[string]json.RawMessage
-			if json.Unmarshal([]byte(p.answers), &m) == nil && len(m) > 0 {
-				_, _, _ = s.submitLocked(exam, cur.ID, p.examNo, m, "", "", true)
-			}
-		}
+	}
+	// 草稿全部处理成功才关闭场次，失败后定时任务可以继续处理。
+	end := now
+	if auto {
+		end = cur.EndAt
+	}
+	if _, err := s.db.Exec(`UPDATE exam_sessions SET status='ended', end_at=?, updated_at=? WHERE id=?`, end, now, cur.ID); err != nil {
+		return err
 	}
 	if auto {
 		s.Audit("system", "session_auto_end", cur.ID)
@@ -611,7 +630,7 @@ func (s *Service) EndExamSession(id, actor string, auto bool) error {
 	// 已到结束时间但尚未被定时任务落库的场次，视同已结束。
 	var stored string
 	_ = s.db.QueryRow(`SELECT status FROM exam_sessions WHERE id=?`, id).Scan(&stored)
-	if stored == "ended" || cur.Status == "ended" {
+	if stored == "ended" || cur.Status == "ended" || cur.Status == "closing" {
 		s.mu.Unlock()
 		if auto || stored == "ended" {
 			return nil
@@ -682,8 +701,8 @@ func (s *Service) DeleteExamSession(id, actor string) error {
 	if n > 0 {
 		return errors.New("该场次已有学生作答记录，不能删除")
 	}
-	if cur.Status == "running" {
-		return errors.New("场次进行中，请先结束")
+	if cur.Status == "running" || cur.Status == "closing" {
+		return errors.New("场次进行中或正在收卷，请先结束")
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -708,7 +727,7 @@ func (s *Service) DeleteExamSession(id, actor string) error {
 }
 
 // checkSessionTimeouts 自动结束所有已过结束时间（含提交宽限期）的场次。
-// 宽限期内学生仍可保存草稿与提交，避免截止瞬间的网络延迟丢失答案。
+// 宽限期内只允许最终交卷，避免截止瞬间的网络延迟丢失答案。
 func (s *Service) checkSessionTimeouts() {
 	s.mu.Lock()
 	cutoff := fmtTime(time.Now().UTC().Add(-graceSeconds * time.Second))
@@ -728,7 +747,9 @@ func (s *Service) checkSessionTimeouts() {
 	examIDs := map[string]bool{}
 	for _, id := range ids {
 		if cur, err := s.loadSession(id, false); err == nil {
-			if s.endSessionLocked(cur, "system", true) == nil {
+			if err := s.endSessionLocked(cur, "system", true); err != nil {
+				s.logf("收卷失败，稍后重试 %s: %v", id, err)
+			} else {
 				examIDs[cur.ExamID] = true
 			}
 		}
@@ -740,19 +761,19 @@ func (s *Service) checkSessionTimeouts() {
 }
 
 // findStudentSessionLocked 查找学生的场次：进行中 > 最近下一场 > 最近结束的一场。
-// 返回 state: running / scheduled / ended / no_exam。
-// 场次到达结束时间后的 graceSeconds 宽限期内仍返回 running，供学生完成最后提交。
+// 返回 state: running / closing / scheduled / ended / no_exam。
+// 场次到达结束时间后的 graceSeconds 宽限期内返回 closing，不下发题目。
 func (s *Service) findStudentSessionLocked(examNo string, now time.Time) (*Session, string) {
 	nowStr := fmtTime(now)
 	var id string
-	// 进行中（截止后宽限期内仍视为进行中，剩余时间按 0 计）
+	// 进行中（含正在收卷的场次，新场开考时优先显示新场）
 	graceCutoff := fmtTime(now.Add(-graceSeconds * time.Second))
 	if err := s.db.QueryRow(`SELECT es.id FROM exam_sessions es
 		JOIN exam_session_students ss ON ss.session_id = es.id
 		WHERE ss.exam_no=? AND es.status<>'ended' AND es.start_at <= ? AND es.end_at > ?
 		ORDER BY es.start_at DESC, es.id DESC LIMIT 1`, examNo, nowStr, graceCutoff).Scan(&id); err == nil {
 		if ss, err := s.loadSession(id, false); err == nil {
-			return ss, "running"
+			return ss, ss.Status
 		}
 	}
 	// 下一场未开始
@@ -787,4 +808,31 @@ func (s *Service) resolveStudentExam(examNo string, now time.Time) (*Session, *E
 		return nil, nil, "no_exam", err
 	}
 	return sess, exam, state, nil
+}
+
+// 写入必须绑定请求的场次。相邻场次重叠的收卷期内，旧请求只能交回原卷。
+func (s *Service) studentWriteSession(examNo, id string, final bool) (*Session, *Exam, error) {
+	if id == "" {
+		return nil, nil, errors.New("缺少场次编号，请刷新考试页面")
+	}
+	var valid int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM exam_session_students ss JOIN students st ON st.exam_no=ss.exam_no
+		WHERE ss.session_id=? AND ss.exam_no=? AND st.status='active' AND st.deleted_at=''`, id, examNo).Scan(&valid); err != nil {
+		return nil, nil, err
+	}
+	if valid == 0 {
+		return nil, nil, errors.New("不在该场次名单内")
+	}
+	ss, err := s.loadSession(id, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	if ss.Status != "running" && !(final && ss.Status == "closing") {
+		if ss.Status == "closing" {
+			return nil, nil, errors.New("答题时间已结束，正在收卷")
+		}
+		return nil, nil, errors.New("考试未在进行中")
+	}
+	e, err := s.loadExam(ss.ExamID)
+	return ss, e, err
 }

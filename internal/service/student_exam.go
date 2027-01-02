@@ -27,7 +27,7 @@ type StudentQuestion struct {
 }
 
 type StudentExam struct {
-	Status           string                     `json:"status"` // no_exam / ready / running / ended
+	Status           string                     `json:"status"` // no_exam / ready / running / closing / ended
 	ExamID           string                     `json:"exam_id,omitempty"`
 	SessionID        string                     `json:"session_id,omitempty"`
 	SessionName      string                     `json:"session_name,omitempty"`
@@ -54,6 +54,8 @@ func (s *Service) StudentLogin(examNo, loginCode, ip string) (token, studentName
 	if examNo == "" || loginCode == "" {
 		return "", "", errors.New("请输入准考证号和登录码")
 	}
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
 	uKey := "su:" + examNo
 	iKey := "si:" + ip
 	if s.isLocked(uKey) || s.isLocked(iKey) {
@@ -147,8 +149,8 @@ func (s *Service) StudentGetExam(examNo string) (*StudentExam, error) {
 		res.Status = "running"
 		res.RemainingSeconds = sess.RemainingSeconds
 		res.Questions = studentQuestions(ex.Paper)
-	case "ended":
-		res.Status = "ended"
+	case "closing", "ended":
+		res.Status = state
 	default:
 		res.Status = "ready"
 	}
@@ -156,29 +158,19 @@ func (s *Service) StudentGetExam(examNo string) (*StudentExam, error) {
 }
 
 // StudentSaveDraft 保存草稿（整卷覆盖）。已提交后不允许再修改答案。
-func (s *Service) StudentSaveDraft(examNo string, answers map[string]json.RawMessage) error {
+func (s *Service) StudentSaveDraft(examNo, sessionID string, answers map[string]json.RawMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, _, err := s.getStudent(examNo); err != nil {
+	sess, ex, err := s.studentWriteSession(examNo, sessionID, false)
+	if err != nil {
 		return err
-	}
-	now := time.Now().UTC()
-	sess, ex, state, rerr := s.resolveStudentExam(examNo, now)
-	if rerr != nil || state != "running" {
-		if state == "scheduled" {
-			return errors.New("考试尚未开始")
-		}
-		return errors.New("考试未在进行中")
-	}
-	if t, ok := parseTime(sess.EndAt); ok && now.After(t.Add(graceSeconds*time.Second)) {
-		return errors.New("考试已结束")
 	}
 	cleaned := cleanAnswers(ex.Paper, answers)
 	b, _ := json.Marshal(cleaned)
 	nowS := nowStr()
 	var id int64
 	var curStatus string
-	err := s.db.QueryRow(`SELECT id, status FROM submissions WHERE session_id=? AND exam_no=?`, sess.ID, examNo).Scan(&id, &curStatus)
+	err = s.db.QueryRow(`SELECT id, status FROM submissions WHERE session_id=? AND exam_no=?`, sess.ID, examNo).Scan(&id, &curStatus)
 	if err == sql.ErrNoRows {
 		_, err = s.db.Exec(`INSERT INTO submissions(session_id, exam_id, exam_no, answers_json, status, grading_status, revision, client_uuid, started_at, created_at, updated_at)
 			VALUES(?,?,?,?,'draft','none',0,'',?,?,?)`, sess.ID, ex.ID, examNo, string(b), nowS, nowS, nowS)
@@ -195,25 +187,12 @@ func (s *Service) StudentSaveDraft(examNo string, answers map[string]json.RawMes
 }
 
 // StudentSubmit 最终提交，仅允许提交一次。answers 为 nil 时使用已保存草稿。
-func (s *Service) StudentSubmit(examNo string, answers map[string]json.RawMessage, ip, ua string) (revision int, submittedAt string, err error) {
+func (s *Service) StudentSubmit(examNo, sessionID string, answers map[string]json.RawMessage, ip, ua string) (revision int, submittedAt string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, _, err := s.getStudent(examNo); err != nil {
+	sess, ex, err := s.studentWriteSession(examNo, sessionID, true)
+	if err != nil {
 		return 0, "", err
-	}
-	now := time.Now().UTC()
-	sess, ex, state, rerr := s.resolveStudentExam(examNo, now)
-	if rerr != nil || sess == nil {
-		return 0, "", errors.New("当前没有考试")
-	}
-	if state == "scheduled" {
-		return 0, "", errors.New("考试尚未开始，无法提交")
-	}
-	if state != "running" {
-		return 0, "", errors.New("考试已结束，无法提交")
-	}
-	if t, ok := parseTime(sess.EndAt); ok && now.After(t.Add(graceSeconds*time.Second)) {
-		return 0, "", errors.New("考试已结束，无法提交")
 	}
 	var curStatus string
 	if qerr := s.db.QueryRow(`SELECT status FROM submissions WHERE session_id=? AND exam_no=?`, sess.ID, examNo).Scan(&curStatus); qerr == nil && curStatus == "submitted" {
@@ -318,8 +297,8 @@ func (s *Service) StudentStatus(examNo string) (*StudentStatus, error) {
 			out.RemainingSeconds = sess.RemainingSeconds
 		case "scheduled":
 			out.ExamStatus = "ready"
-		case "ended":
-			out.ExamStatus = "ended"
+		case "closing", "ended":
+			out.ExamStatus = state
 		}
 		var status string
 		var rev int

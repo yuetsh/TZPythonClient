@@ -20,7 +20,7 @@ func TestStudentSoftDeleteAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	answers := map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}
-	if _, _, err := svc.StudentSubmit("S001", answers, "10.0.0.1", "test"); err != nil {
+	if _, _, err := svc.StudentSubmit("S001", sess.ID, answers, "10.0.0.1", "test"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -131,7 +131,7 @@ func TestReplaceImportSoftDeletesMissingStudents(t *testing.T) {
 		t.Fatal(err)
 	}
 	answers := map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}
-	if _, _, err := svc.StudentSubmit("S001", answers, "10.0.0.1", "test"); err != nil {
+	if _, _, err := svc.StudentSubmit("S001", sess.ID, answers, "10.0.0.1", "test"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -179,7 +179,7 @@ func TestExamSubmittedExamNos(t *testing.T) {
 		t.Fatal(err)
 	}
 	answers := map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}
-	if _, _, err := svc.StudentSubmit("S001", answers, "10.0.0.1", "test"); err != nil {
+	if _, _, err := svc.StudentSubmit("S001", s1.ID, answers, "10.0.0.1", "test"); err != nil {
 		t.Fatal(err)
 	}
 	nos, err := svc.ExamSubmittedExamNos(exam.ID)

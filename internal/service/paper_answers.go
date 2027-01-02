@@ -72,7 +72,10 @@ func (s *Service) fetchCenterAnswers(paperID string) (*centerAnswersDoc, error) 
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, errors.New("数据中心找不到该试卷，可能已被删除")
 	}
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+	if resp.StatusCode == http.StatusForbidden {
+		return nil, fmt.Errorf("数据中心拒绝获取答案：%s", centerRespMessage(body))
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
 		return nil, errors.New("数据中心拒绝获取答案，请检查机房绑定是否有效（可能需要重新绑定）")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -99,8 +102,7 @@ func (s *Service) fetchCenterAnswers(paperID string) (*centerAnswersDoc, error) 
 // centerAnswersAllowedLocked 检查是否已满足考后取答案条件：至少安排过场次且所有场次均已结束。
 func (s *Service) centerAnswersAllowedLocked(examID string) (bool, error) {
 	var total, active int
-	now := nowStr()
-	if err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(CASE WHEN status<>'ended' AND end_at > ? THEN 1 ELSE 0 END),0) FROM exam_sessions WHERE exam_id=?`, now, examID).
+	if err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(CASE WHEN status<>'ended' THEN 1 ELSE 0 END),0) FROM exam_sessions WHERE exam_id=?`, examID).
 		Scan(&total, &active); err != nil {
 		return false, err
 	}

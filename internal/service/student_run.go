@@ -42,27 +42,27 @@ func fillBlankTemplate(tpl string, blanks []string) string {
 // 程序题运行学生当前编写的代码（使用题目配置的输入与时限）；
 // 代码填空题将填写内容代入代码模板后运行。仅限考试进行中且未提交时使用。
 // input 为学生自填的测试输入（stdin）：程序题留空时使用第一个测试用例的输入，代码填空题留空时使用题目配置的 run_input。
-func (s *Service) RunStudentCode(examNo, questionID, code string, blanks []string, testInput string) (*CodeRunResult, error) {
+func (s *Service) RunStudentCode(examNo, sessionID, questionID, code string, blanks []string, testInput string) (*CodeRunResult, error) {
 	examNo = strings.TrimSpace(examNo)
 	questionID = strings.TrimSpace(questionID)
 	if questionID == "" {
 		return nil, errors.New("缺少题号")
 	}
-	now := time.Now().UTC()
+	// 限制同时运行的试运行进程数量，避免多人同时点击拖慢教师机
+	if s.runSem != nil {
+		select {
+		case s.runSem <- struct{}{}:
+			defer func() { <-s.runSem }()
+		case <-time.After(30 * time.Second):
+			return nil, errors.New("试运行人数较多，请稍后再试")
+		}
+	}
+	// 排队期间可能已交卷或到达截止时间，获得名额后再校验。
 	s.mu.Lock()
-	sess, exam, state, err := s.resolveStudentExam(examNo, now)
-	if err != nil || sess == nil || exam == nil {
+	sess, exam, err := s.studentWriteSession(examNo, sessionID, false)
+	if err != nil {
 		s.mu.Unlock()
-		return nil, errors.New("当前没有考试")
-	}
-	if state != "running" {
-		s.mu.Unlock()
-		return nil, errors.New("考试未在进行中，不能试运行")
-	}
-	// 截止后的宽限期只用于保存草稿与提交，不再允许试运行
-	if t, ok := parseTime(sess.EndAt); ok && now.After(t) {
-		s.mu.Unlock()
-		return nil, errors.New("考试已结束，不能试运行")
+		return nil, err
 	}
 	var subStatus string
 	if err := s.db.QueryRow(`SELECT status FROM submissions WHERE session_id=? AND exam_no=?`, sess.ID, examNo).Scan(&subStatus); err == nil && subStatus == "submitted" {
@@ -123,15 +123,6 @@ func (s *Service) RunStudentCode(examNo, questionID, code string, blanks []strin
 	python, pyErr := s.PythonPath()
 	if pyErr != nil {
 		python = ""
-	}
-	// 限制同时运行的试运行进程数量，避免多人同时点击拖慢教师机
-	if s.runSem != nil {
-		select {
-		case s.runSem <- struct{}{}:
-			defer func() { <-s.runSem }()
-		case <-time.After(30 * time.Second):
-			return nil, errors.New("试运行人数较多，请稍后再试")
-		}
 	}
 	res := judge.RunPython(context.Background(), python, runCode, input, timeout)
 	return &CodeRunResult{

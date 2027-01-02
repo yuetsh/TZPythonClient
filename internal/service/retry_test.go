@@ -24,7 +24,7 @@ func TestRetryGradingOnlyFailedTasks(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	_, err = s.CreateExamSession(SessionInput{ExamID: exam.ID, RoomID: room("303"), StartAt: fmtTime(now.Add(-time.Minute)), EndAt: fmtTime(now.Add(time.Hour)), StudentExamNos: []string{"S001"}}, "admin")
+	sess, err := s.CreateExamSession(SessionInput{ExamID: exam.ID, RoomID: room("303"), StartAt: fmtTime(now.Add(-time.Minute)), EndAt: fmtTime(now.Add(time.Hour)), StudentExamNos: []string{"S001"}}, "admin")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,11 +34,11 @@ func TestRetryGradingOnlyFailedTasks(t *testing.T) {
 		"b": json.RawMessage(`{"blanks":["1+1"]}`),
 		"c": json.RawMessage(`{"bool":true}`),
 	}
-	rev, _, err := s.StudentSubmit("S001", answers, "", "")
+	rev, _, err := s.StudentSubmit("S001", sess.ID, answers, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	jobs, err := s.pendingRuns()
+	jobs, err := s.pendingRuns(-1)
 	if err != nil || len(jobs) != 2 {
 		t.Fatalf("pending: %v %v", jobs, err)
 	}
@@ -79,7 +79,7 @@ func TestRetryGradingOnlyFailedTasks(t *testing.T) {
 	for _, job := range jobs {
 		s.processRun(job)
 	}
-	retry, err := s.pendingRuns()
+	retry, err := s.pendingRuns(-1)
 	if err != nil || len(retry) != 2 || retry[0].Revision <= rev {
 		t.Fatalf("stale job accepted: %+v %v", retry, err)
 	}
@@ -116,7 +116,7 @@ func TestRegradeAndStaleReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.StudentSubmit("S001", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}, "", ""); err != nil {
+	if _, _, err := s.StudentSubmit("S001", session.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.EndExamSession(session.ID, "admin", false); err != nil {
@@ -144,7 +144,7 @@ func TestRegradeAndStaleReport(t *testing.T) {
 		} else if rec.TotalScore == nil || *rec.TotalScore != 0 {
 			t.Errorf("bad resubmission: %+v", rec)
 		}
-		_, _ = w.Write([]byte(`{"code":0}`))
+		writeReceipt(w, batch)
 	}))
 	defer center.Close()
 	if err := s.SaveReportConfig(ReportConfig{URL: center.URL + "/api/report", Token: "tok"}, "admin"); err != nil {

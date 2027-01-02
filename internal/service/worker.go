@@ -20,16 +20,19 @@ type runJob struct {
 
 // 待判题目保存在数据库，通道只负责唤醒，不因集中交卷而丢任务。
 func (s *Service) wakeRunner() {
-	select {
-	case s.runWake <- struct{}{}:
-	default:
+	for i := 0; i < gradingWorkerCount; i++ {
+		select {
+		case s.runWake <- struct{}{}:
+		default:
+			return
+		}
 	}
 }
 
-func (s *Service) pendingRuns() ([]runJob, error) {
+func (s *Service) pendingRuns(limit int) ([]runJob, error) {
 	rows, err := s.db.Query(`SELECT s.id, s.revision, sc.question_id FROM submission_scores sc
 		JOIN submissions s ON s.id=sc.submission_id
-		WHERE sc.status='pending_run' AND s.status='submitted' ORDER BY s.id, sc.question_id`)
+		WHERE sc.status='pending_run' AND s.status='submitted' ORDER BY sc.submission_id, sc.question_id LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -52,29 +55,26 @@ func jobKey(j runJob) string {
 // claimNextJob 从数据库持久化队列认领一个当前没有其他 Worker 在处理的任务。
 // 同一任务仅由本进程内的 claim 表去重，重启后数据库中的 pending_run 任务会自动恢复。
 func (s *Service) claimNextJob() (runJob, bool) {
-	jobs, err := s.pendingRuns()
+	s.claimMu.Lock()
+	defer s.claimMu.Unlock()
+	now := time.Now()
+	for key, until := range s.runBackoff {
+		if !now.Before(until) {
+			delete(s.runBackoff, key)
+		}
+	}
+	// 最多跳过正在处理和退避的任务，避免每认领一题都扫描整个队列。
+	jobs, err := s.pendingRuns(len(s.runClaims) + len(s.runBackoff) + 1)
 	if err != nil {
 		s.logf("读取待判任务失败: %v", err)
 		return runJob{}, false
-	}
-	now := time.Now()
-	pending := make(map[string]bool, len(jobs))
-	for _, job := range jobs {
-		pending[jobKey(job)] = true
-	}
-	s.claimMu.Lock()
-	defer s.claimMu.Unlock()
-	for key := range s.runBackoff {
-		if !pending[key] {
-			delete(s.runBackoff, key)
-		}
 	}
 	for _, job := range jobs {
 		key := jobKey(job)
 		if s.runClaims[key] {
 			continue
 		}
-		if until, ok := s.runBackoff[key]; ok && now.Before(until) {
+		if _, ok := s.runBackoff[key]; ok {
 			continue
 		}
 		s.runClaims[key] = true
@@ -127,24 +127,24 @@ func (s *Service) processRun(job runJob) bool {
 		Scan(&rev, &subStatus, &answersJSON, &paperJSON)
 	if err != nil || subStatus != "submitted" || rev != job.Revision {
 		s.mu.Unlock()
-		return true
+		return err == nil
 	}
 	paper, perr := model.ParsePaper(paperJSON)
 	if perr != nil {
 		s.mu.Unlock()
-		return true
+		return false
 	}
 	q := s.findQuestion(paper, job.QuestionID)
 	isProgram := q != nil && q.Type == "program"
 	isBlank := q != nil && q.Type == "blank" && strings.TrimSpace(q.CodeTemplate) != ""
 	if !isProgram && !isBlank {
 		s.mu.Unlock()
-		return true
+		return false
 	}
 	var st string
 	if err := s.db.QueryRow(`SELECT status FROM submission_scores WHERE submission_id=? AND question_id=?`, job.SubmissionID, job.QuestionID).Scan(&st); err != nil || st != "pending_run" {
 		s.mu.Unlock()
-		return true
+		return err == nil
 	}
 	var all map[string]json.RawMessage
 	if json.Unmarshal([]byte(answersJSON), &all) != nil {

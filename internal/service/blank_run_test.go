@@ -53,10 +53,10 @@ func TestBlankSemanticGradingByRun(t *testing.T) {
 		// q3 文本完全匹配 → 直接满分，不进入运行队列
 		"q3": json.RawMessage(`{"blanks":["7"]}`),
 	}
-	if err := svc.StudentSaveDraft("S001", answers); err != nil {
+	if err := svc.StudentSaveDraft("S001", sess.ID, answers); err != nil {
 		t.Fatal(err)
 	}
-	rev, _, err := svc.StudentSubmit("S001", answers, "", "")
+	rev, _, err := svc.StudentSubmit("S001", sess.ID, answers, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

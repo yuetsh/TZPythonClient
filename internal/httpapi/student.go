@@ -44,7 +44,8 @@ func (s *Server) studentGetExam(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) studentSaveAnswers(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Answers map[string]json.RawMessage `json:"answers"`
+		SessionID string                     `json:"session_id"`
+		Answers   map[string]json.RawMessage `json:"answers"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
@@ -53,7 +54,7 @@ func (s *Server) studentSaveAnswers(w http.ResponseWriter, r *http.Request) {
 	if in.Answers == nil {
 		in.Answers = map[string]json.RawMessage{}
 	}
-	if err := s.svc.StudentSaveDraft(subjectOf(r), in.Answers); err != nil {
+	if err := s.svc.StudentSaveDraft(subjectOf(r), in.SessionID, in.Answers); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
@@ -62,13 +63,14 @@ func (s *Server) studentSaveAnswers(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) studentSubmit(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Answers map[string]json.RawMessage `json:"answers"`
+		SessionID string                     `json:"session_id"`
+		Answers   map[string]json.RawMessage `json:"answers"`
 	}
 	if err := readJSONOptional(r, &in); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
-	rev, at, err := s.svc.StudentSubmit(subjectOf(r), in.Answers, clientIP(r), r.UserAgent())
+	rev, at, err := s.svc.StudentSubmit(subjectOf(r), in.SessionID, in.Answers, clientIP(r), r.UserAgent())
 	if err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
@@ -89,6 +91,7 @@ var _ = service.StudentStatus{}
 
 func (s *Server) studentRunCode(w http.ResponseWriter, r *http.Request) {
 	var in struct {
+		SessionID  string   `json:"session_id"`
 		QuestionID string   `json:"question_id"`
 		Code       string   `json:"code"`
 		Blanks     []string `json:"blanks"`
@@ -98,7 +101,7 @@ func (s *Server) studentRunCode(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
-	res, err := s.svc.RunStudentCode(subjectOf(r), in.QuestionID, in.Code, in.Blanks, in.Input)
+	res, err := s.svc.RunStudentCode(subjectOf(r), in.SessionID, in.QuestionID, in.Code, in.Blanks, in.Input)
 	if err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return

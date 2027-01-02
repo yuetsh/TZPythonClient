@@ -33,10 +33,10 @@ func TestPushNowBySessionAndExport(t *testing.T) {
 	}
 
 	answers := map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}
-	if _, _, err := svc.StudentSubmit("S001", answers, "10.0.0.1", "test"); err != nil {
+	if _, _, err := svc.StudentSubmit("S001", s1.ID, answers, "10.0.0.1", "test"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.StudentSubmit("S003", answers, "10.0.0.2", "test"); err != nil {
+	if _, _, err := svc.StudentSubmit("S003", s2.ID, answers, "10.0.0.2", "test"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -64,6 +64,11 @@ func TestPushNowBySessionAndExport(t *testing.T) {
 		t.Fatalf("csv missing session column: %v", err)
 	}
 
+	for _, ss := range []*Session{s1, s2} {
+		if err := svc.EndExamSession(ss.ID, "admin", false); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var mu sync.Mutex
 	var batches []ReportBatch
 	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -76,7 +81,7 @@ func TestPushNowBySessionAndExport(t *testing.T) {
 		batches = append(batches, b)
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"code":0,"message":"ok"}`))
+		writeReceipt(w, b)
 	}))
 	defer center.Close()
 
@@ -123,21 +128,29 @@ func TestPushNowRequiresAllGraded(t *testing.T) {
 	now := time.Now().UTC()
 	start, end := fmtTime(now.Add(-time.Minute)), fmtTime(now.Add(10*time.Minute))
 
-	if _, err := svc.CreateExamSession(SessionInput{
+	sess, err := svc.CreateExamSession(SessionInput{
 		ExamID: exam.ID, RoomID: roomID("303"), Name: "第一场",
 		StartAt: start, EndAt: end, StudentExamNos: []string{"S001"},
-	}, "admin"); err != nil {
+	}, "admin")
+	if err != nil {
 		t.Fatal(err)
 	}
 	answers := map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}
-	if _, _, err := svc.StudentSubmit("S001", answers, "10.0.0.1", "test"); err != nil {
+	if _, _, err := svc.StudentSubmit("S001", sess.ID, answers, "10.0.0.1", "test"); err != nil {
 		t.Fatal(err)
 	}
 
+	if err := svc.EndExamSession(sess.ID, "admin", false); err != nil {
+		t.Fatal(err)
+	}
 	called := 0
 	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called++
-		_, _ = w.Write([]byte(`{"code":0,"message":"ok"}`))
+		var b ReportBatch
+		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+			t.Error(err)
+		}
+		writeReceipt(w, b)
 	}))
 	defer center.Close()
 	if err := svc.SaveReportConfig(ReportConfig{URL: center.URL, Token: "tok", School: "测试学校", RoomName: "1号机房"}, "admin"); err != nil {
@@ -171,17 +184,21 @@ func TestRescoreAfterReportResyncsWithScoreVersion(t *testing.T) {
 	svc, roomID := newSessionTestService(t)
 	exam := newTestExam(t, svc, "改分后重报测试")
 	now := time.Now().UTC()
-	if _, err := svc.CreateExamSession(SessionInput{
+	sess, err := svc.CreateExamSession(SessionInput{
 		ExamID: exam.ID, RoomID: roomID("303"), Name: "第一场",
 		StartAt: fmtTime(now.Add(-time.Minute)), EndAt: fmtTime(now.Add(10 * time.Minute)),
 		StudentExamNos: []string{"S001"},
-	}, "admin"); err != nil {
+	}, "admin")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.StudentSubmit("S001", map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}, "10.0.0.1", "test"); err != nil {
+	if _, _, err := svc.StudentSubmit("S001", sess.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}, "10.0.0.1", "test"); err != nil {
 		t.Fatal(err)
 	}
 
+	if err := svc.EndExamSession(sess.ID, "admin", false); err != nil {
+		t.Fatal(err)
+	}
 	var mu sync.Mutex
 	var batches []ReportBatch
 	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -192,7 +209,7 @@ func TestRescoreAfterReportResyncsWithScoreVersion(t *testing.T) {
 		mu.Lock()
 		batches = append(batches, b)
 		mu.Unlock()
-		_, _ = w.Write([]byte(`{"code":0,"message":"ok"}`))
+		writeReceipt(w, b)
 	}))
 	defer center.Close()
 	if err := svc.SaveReportConfig(ReportConfig{URL: center.URL, Token: "tok", School: "测试学校", RoomName: "1号机房"}, "admin"); err != nil {
@@ -277,4 +294,8 @@ func TestRescoreAfterReportResyncsWithScoreVersion(t *testing.T) {
 	if n, err := svc.PushNow(); err != nil || n != 0 {
 		t.Fatalf("unchanged push = %d, %v", n, err)
 	}
+}
+
+func writeReceipt(w http.ResponseWriter, b ReportBatch) {
+	_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"batch_id": b.BatchID, "received": len(b.Records), "inserted": len(b.Records), "ignored": 0, "duplicates": 0}})
 }

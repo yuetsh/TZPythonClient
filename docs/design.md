@@ -207,7 +207,7 @@ PRAGMA busy_timeout=5000;
   - `center_updated_at`：拉取/同步时中心侧 `updated_at`，用于判断中心是否有更新
   - `center_paper_version`：拉取/同步时中心响应的 `X-Paper-Version`（试卷内容哈希），取答案时须与答案 `version` 一致
   - `status/start_at/end_at/room_id` 仅兼容旧单考试模型；当前考试通过 `exam_sessions` 安排
-- `exam_sessions(id, exam_id, room_id, name, start_at, end_at, status, created_at, updated_at)`：场次，`status` 存储为 `scheduled` / `ended`，running 由时间动态计算
+- `exam_sessions(id, exam_id, room_id, name, start_at, end_at, status, created_at, updated_at)`：场次，`status` 存储为 `scheduled` / `ended`，running 与 closing 由时间动态计算
 - `exam_session_students(session_id, exam_no)`：场次考生名单
 - `submissions(id, session_id, exam_id, exam_no, answers_json, status, grading_status, total_score, objective_score, program_score, revision, score_version, synced_version, client_uuid, started_at, submitted_at, ip, ua, synced, sync_error, created_at, updated_at)`：
   - 唯一键 `(session_id, exam_no)`；`status` 为 `draft` / `submitted`
@@ -239,6 +239,8 @@ PRAGMA busy_timeout=5000;
 - 0010 `submissions.score_version`、`synced_version`
 - 0011 `exams.center_paper_version`
 - 0012 `students.login_code`（并为已有学生生成登录码）
+- 0013 待判队列部分索引
+- 0014 `students.login_code_center` 标记统一码。启动时和每分钟向中心同步本校已导入的统一码，更新码和注销旧会话在同一事务内完成。
 - 0009 `exams.center_updated_at`
 
 ---
@@ -343,7 +345,7 @@ PRAGMA busy_timeout=5000;
   - 已结束不能改
   - 未开始：可改机房/名称/时间/名单；开始时间须晚于当前时间；再做冲突检查
   - 进行中：仅允许调整考生名单（名称/时间/机房忽略）；可新增考生（做考生时间冲突检查）；不能移除已登录（90 秒心跳内）或有提交/草稿记录的考生；名单不能为空
-- **结束**：`POST /sessions/{id}/end` 或后台每 2 秒扫描 `end_at + 30 秒宽限 <= now` 自动结束；写 `status=ended`、`end_at=now`；把该场 `status=draft` 且 `answers_json` 非空的记录自动提交（空草稿不自动提交，显示缺考）；结束后若满足条件触发取答案
+- **结束**：`POST /sessions/{id}/end` 或后台每 2 秒扫描 `end_at + 30 秒宽限 <= now` 自动结束；非空草稿提交成功后写 `status=ended`，自动收卷保留原 `end_at`；把该场 `status=draft` 且 `answers_json` 非空的记录自动提交（空草稿不自动提交，显示缺考）；结束后若满足条件触发取答案
 - **延时**：`POST /sessions/{id}/extend` 仅进行中，1–600 分钟；更新 `end_at` 前再次检查冲突
 - **删除**：进行中不能删；有任何提交记录（含草稿）不能删；删除时同时删除场次名单
 - **旧接口兼容**：`POST /api/admin/exams/{id}/start` 会按试卷默认机房与全部启用未删除学生创建一场立即开始的场次
@@ -359,7 +361,7 @@ PRAGMA busy_timeout=5000;
 - 草稿与提交：
   - `PUT /api/student/answers` 整卷覆盖草稿；服务端只保留试卷内题号并按题型清洗结构；代码超过 64KB 按 UTF-8 边界截断
   - `POST /api/student/submit` 仅一次；请求体带 `answers` 时使用它，省略时用草稿；提交后拒绝再次保存/提交
-  - 宽限期：`end_at` 后 30 秒内场次仍视为 running，学生可继续保存/提交；宽限期后状态变为 ended 并拒绝保存/提交，超时草稿会以最新答案自动提交。试运行在 `end_at` 后立即拒绝
+  - 保存、试运行和提交都校验 `session_id`。截止后的 30 秒为 `closing`，只接受该场最终交卷。收卷完成前禁止获取答案和上报。
 - 倒计时防篡改：前端以服务端 `remaining_seconds` 为基准，用 `performance.now()` 单调时钟递减（300ms tick），每 5 秒轮询 `/api/student/status` 校准时同时刷新心跳；到点前端自动提交
 - 试卷版本刷新：`/api/student/status` 返回 `paper_version = sha256(title + duration + paperJSON)` 前 16 位；变化时前端重新拉取 `/api/student/exam` 更新题目，已作答内容保留
 - 在线心跳：`sessions.last_seen_at` 在已登录学生请求时更新；超过 90 秒无请求视为离线；退出登录删除会话
@@ -394,6 +396,7 @@ PRAGMA busy_timeout=5000;
 - 输出不一致、学生代码报错、超时或命中黑名单计为该用例失败，继续测试其他用例。运行环境故障则中止本题判分。
 - `program_runs` 保存首个失败用例的状态/退出码/stdout/stderr，`duration_ms` 为全部用例累计耗时
 - 全部通过：满分 `source=run_ok`；部分通过：`round2(score*passed/total)` `source=run_partial`；0 通过：0 分 `source=run_fail`；均置 `status=graded`
+- 解释器在资源限制生效后才读取放行信号，并在运行学生脚本前发出启动标记。未收到标记按判题环境异常处理，不计零分。
 - 执行环境：临时目录写 `main.py`，以 `python -I -B` 隔离模式运行；精简环境变量；stdout/stderr 各截断 64KB；Unix 通过 `sh` 设置 CPU/内存/文件大小/打开文件数/核心转储 rlimit 并 `Setpgid`，超时杀死整个进程组；Windows 启动后挂入 Job Object（内存 512MB、最多 16 进程、KILL_ON_JOB_CLOSE），超时终止整个 Job；黑名单正则在 `internal/judge/judge.go`
 - worker 完成时校验 submission 状态/version 与 score 仍为 `pending_run`，避免过期任务覆盖
 
@@ -415,7 +418,7 @@ PRAGMA busy_timeout=5000;
   - 均带 `X-Room-Id`
 - 推送范围与流程（`PushNow`）：
   - 仅 `status=submitted`、`grading_status='graded'`、`synced=0`，且（试卷非 center 或 `answers_ready=1`）的记录
-  - 按 `(exam_id, session_id)` 分组，每次取一个组（`MAX(id) DESC`）拼批次 POST；2xx 视为成功，批量标 `synced=1` 并写成功 `report_logs`，循环直到没有待推送组
+  - 按 `(exam_id, session_id)` 分组，每次取一个组（`MAX(id) DESC`）拼批次 POST；校验中心回执的批次号、接收数量、写入数量和重复记录数后，按 `client_uuid`、`revision` 和 `score_version` 确认同步，循环直到没有待推送组
   - 非 2xx/网络错误：写 `sync_error` 与失败日志，提交保持未同步
   - 并发保护：`pushMu.TryLock`，重复触发返回“正在上报中，请稍候”
   - **只有手动触发**（管理台按钮或 `POST /api/admin/report/push`），不受任何 `enabled` 开关影响（字段已不存在）
@@ -499,7 +502,7 @@ PRAGMA busy_timeout=5000;
 
 ## 11. 已知边界与注意事项
 
-1. 场次自动结束任务每 2 秒执行；`end_at` 后 30 秒宽限期内仍可保存/提交，宽限期结束后 `sessionState` 返回 ended 并拒绝提交。
+1. 场次自动结束任务每 2 秒执行；`end_at` 后 30 秒内只接受原场次的最终交卷，宽限期结束后 `sessionState` 返回 ended 并拒绝提交。
 2. 中心卷的客观题在取回答案前处于等待状态，整卷成绩留空。上报要求 `answers_ready=1`，未完成机房绑定无法取答案和上报。
 3. 同步兼容更新会重置 `answers_ready=0`；若全部场次已结束不会自动重取，需要手动获取。
 4. 程序题黑名单为正则匹配，注释/字符串中出现 `open(`、`os.`、`import os` 等也会被判失败。判题已增加 OS 级资源限制与进程树终止，但未做文件系统/网络命名空间级强隔离。

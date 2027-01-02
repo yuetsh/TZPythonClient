@@ -158,7 +158,7 @@
         </header>
         <div class="a-content">
           <router-view v-slot="{ Component }">
-            <component :is="Component" :initial-exam-id="gradingExamId" @navigate="switchTab" @goto-grading="gotoGrading" :me="me" @password-changed="fetchMe" @machine-changed="loadMachine" />
+            <component :is="Component" :key="viewKey" :initial-exam-id="gradingExamId" @navigate="switchTab" @goto-grading="gotoGrading" :me="me" @password-changed="fetchMe" @machine-changed="loadMachine" />
           </router-view>
         </div>
       </div>
@@ -238,8 +238,12 @@ async function checkIdentityNeeded() {
   }
 }
 
+const viewKey = ref(0)
+
 function onIdentitySaved() {
   loadMachine()
+  // 重新挂载当前页面，让设置/概览/上报等页面重新拉取刚保存的学校与机房
+  viewKey.value++
 }
 
 async function loadMachine() {

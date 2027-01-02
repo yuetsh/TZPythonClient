@@ -88,12 +88,22 @@
           （已选 <strong>{{ centerModal.selectedStudents.length }}</strong> / {{ centerSelectedStudents.length }} 人）
         </template>
       </div>
+      <div v-if="centerModal.selectedClasses.length && centerSelectedStudents.length" class="pick-search">
+        <n-input
+          v-model:value="centerModal.studentQuery"
+          size="small"
+          clearable
+          placeholder="搜索姓名（支持拼音、拼音缩写）或准考证号"
+        />
+        <span v-if="centerModal.studentQuery.trim()" class="muted pick-search-count">匹配 {{ centerFilteredStudents.length }} 人</span>
+      </div>
       <div class="pick-box">
         <div v-if="centerModal.loading" class="muted" style="padding: 10px">正在从数据中心获取学生名单…</div>
         <div v-else-if="centerModal.selectedClasses.length === 0" class="muted" style="padding: 10px">请先勾选班级，勾选后获取学生名单</div>
         <div v-else-if="centerSelectedStudents.length === 0" class="muted" style="padding: 10px">所选班级暂无学生</div>
+        <div v-else-if="centerFilteredStudents.length === 0" class="muted" style="padding: 10px">未找到匹配的学生</div>
         <n-checkbox-group v-else v-model:value="centerModal.selectedStudents">
-          <div v-for="st in centerSelectedStudents" :key="st.exam_no" class="pick-row">
+          <div v-for="st in centerFilteredStudents" :key="st.exam_no" class="pick-row">
             <n-checkbox :value="st.exam_no" :label="`${st.name}（${st.exam_no}）`" />
             <span class="muted pick-tag">{{ st.class_name }}</span>
           </div>
@@ -174,6 +184,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { adminApi, fmtDateTime } from '../shared/api'
+import { matchesPersonSearch } from '../shared/pinyinSearch'
 import { useFeedback } from '../shared/feedback'
 
 const fb = useFeedback()
@@ -200,6 +211,7 @@ const centerModal = reactive({
   selectedClasses: [] as string[],
   selectedStudents: [] as string[],
   selectedTeachers: [] as string[],
+  studentQuery: '',
   confirming: false,
   replace: false,
 })
@@ -225,6 +237,11 @@ const centerClassOptions = computed(() =>
 const centerSelectedStudents = computed(() => {
   const selected = new Set(centerModal.selectedClasses)
   return centerModal.students.filter((st) => selected.has(st.class_name))
+})
+const centerFilteredStudents = computed(() => {
+  const kw = centerModal.studentQuery.trim()
+  if (!kw) return centerSelectedStudents.value
+  return centerSelectedStudents.value.filter((st) => matchesPersonSearch(st, kw))
 })
 const centerSelectedTotal = computed(() => centerModal.selectedStudents.length + centerModal.selectedTeachers.length)
 const centerHasSelection = computed(() => centerSelectedTotal.value > 0)
@@ -339,6 +356,7 @@ function openCenterModal() {
   centerModal.selectedClasses = []
   centerModal.selectedStudents = []
   centerModal.selectedTeachers = []
+  centerModal.studentQuery = ''
   centerModal.replace = false
   centerModal.error = ''
   loadCenterCandidates()
@@ -358,6 +376,7 @@ async function loadCenterCandidates() {
     centerModal.selectedClasses = []
     centerModal.selectedStudents = []
     centerModal.selectedTeachers = []
+    centerModal.studentQuery = ''
     centerModal.netState = 'online'
   } catch (e: any) {
     centerModal.classes = []
@@ -519,6 +538,8 @@ onBeforeUnmount(() => clearTimeout(studentTimer))
   margin-top: 10px;
 }
 .pick-head { font-size: 13px; font-weight: 600; margin: 12px 0 6px; }
+.pick-search { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.pick-search-count { font-size: 12px; white-space: nowrap; }
 .pick-box {
   border: 1px solid #e2e8f0;
   border-radius: 8px;

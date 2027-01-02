@@ -111,8 +111,14 @@
               <span v-if="scoreOf(q.id) && !objVerdictText(q)" class="badge" :class="scoreBadge(scoreOf(q.id))">{{ scoreStatusLabel(scoreOf(q.id)) }}</span>
             </template>
             <template v-else-if="scoreOf(q.id)">
-              <span class="badge" :class="scoreBadge(scoreOf(q.id))">{{ scoreStatusLabel(scoreOf(q.id)) }}</span>
-              <strong style="font-size: 16px">{{ scoreOf(q.id).score === null || scoreOf(q.id).score === undefined ? '—' : scoreOf(q.id).score }} / {{ scoreOf(q.id).max_score }}</strong>
+              <template v-if="scoreOf(q.id).status === 'waiting_answers' && !programCode(q.id).trim()">
+                <span class="verdict muted">未作答</span>
+                <strong style="font-size: 16px">0 / {{ scoreOf(q.id).max_score }}</strong>
+              </template>
+              <template v-else>
+                <span class="badge" :class="scoreBadge(scoreOf(q.id))">{{ scoreStatusLabel(scoreOf(q.id)) }}</span>
+                <strong style="font-size: 16px">{{ scoreOf(q.id).score === null || scoreOf(q.id).score === undefined ? '—' : scoreOf(q.id).score }} / {{ scoreOf(q.id).max_score }}</strong>
+              </template>
             </template>
           </button>
           <div v-if="expandedQ.has(q.id)" class="q-review-body">
@@ -129,7 +135,7 @@
                   </span>
                 </template>
                 <strong v-else :class="selected.answers_hidden ? '' : objVerdictClass(q)">{{ answerDisplay(q, selected.answers?.[q.id]) }}</strong>
-                <span v-if="!selected.answers_hidden && objVerdictText(q)" class="verdict" :class="objVerdictClass(q)">{{ objVerdictText(q) }}</span>
+                <span v-if="objVerdictText(q) && (objState(q) === 'empty' || !selected.answers_hidden)" class="verdict" :class="objVerdictClass(q)">{{ objVerdictText(q) }}</span>
               </div>
               <div v-if="!selected.answers_hidden && (q.type === 'single' || q.type === 'multiple')" class="muted" style="font-size: 13px; margin-top: 4px">
                 正确答案：<strong style="color: #15803d">{{ Array.isArray(q.answer) ? q.answer.join('、') : '' }}</strong>
@@ -307,7 +313,7 @@ function scoreStatusLabel(sc: any) {
   if (!sc) return ''
   if (sc.status === 'auto') return '自动判分'
   if (sc.status === 'pending_run') return '排队运行中'
-  if (sc.status === 'waiting_answers') return '等待答案'
+  if (sc.status === 'waiting_answers') return '已作答，等待答案'
   if (sc.status === 'judge_error') return '判题异常'
   if (sc.status === 'graded') {
     if (sc.source === 'run_ok') return '运行通过（满分）'
@@ -396,8 +402,13 @@ function objEmpty(q: any): boolean {
 }
 function objState(q: any): 'correct' | 'partial' | 'wrong' | 'empty' | '' {
   const sc = scoreOf(q.id)
-  if (q.scoring || !sc || !['auto', 'graded'].includes(sc.status)) return ''
-  if (objEmpty(q)) return 'empty'
+  if (q.scoring || !sc) return ''
+  if (objEmpty(q)) {
+    // 空着不依赖标准答案，固定 0 分；等待答案阶段也可直接判定
+    if (sc.status === 'waiting_answers' || ['auto', 'graded'].includes(sc.status)) return 'empty'
+    return ''
+  }
+  if (!['auto', 'graded'].includes(sc.status)) return ''
   if (sc.score === null || sc.score === undefined) return ''
   if (sc.score >= q.score - 1e-6) return 'correct'
   if (sc.score > 0) return 'partial'
@@ -408,7 +419,7 @@ function objVerdictText(q: any): string {
   if (st === 'correct') return '✓ 答对'
   if (st === 'partial') return '◐ 部分正确'
   if (st === 'wrong') return '✗ 答错'
-  if (st === 'empty') return '未作答'
+  if (st === 'empty') return '未作答（0 分）'
   return ''
 }
 function objVerdictClass(q: any): string {

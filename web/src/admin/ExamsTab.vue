@@ -460,11 +460,11 @@ function fmtShort(s?: string | null) {
   return full ? full.slice(0, 16) : ''
 }
 function statusLabel(s: string) {
-  const m: Record<string, string> = { draft: '草稿', ready: '待开考', running: '进行中', closing: '收卷中', ended: '已结束' }
+  const m: Record<string, string> = { unscheduled: '待安排', ready: '待开考', running: '进行中', closing: '收卷中', ended: '已结束' }
   return m[s] || s
 }
-function statusType(s: string): 'success' | 'default' | 'warning' | 'error' {
-  return s === 'running' ? 'success' : s === 'ended' ? 'default' : 'warning'
+function statusType(s: string): 'success' | 'default' | 'info' | 'warning' | 'error' {
+  return s === 'running' ? 'success' : s === 'ended' ? 'default' : s === 'unscheduled' ? 'info' : 'warning'
 }
 function sessionStatusLabel(s: string) {
   const m: Record<string, string> = { scheduled: '未开始', running: '进行中', closing: '收卷中', ended: '已结束' }

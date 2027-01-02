@@ -201,7 +201,7 @@ PRAGMA busy_timeout=5000;
   - `source`：空为本地试卷，`center` 为数据中心拉取试卷（只读）
   - `center_paper_id`：对应中心试卷 ID，用于去重
   - `answers_ready`：中心试卷是否已取回答案（0/1）
-  - `status/start_at/end_at/room_id` 为历史字段；当前考试通过 `exam_sessions` 安排
+  - `status/start_at/end_at/room_id` 为历史字段；当前考试通过 `exam_sessions` 安排，聚合状态由场次推导：`unscheduled`（无场次，待安排）/ `ready`（待开考）/ `running`（进行中）/ `closing`（收卷中）/ `ended`（已结束）
 - `exam_sessions(id, exam_id, room_id, name, start_at, end_at, status, created_at, updated_at)`：场次，`status` 存储为 `scheduled` / `ended`，running 与 closing 由时间动态计算
 - `exam_session_students(session_id, exam_no)`：场次考生名单
 - `student_login_bindings(session_id, exam_no, ip, bound_at)`：场次内学生登录机位绑定，主键 `(session_id, exam_no)`，唯一索引 `(session_id, ip)`（`ip<>''` 时唯一）；同一场次一个考号只绑定一个 IP、一个 IP 只绑定一个考号，下一场次重新绑定

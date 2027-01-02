@@ -11,7 +11,7 @@ func insertPendingProgramSubmission(t *testing.T, svc *Service, examID string) i
 	t.Helper()
 	n := nowStr()
 	paper := `{"questions":[{"id":"q1","type":"program","stem":"<p>输出 2</p>","score":10,"language":"python","test_cases":[{"output":"2"}]}]}`
-	if _, err := svc.db.Exec(`INSERT INTO exams(id,title,duration_min,paper_json,status,updated_at) VALUES(?,?,30,?,'draft',?)`,
+	if _, err := svc.db.Exec(`INSERT INTO exams(id,title,duration_min,paper_json,status,updated_at) VALUES(?,?,30,?,'unscheduled',?)`,
 		examID, "判题竞态", paper, n); err != nil {
 		t.Fatal(err)
 	}

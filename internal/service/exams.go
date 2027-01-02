@@ -265,9 +265,7 @@ func (s *Service) applySessions(e *Exam) {
 	}
 	e.SessionCount = len(list)
 	if len(list) == 0 {
-		if e.Status == "running" || e.Status == "ended" {
-			e.Status = "ready"
-		}
+		e.Status = "unscheduled"
 		return
 	}
 	now := time.Now().UTC()
@@ -437,7 +435,7 @@ func (s *Service) saveExamLocked(in ExamInput, actor, source, centerPaperID stri
 		if source != ExamSourceCenter {
 			answersReady = 1
 		}
-		if _, err := s.db.Exec(`INSERT INTO exams(id, title, duration_min, paper_json, status, room_id, updated_at, source, center_paper_id, answers_ready) VALUES(?,?,?,?,'draft',?,?,?,?,?)`,
+		if _, err := s.db.Exec(`INSERT INTO exams(id, title, duration_min, paper_json, status, room_id, updated_at, source, center_paper_id, answers_ready) VALUES(?,?,?,?,'unscheduled',?,?,?,?,?)`,
 			id, in.Title, in.DurationMin, string(paperJSON), in.RoomID, now, source, centerPaperID, answersReady); err != nil {
 			return nil, err
 		}

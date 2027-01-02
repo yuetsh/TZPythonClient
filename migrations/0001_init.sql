@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS exams (
   title           TEXT NOT NULL,
   duration_min    INTEGER NOT NULL DEFAULT 60,
   paper_json      TEXT NOT NULL,
-  status          TEXT NOT NULL DEFAULT 'draft',
+  status          TEXT NOT NULL DEFAULT 'unscheduled',
   start_at        TEXT,
   end_at          TEXT,
   room_id         TEXT NOT NULL DEFAULT '',

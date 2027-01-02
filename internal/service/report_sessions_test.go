@@ -284,7 +284,7 @@ func writeReceipt(w http.ResponseWriter, b ReportBatch) {
 
 func exportRows(t *testing.T, svc *Service, id string) [][]string {
 	t.Helper()
-	b, err := svc.ExportCSV(id)
+	b, err := svc.ExportCSV(id, "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

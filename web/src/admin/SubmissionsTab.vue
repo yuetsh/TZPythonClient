@@ -9,7 +9,7 @@
         <n-select :value="statusFilter" :options="statusOptions" style="width: 170px" @update:value="onStatusFilterChange" />
         <n-input v-model:value="q" placeholder="搜索准考证号 / 姓名" clearable style="width: 200px" @keyup.enter="onSearchEnter" />
         <span class="grow"></span>
-        <n-button size="small" @click="exportFile()">导出成绩 CSV</n-button>
+        <n-button size="small" :disabled="needsExam" @click="exportFile">导出筛选结果 CSV</n-button>
       </div>
 
       <div class="table-wrap">
@@ -241,8 +241,9 @@ const examId = ref(props.initialExamId || '')
 const statusFilter = ref('all')
 const q = ref('')
 const list = ref<any[]>([])
+const needsExam = computed(() => !examId.value && !sessionId.value && ['all', 'unsubmitted'].includes(statusFilter.value))
 const emptyText = computed(() => {
-  if (!examId.value && (statusFilter.value === 'all' || statusFilter.value === 'unsubmitted')) return '请选择考试'
+  if (needsExam.value) return '请选择考试或场次'
   if (statusFilter.value === 'all') return '所选考试暂无考生名单'
   if (!statusFilter.value) return '暂无已提交记录，可在状态下拉选择“全部考生”或“未提交学生”'
   if (statusFilter.value === 'unsubmitted') return '所选考试暂无未提交学生'
@@ -448,16 +449,20 @@ async function loadExams() {
 
 let listSeq = 0
 let qTimer: any = null
+function submissionQuery() {
+  const params = new URLSearchParams()
+  if (examId.value) params.set('exam_id', examId.value)
+  if (sessionId.value) params.set('session_id', sessionId.value)
+  if (statusFilter.value) params.set('status', statusFilter.value)
+  const kw = (q.value || '').trim()
+  if (kw) params.set('q', kw)
+  return params.toString()
+}
+
 async function loadList() {
   const seq = ++listSeq
   try {
-    const params = new URLSearchParams()
-    if (examId.value) params.set('exam_id', examId.value)
-    if (sessionId.value) params.set('session_id', sessionId.value)
-    if (statusFilter.value) params.set('status', statusFilter.value)
-    const kw = (q.value || '').trim()
-    if (kw) params.set('q', kw)
-    const data = await adminApi<any[]>('GET', '/api/admin/submissions?' + params.toString())
+    const data = await adminApi<any[]>('GET', '/api/admin/submissions?' + submissionQuery())
     if (seq !== listSeq) return
     list.value = data
     error.value = ''
@@ -569,9 +574,7 @@ watch(
 )
 
 async function exportFile() {
-  const params = new URLSearchParams()
-  if (examId.value) params.set('exam_id', examId.value)
-  const url = `/api/admin/export/submissions.csv?` + params.toString()
+  const url = '/api/admin/export/submissions.csv?' + submissionQuery()
   try {
     const blob = await adminDownload(url)
     const link = document.createElement('a')

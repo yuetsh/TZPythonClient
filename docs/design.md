@@ -415,7 +415,7 @@ PRAGMA busy_timeout=5000;
   - 并发保护：`pushMu.TryLock`，重复触发返回“正在上报中，请稍候”
   - **只有手动触发**（管理台按钮或 `POST /api/admin/report/push`）
 - 上报记录结构见 [api.md](api.md) §4
-- 成绩导出使用 `GET /api/admin/export/submissions.csv?exam_id=`，导出该考试全部已提交成绩。
+- 成绩导出使用 `GET /api/admin/export/submissions.csv?exam_id=&session_id=&status=&q=`，复用列表的筛选与去重规则，不受列表显示行数上限影响。未交卷的考生保留身份和状态，成绩与作答列留空。
 
 ### 6.10 清空与备份
 

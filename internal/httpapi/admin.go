@@ -351,9 +351,13 @@ func (s *Server) adminExtendSession(w http.ResponseWriter, r *http.Request) {
 
 // ---------- 提交 / 成绩 ----------
 
-func (s *Server) adminListSubmissions(w http.ResponseWriter, r *http.Request) {
+func submissionFilters(r *http.Request) (examID, sessionID, status, search string) {
 	q := r.URL.Query()
-	list, err := s.svc.ListSubmissions(q.Get("exam_id"), q.Get("session_id"), q.Get("status"), q.Get("q"))
+	return q.Get("exam_id"), q.Get("session_id"), q.Get("status"), q.Get("q")
+}
+
+func (s *Server) adminListSubmissions(w http.ResponseWriter, r *http.Request) {
+	list, err := s.svc.ListSubmissions(submissionFilters(r))
 	if err != nil {
 		s.internalError(w, err)
 		return
@@ -401,7 +405,7 @@ func (s *Server) adminRetryGrading(w http.ResponseWriter, r *http.Request) {
 // ---------- 导出 ----------
 
 func (s *Server) adminExportCSV(w http.ResponseWriter, r *http.Request) {
-	data, err := s.svc.ExportCSV(r.URL.Query().Get("exam_id"))
+	data, err := s.svc.ExportCSV(submissionFilters(r))
 	if err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return

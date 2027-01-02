@@ -34,6 +34,9 @@ type RunRow struct {
 }
 
 type SubmissionListItem struct {
+	// 仅用于生成 CSV，不向列表接口返回作答内容。
+	school         string
+	answersJSON    string
 	ID             int64    `json:"id"`
 	ExamID         string   `json:"exam_id"`
 	SessionID      string   `json:"session_id"`
@@ -76,9 +79,14 @@ func nullFloat(n sql.NullFloat64) *float64 {
 }
 
 func (s *Service) ListSubmissions(examID, sessionID, status, q string) ([]SubmissionListItem, error) {
+	return s.listSubmissions(examID, sessionID, status, q, false)
+}
+
+// 列表与 CSV 共用筛选、排序和场次去重逻辑。仅导出时读取已提交答案并解除列表行数限制。
+func (s *Service) listSubmissions(examID, sessionID, status, q string, export bool) ([]SubmissionListItem, error) {
 	sqlStr := `SELECT s.id, s.exam_id, s.session_id, COALESCE(es.name,''), e.title, s.exam_no, COALESCE(st.name,''), COALESCE(c.name,''), COALESCE(r.name,''),
 		s.status, s.grading_status, s.total_score, s.objective_score, s.program_score, s.revision,
-		COALESCE(s.submitted_at,''), s.updated_at, s.synced, s.sync_error
+		COALESCE(s.submitted_at,''), s.updated_at, s.synced, s.sync_error, COALESCE(st.school,''), CASE WHEN ? THEN s.answers_json ELSE '' END
 		FROM submissions s
 		JOIN exams e ON e.id = s.exam_id
 		LEFT JOIN exam_sessions es ON es.id = s.session_id
@@ -86,7 +94,7 @@ func (s *Service) ListSubmissions(examID, sessionID, status, q string) ([]Submis
 		LEFT JOIN classes c ON c.id = st.class_id
 		LEFT JOIN rooms r ON r.id = st.room_id
 		WHERE s.status='submitted'`
-	var args []any
+	args := []any{export}
 	if examID != "" {
 		sqlStr += ` AND s.exam_id=?`
 		args = append(args, examID)
@@ -100,9 +108,9 @@ func (s *Service) ListSubmissions(examID, sessionID, status, q string) ([]Submis
 	case "pending":
 		sqlStr += ` AND s.grading_status IN ('grading','judge_error','waiting_answers')`
 	case "unsubmitted":
-		return s.listExamStudents(examID, sessionID, q, false)
+		return s.listExamStudents(examID, sessionID, q, false, export)
 	case "all":
-		return s.listExamStudents(examID, sessionID, q, true)
+		return s.listExamStudents(examID, sessionID, q, true, export)
 	default:
 		sqlStr += ` AND s.grading_status=?`
 		args = append(args, status)
@@ -112,7 +120,10 @@ func (s *Service) ListSubmissions(examID, sessionID, status, q string) ([]Submis
 		like := "%" + q + "%"
 		args = append(args, like, like)
 	}
-	sqlStr += ` ORDER BY s.exam_no LIMIT 5000`
+	sqlStr += ` ORDER BY s.exam_no, s.id`
+	if !export {
+		sqlStr += ` LIMIT 5000`
+	}
 	rows, err := s.db.Query(sqlStr, args...)
 	if err != nil {
 		return nil, err
@@ -135,7 +146,7 @@ func scanSubmissionItem(sc interface{ Scan(...any) error }) (SubmissionListItem,
 	var synced int
 	err := sc.Scan(&it.ID, &it.ExamID, &it.SessionID, &it.SessionName, &it.ExamTitle, &it.ExamNo, &it.Name, &it.ClassName, &it.RoomName,
 		&it.Status, &it.GradingStatus, &total, &obj, &prog, &it.Revision,
-		&it.SubmittedAt, &it.UpdatedAt, &synced, &it.SyncError)
+		&it.SubmittedAt, &it.UpdatedAt, &synced, &it.SyncError, &it.school, &it.answersJSON)
 	it.TotalScore, it.ObjectiveScore, it.ProgramScore = nullFloat(total), nullFloat(obj), nullFloat(prog)
 	it.Synced = synced == 1
 	return it, err
@@ -149,7 +160,7 @@ func scanSubmissionItem(sc interface{ Scan(...any) error }) (SubmissionListItem,
 // 同一试卷可能安排了多个场次（不同机房/时间段），这里汇总该考试所有场次的考生名单；
 // 同一考生出现在多个场次时只保留一条，优先级与「学生当前场次」一致：
 // 进行中的场次 > 最近的未开始场次 > 最近结束的场次；同一优先级下优先已提交/有作答记录。
-func (s *Service) listExamStudents(examID, sessionID, q string, includeSubmitted bool) ([]SubmissionListItem, error) {
+func (s *Service) listExamStudents(examID, sessionID, q string, includeSubmitted, export bool) ([]SubmissionListItem, error) {
 	if examID == "" && sessionID != "" {
 		_ = s.db.QueryRow(`SELECT exam_id FROM exam_sessions WHERE id=?`, sessionID).Scan(&examID)
 	}
@@ -195,7 +206,8 @@ func (s *Service) listExamStudents(examID, sessionID, q string, includeSubmitted
 	}
 	sqlStr = `SELECT ss.session_id, COALESCE(es.name,''), COALESCE(es.start_at,''), COALESCE(es.end_at,''), COALESCE(es.status,''),
 		st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,''), st.status, st.deleted_at,
-		s.id, s.status, s.grading_status, s.total_score, s.objective_score, s.program_score, s.revision, s.submitted_at, s.updated_at, s.synced, s.sync_error
+		s.id, s.status, s.grading_status, s.total_score, s.objective_score, s.program_score, s.revision, s.submitted_at, s.updated_at, s.synced, s.sync_error,
+		COALESCE(st.school,''), CASE WHEN ? AND s.status='submitted' THEN s.answers_json ELSE '' END
 		FROM exam_session_students ss
 		JOIN exam_sessions es ON es.id=ss.session_id
 		JOIN students st ON st.exam_no=ss.exam_no
@@ -203,7 +215,7 @@ func (s *Service) listExamStudents(examID, sessionID, q string, includeSubmitted
 		LEFT JOIN rooms r ON r.id=st.room_id
 		LEFT JOIN submissions s ON s.exam_no=st.exam_no AND s.session_id=ss.session_id
 		WHERE es.exam_id=?`
-	args = append(args, examID)
+	args = append(args, export && includeSubmitted, examID)
 	if sessionID != "" {
 		sqlStr += ` AND ss.session_id=?`
 		args = append(args, sessionID)
@@ -214,7 +226,9 @@ func (s *Service) listExamStudents(examID, sessionID, q string, includeSubmitted
 		args = append(args, like, like)
 	}
 	sqlStr += ` ORDER BY st.exam_no, es.start_at, es.id`
-	sqlStr += ` LIMIT 20000`
+	if !export {
+		sqlStr += ` LIMIT 20000`
+	}
 	rows, err := s.db.Query(sqlStr, args...)
 	if err != nil {
 		return nil, err
@@ -280,7 +294,7 @@ func (s *Service) listExamStudents(examID, sessionID, q string, includeSubmitted
 		var rev, synced sql.NullInt64
 		if err := rows.Scan(&sessionID, &sessionName, &startAt, &endAt, &sessStatus,
 			&it.ExamNo, &name, &cls, &room, &studentStatus, &deletedAt,
-			&id, &status, &gs, &total, &obj, &prog, &rev, &subAt, &updAt, &synced, &syncErr); err != nil {
+			&id, &status, &gs, &total, &obj, &prog, &rev, &subAt, &updAt, &synced, &syncErr, &it.school, &it.answersJSON); err != nil {
 			return nil, err
 		}
 		it.ExamID = examID

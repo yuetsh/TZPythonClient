@@ -5,7 +5,7 @@
     <div class="panel">
       <div class="toolbar" style="margin-bottom: 0">
         <n-select :value="sessionId" :options="sessionOptions" placeholder="选择场次" style="width: 340px" @update:value="onSessionChange" />
-        <n-button size="small" :loading="loading" @click="loadAll">刷新</n-button>
+        <n-button size="small" :loading="loading" @click="loadMonitor(true)">刷新</n-button>
         <span class="grow"></span>
         <span v-if="selectedSession" class="muted" style="font-size: 13px">
           {{ fmtDateTime(selectedSession.start_at) }} 至 {{ fmtDateTime(selectedSession.end_at) }}
@@ -131,75 +131,82 @@ function sessionStatusBadge(s: string) {
   return s === 'running' ? 'ok' : s === 'scheduled' ? 'info' : s === 'closing' ? 'warn' : ''
 }
 
-async function loadSessions() {
-  sessions.value = await adminApi<any[]>('GET', '/api/admin/sessions')
-}
+let requestSeq = 0
+let pending = false
+let disposed = false
 
-async function loadMonitor() {
-  if (!sessionId.value) {
-    monitor.value = null
-    return
-  }
+// 场次列表和监考详情共用序号，切回同一场次也不能采用上次的响应。
+async function loadMonitor(refreshSessions = false) {
+  if (disposed) return
+  const seq = ++requestSeq
+  pending = true
+  loading.value = refreshSessions
   try {
-    monitor.value = await adminApi<any>('GET', `/api/admin/sessions/${sessionId.value}/monitor`)
+    if (refreshSessions) {
+      const list = await adminApi<any[]>('GET', '/api/admin/sessions')
+      if (seq !== requestSeq) return
+      sessions.value = list
+      if (!list.some((s) => s.id === sessionId.value)) {
+        const preferred = list.find((s) => s.status === 'running' || s.status === 'closing') || list[0]
+        sessionId.value = preferred?.id || ''
+        monitor.value = null
+        error.value = ''
+      }
+    }
+    const id = sessionId.value
+    if (!id) return
+    const data = await adminApi<any>('GET', `/api/admin/sessions/${id}/monitor`)
+    if (seq !== requestSeq || id !== sessionId.value) return
+    monitor.value = data
     error.value = ''
   } catch (e: any) {
-    error.value = e.message || '加载监考信息失败'
-  }
-}
-
-async function loadAll() {
-  if (loading.value) return
-  loading.value = true
-  try {
-    await loadSessions()
-    if (sessionId.value && !sessions.value.some((s) => s.id === sessionId.value)) sessionId.value = ''
-    if (!sessionId.value) {
-      const preferred = sessions.value.find((s) => s.status === 'running' || s.status === 'closing') || sessions.value[0]
-      if (preferred) sessionId.value = preferred.id
-    }
-    await loadMonitor()
-  } catch (e: any) {
-    error.value = e.message || '加载失败'
+    if (seq === requestSeq) error.value = e.message || '加载监考信息失败'
   } finally {
-    loading.value = false
+    if (seq === requestSeq) {
+      pending = false
+      loading.value = false
+    }
   }
 }
 
-async function onSessionChange(id: string) {
+function onSessionChange(id: string) {
   sessionId.value = id
   monitor.value = null
-  await loadMonitor()
+  error.value = ''
+  void loadMonitor()
 }
 
 async function unbind(s: any) {
-  if (!sessionId.value) return
+  const id = sessionId.value
+  if (!id) return
   if (!(await fb.confirm(`解除 ${s.name || s.exam_no}（${s.exam_no}）在当前场次的机位绑定 ${s.ip}，并使其当前登录下线？解除后学生可在新机位重新登录。`, '解除机位绑定？'))) return
+  if (disposed || id !== sessionId.value) return
   unbinding.value = s.exam_no
   try {
-    await adminApi('DELETE', `/api/admin/sessions/${sessionId.value}/bindings/${encodeURIComponent(s.exam_no)}`)
+    await adminApi('DELETE', `/api/admin/sessions/${id}/bindings/${encodeURIComponent(s.exam_no)}`)
+    if (disposed || id !== sessionId.value) return
     fb.ok('已解除绑定')
     await loadMonitor()
   } catch (e: any) {
-    fb.error(e.message || '解除绑定失败')
+    if (!disposed && id === sessionId.value) fb.error(e.message || '解除绑定失败')
   } finally {
     unbinding.value = ''
   }
 }
 
-let disposed = false
 onMounted(async () => {
   const qid = (route.query.session_id as string) || ''
   if (qid) sessionId.value = qid
-  await loadAll()
+  await loadMonitor(true)
   if (disposed) return
   timer = window.setInterval(() => {
-    if (document.hidden || loading.value) return
+    if (document.hidden || pending) return
     loadMonitor()
   }, 5000)
 })
 onBeforeUnmount(() => {
   disposed = true
+  requestSeq++
   if (timer) window.clearInterval(timer)
 })
 </script>

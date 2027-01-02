@@ -111,10 +111,10 @@
 | POST | `/api/admin/sessions/{id}/extend` | `{"minutes"}` 延时 |
 | GET | `/api/admin/sessions/{id}/monitor` | 场次监考视图：`{session_id, status, start_at, end_at, login_opens_at, student_count, bound_count, online_count, submitted_count, students:[{exam_no, name, class_name, ip, bound_at, online, last_seen_at, submitted, status}], events:[{id, exam_no, name, ip, ua, result, reason, created_at}]}`（最近 200 条登录审计，`result` 为 `ok`/`reject`） |
 | DELETE | `/api/admin/sessions/{id}/bindings/{examNo}` | 解除该考生在当前场次的机位绑定（同时使其当前登录下线），返回 -；解除后可从新机位重新登录 |
-| GET | `/api/admin/submissions?exam_id=&session_id=&status=&q=` | 提交列表；`status` 可为 `pending`（所有未完成判分的提交）、`grading`（判分中）、`waiting_answers`（等待答案）、`judge_error`（判题异常）、`graded`、`unsubmitted`（未提交的名单学生）、`all`（全部考生，含已提交/作答中/已退出但有草稿/缺考/已禁用/已删除/已登录未作答/未登录未作答状态）；`session_id` 可按场次筛选。`unsubmitted`/`all` 汇总该考试所有场次的考生名单并返回 `session_name`，未传 `exam_id` 时返回空列表。在线状态按学生端内网心跳判定：学生页每 5 秒轮询已登录接口即刷新心跳，超过 90 秒无请求即视为离线 |
+| GET | `/api/admin/submissions?exam_id=&session_id=&status=&q=` | 提交列表；`status` 可为 `pending`（所有未完成判分的提交）、`grading`（判分中）、`waiting_answers`（等待答案）、`judge_error`（判题异常）、`graded`、`unsubmitted`（未提交的名单学生）、`all`（全部考生，含已提交/作答中/已退出但有草稿/缺考/已禁用/已删除/已登录未作答/未登录未作答状态）；`session_id` 可按场次筛选。`unsubmitted`/`all` 汇总该考试所有场次的考生名单并返回 `session_name`，未指定考试和场次时返回空列表。在线状态按学生端内网心跳判定：学生页每 5 秒轮询已登录接口即刷新心跳，超过 90 秒无请求即视为离线 |
 | GET | `/api/admin/submissions/{id}` | 提交详情：答案、`paper`、`scores`、`runs` |
 | POST | `/api/admin/submissions/{id}/retry` | 重试指定答卷中判题异常的程序题及代码填空题。无需请求参数，使用已保存的作答，返回提交详情。无可重试题目时返回 400。 |
-| GET | `/api/admin/export/submissions.csv?exam_id=` | 导出 CSV（UTF-8 BOM） |
+| GET | `/api/admin/export/submissions.csv?exam_id=&session_id=&status=&q=` | 导出符合列表筛选条件的全部记录（UTF-8 BOM）。`all` 和 `unsubmitted` 至少指定考试或场次。未交卷者仅导出身份和状态，不含草稿答案或分数 |
 | GET | `/api/admin/report/config` | 查询 `{url, token, room_id, school, room_name}`；`token`/`room_id`/`school`/`room_name` 由机房绑定流程自动写入，上报地址绑定后不可修改。`url` 为空时使用默认数据中心 `https://tzpython.xuyue.cc` |
 | GET | `/api/admin/report/binding` | 查询本机机房绑定状态：`{status, school, room_name, room_id, claimed_at?, message?}`，`status` 为 `unbound`（未绑定）或 `approved`（已绑定），仅读取本机记录不访问数据中心 |
 | POST | `/api/admin/report/binding` | `{school, room_name, room_id?}`：向数据中心绑定机房（`POST {中心}/api/rooms/bind`，申请人自动取当前管理员姓名）。机房空闲时直接绑定成功并返回 `{status:"approved", school, room_name, room_id, ...}`；机房已被其他教师机绑定时返回 400 错误；本机已绑定后不能重新绑定 |
@@ -238,7 +238,7 @@
 - 只有内容和版本相同的重复记录可确认同步。回执缺失或含冲突时保留待上报状态。写回 `synced=1` 前还会校验 `client_uuid`、`revision` 和 `score_version` 未变。
 - 非 2xx 或网络错误：记录 `sync_error` 与失败日志，提交保持未同步，待下次手动“立即上报”重试（同一时间只允许一个上报任务，重复触发返回“正在上报中，请稍候”）。
 - 中心端按 `(room_id, session_id, exam_no)` 做 upsert，`client_uuid` 用于幂等去重。
-- 失败时不会丢失本地数据；也可随时用“导出成绩 CSV”导出成绩。
+- 失败时不会丢失本地数据；也可随时用“导出筛选结果 CSV”导出成绩。
 
 ### 答案获取
 

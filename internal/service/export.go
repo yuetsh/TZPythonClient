@@ -2,7 +2,6 @@ package service
 
 import (
 	"bytes"
-	"database/sql"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -14,24 +13,6 @@ import (
 
 	"tzpython/internal/model"
 )
-
-func (s *Service) resolveExportExamID(examID string) (string, error) {
-	if examID != "" {
-		var n int
-		if err := s.db.QueryRow(`SELECT COUNT(*) FROM exams WHERE id=?`, examID).Scan(&n); err != nil || n == 0 {
-			return "", errNotFound
-		}
-		return examID, nil
-	}
-	if cur := s.CurrentExam(); cur != nil {
-		return cur.ID, nil
-	}
-	var id string
-	if err := s.db.QueryRow(`SELECT exam_id FROM submissions ORDER BY id DESC LIMIT 1`).Scan(&id); err == nil {
-		return id, nil
-	}
-	return "", errors.New("暂无可导出的考试")
-}
 
 func formatAnswer(q model.Question, raw json.RawMessage) string {
 	if len(raw) == 0 {
@@ -70,99 +51,83 @@ func formatAnswer(q model.Question, raw json.RawMessage) string {
 	return ""
 }
 
-// ExportCSV 导出成绩 CSV（UTF-8 BOM，Excel 可直接打开）。
-func (s *Service) ExportCSV(examID string) ([]byte, error) {
-	id, err := s.resolveExportExamID(examID)
+// ExportCSV 按管理台当前筛选条件导出，未提交的考生只展示身份和状态。
+func (s *Service) ExportCSV(examID, sessionID, status, q string) ([]byte, error) {
+	if (status == "all" || status == "unsubmitted") && examID == "" && sessionID == "" {
+		return nil, errors.New("请先选择考试或场次")
+	}
+	list, err := s.listSubmissions(examID, sessionID, status, q, true)
 	if err != nil {
-		return nil, err
-	}
-	exam, err := s.loadExam(id)
-	if err != nil {
-		return nil, err
-	}
-	type row struct {
-		id                                                                  int64
-		examNo, school, name, className, roomName, sessionName, submittedAt string
-		gradingStatus                                                       string
-		answers                                                             string
-		revision                                                            int
-		total, obj, prog                                                    *float64
-		synced                                                              int
-	}
-	rows, err := s.db.Query(`SELECT s.id, s.exam_no, COALESCE(st.school,''), COALESCE(st.name,''), COALESCE(c.name,''), COALESCE(r.name,''),
-		COALESCE(es.name,''), COALESCE(s.submitted_at,''), s.grading_status, s.answers_json, s.revision, s.total_score, s.objective_score, s.program_score, s.synced
-		FROM submissions s
-		LEFT JOIN exam_sessions es ON es.id=s.session_id
-		LEFT JOIN students st ON st.exam_no=s.exam_no
-		LEFT JOIN classes c ON c.id=st.class_id
-		LEFT JOIN rooms r ON r.id=st.room_id
-		WHERE s.exam_id=? AND s.status='submitted' ORDER BY s.exam_no`, id)
-	if err != nil {
-		return nil, err
-	}
-	var list []row
-	for rows.Next() {
-		var r row
-		var total, obj, prog sql.NullFloat64
-		if err := rows.Scan(&r.id, &r.examNo, &r.school, &r.name, &r.className, &r.roomName, &r.sessionName, &r.submittedAt, &r.gradingStatus,
-			&r.answers, &r.revision, &total, &obj, &prog, &r.synced); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		r.total, r.obj, r.prog = nullFloat(total), nullFloat(obj), nullFloat(prog)
-		list = append(list, r)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 
-	var buf bytes.Buffer
-	buf.WriteString("\xef\xbb\xbf")
-	w := csv.NewWriter(&buf)
-	header := []string{"学校", "班级", "姓名", "准考证号", "机房", "场次", "提交时间", "版本", "总分", "客观题得分", "程序题得分", "判分状态", "上报状态"}
-	if exam.Paper != nil {
-		for _, q := range exam.Paper.Questions {
-			header = append(header, q.ID+"_得分", q.ID+"_作答")
+	// 跨考试导出按题号合并表头，每份试卷仍使用自己的题型解析答案。
+	exams := map[string]*Exam{}
+	columns := map[string]int{}
+	header := []string{"学校", "班级", "姓名", "准考证号", "机房", "场次", "提交时间", "版本", "总分", "客观题得分", "程序题得分", "判分状态", "上报状态", "考试", "考生状态"}
+	baseColumns := len(header)
+	for _, row := range list {
+		if exams[row.ExamID] != nil {
+			continue
 		}
-	}
-	_ = w.Write(csvTextRow(header))
-	fmtScore := func(p *float64) string {
-		if p == nil {
-			return ""
+		exam, err := s.loadExam(row.ExamID)
+		if err != nil {
+			return nil, err
 		}
-		return fmt.Sprintf("%g", *p)
-	}
-	for _, r := range list {
-		synced := "未上报"
-		if r.synced == 1 {
-			synced = "已上报"
-		}
-		rec := []string{r.school, r.className, r.name, r.examNo, r.roomName, r.sessionName, r.submittedAt, fmt.Sprintf("%d", r.revision),
-			fmtScore(r.total), fmtScore(r.obj), fmtScore(r.prog), r.gradingStatus, synced}
-		scoreMap := map[string]ScoreRow{}
-		for _, sc := range s.loadScores(r.id) {
-			scoreMap[sc.QuestionID] = sc
-		}
-		answers := map[string]json.RawMessage{}
-		_ = json.Unmarshal([]byte(r.answers), &answers)
-		if exam.Paper != nil {
-			for _, q := range exam.Paper.Questions {
-				var sp *float64
-				if sc, ok := scoreMap[q.ID]; ok {
-					sp = sc.Score
-				}
-				value := fmtScore(sp)
-				rec = append(rec, value, formatAnswer(q, answers[q.ID]))
+		exams[row.ExamID] = exam
+		for _, question := range exam.Paper.Questions {
+			id := question.ID
+			if _, ok := columns[id]; !ok {
+				columns[id] = len(header)
+				header = append(header, id+"_得分", id+"_作答")
 			}
 		}
-		_ = w.Write(csvTextRow(rec))
 	}
-	w.Flush()
-	if err := w.Error(); err != nil {
+	var buf bytes.Buffer
+	buf.WriteString("\ufeff")
+	w := csv.NewWriter(&buf)
+	if err := w.Write(csvTextRow(header)); err != nil {
 		return nil, err
 	}
-	return buf.Bytes(), nil
+	labels := map[string]string{"submitted": "已提交", "draft": "作答中", "draft_offline": "已退出（有草稿）", "absent": "缺考", "disabled": "已禁用", "deleted": "已删除", "online": "已登录未作答", "unsubmitted": "未登录未作答"}
+	for _, r := range list {
+		exam := exams[r.ExamID]
+		rec := make([]string, len(header))
+		copy(rec, []string{r.school, r.ClassName, r.Name, r.ExamNo, r.RoomName, r.SessionName})
+		rec[baseColumns-2], rec[baseColumns-1] = exam.Title, labels[r.Status]
+		if r.Status == "submitted" {
+			synced := "未上报"
+			if r.Synced {
+				synced = "已上报"
+			}
+			copy(rec[6:], []string{r.SubmittedAt, fmt.Sprint(r.Revision), csvScore(r.TotalScore), csvScore(r.ObjectiveScore), csvScore(r.ProgramScore), r.GradingStatus, synced})
+			answers := map[string]json.RawMessage{}
+			if err := json.Unmarshal([]byte(r.answersJSON), &answers); err != nil {
+				return nil, err
+			}
+			scores := map[string]*float64{}
+			for _, sc := range s.loadScores(r.ID) {
+				scores[sc.QuestionID] = sc.Score
+			}
+			for _, question := range exam.Paper.Questions {
+				col := columns[question.ID]
+				rec[col] = csvScore(scores[question.ID])
+				rec[col+1] = formatAnswer(question, answers[question.ID])
+			}
+		}
+		if err := w.Write(csvTextRow(rec)); err != nil {
+			return nil, err
+		}
+	}
+	w.Flush()
+	return buf.Bytes(), w.Error()
+}
+
+func csvScore(score *float64) string {
+	if score == nil {
+		return ""
+	}
+	return fmt.Sprintf("%g", *score)
 }
 
 // Backup 使用 VACUUM INTO 备份数据库到数据目录。

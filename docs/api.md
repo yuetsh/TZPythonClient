@@ -12,8 +12,8 @@
 
 - 学生登录后下发 Cookie `sid_student`（Path `/api/student`，8 小时）；会话同时绑定登录场次和来源 IP，之后读取考试/状态和所有写接口都只作用于该场次并校验当前 IP。同一场次内来源 IP 与考号绑定（一个机位一个考号、一个考号一个机位），同一考号同一机位再次登录会使旧会话失效（旧请求返回 401/40101），换机需管理员解除绑定。登录还要求考生在当前场次名单内且处于开考前 30 分钟至场次结束的登录窗口。进入下一场需要退出并重新登录。
 - 管理员登录后下发 Cookie `sid_admin`（Path `/api/admin`，12 小时）。除 `/login` 外，管理端非 GET 请求必须带 `X-CSRF-Token` 请求头（登录或 `/api/admin/me` 返回 `csrf_token`）。
-- 首次启动且没有任何管理员账号时，需要在教师机本机（回环地址或本机网卡地址）调用 `GET /api/admin/setup` 查看状态、`POST /api/admin/setup` 设置第一个管理员账号 `{username, password}`（成功即下发会话 Cookie 并返回 `csrf_token`）；`username` 为必填的教师真实姓名（2-32 位中文、字母、数字、`_ . -`）；非本机请求返回 403/40302，已有管理员时返回 400/40001。
-- 忘记管理员密码时，在教师机本机调用 `POST /api/admin/recover` `{password}`：把管理员主账号（首个管理员）重置为指定新密码并自动登录，返回 `{csrf_token, username}`；非本机请求返回 403/40302。其他教师账号不受影响。
+- 首次启动且没有任何管理员账号时，需要在教师机本机（回环地址或本机网卡地址）调用 `GET /api/admin/setup` 查看状态、`POST /api/admin/setup` 设置第一个管理员账号 `{username, password}`（成功即下发会话 Cookie 并返回 `csrf_token`）；`username` 为必填的教师真实姓名（2-32 位中文、字母、数字、`_ . -`）；请求来源 IP 与 Host 均须为本机地址（localhost、回环或本机网卡 IP，Host 可带端口），否则返回 403/40302；已有管理员时返回 400/40001。
+- 忘记管理员密码时，在教师机本机调用 `POST /api/admin/recover` `{password}`（同样校验来源 IP 与 Host）：把管理员主账号（首个管理员）重置为指定新密码并自动登录，返回 `{csrf_token, username}`；非本机或 Host 非本机地址返回 403/40302。其他教师账号不受影响。
 - 经 `--reset-admin` 重置的密码首次登录后必须先调用 `POST /api/admin/password` 修改密码，否则除 `/me`、`/password`、`/logout` 外均返回 403/40901。
 - 登录失败限速：5 次/5 分钟失败后锁定 5 分钟（学生按准考证号与 IP 分别计数，管理员按用户名）。
 

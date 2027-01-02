@@ -21,6 +21,15 @@ type CodeRunResult struct {
 	Reason     string `json:"reason,omitempty"`
 }
 
+// StudentRunStatus 学生端试运行排队状态。
+type StudentRunStatus struct {
+	Queue    PythonRuntimeStatus `json:"queue"`
+	State    string              `json:"state"` // idle / queued / running
+	Position int                 `json:"position"`
+}
+
+const runQueueTimeout = 30 * time.Second
+
 var blankPlaceholderRe = regexp.MustCompile(`\{\{\s*(\d+)\s*\}\}`)
 
 // fillBlankTemplate 将代码模板中的 {{n}} 替换为学生填写的第 n 空。
@@ -48,37 +57,77 @@ func (s *Service) RunStudentCode(examNo, sessionID, questionID, code string, bla
 	if questionID == "" {
 		return nil, errors.New("缺少题号")
 	}
-	// 限制同时运行的试运行请求数量，避免多人同时点击拖慢教师机
-	if s.runSem != nil {
-		select {
-		case s.runSem <- struct{}{}:
-			defer func() { <-s.runSem }()
-		case <-time.After(30 * time.Second):
-			return nil, errors.New("试运行人数较多，请稍后再试")
-		}
+	if !s.claimStudentRun(examNo) {
+		return nil, errors.New("已有试运行正在执行，请等待结果后再运行")
+	}
+	defer s.releaseStudentRun(examNo)
+	// 先做一次便宜校验，明显无效或已交卷的请求不进入排队。
+	prepared, err := s.prepareStudentRun(examNo, sessionID, questionID, code, blanks, testInput)
+	if err != nil {
+		return nil, err
 	}
 	if !s.waitForPython() {
 		return nil, errors.New("服务正在关闭")
 	}
-	// 排队或预热期间可能已交卷或到达截止时间，就绪后再校验。
+	// 排队或预热期间可能已交卷或到达截止时间，获得执行名额后再校验。
+	queueCtx, cancel := context.WithTimeout(context.Background(), runQueueTimeout)
+	ticket, ok := s.python.acquire(queueCtx, true, examNo)
+	queueErr := queueCtx.Err()
+	cancel()
+	if !ok {
+		if errors.Is(queueErr, context.DeadlineExceeded) {
+			return nil, errors.New("试运行人数较多，请稍后再试")
+		}
+		return nil, errors.New("试运行已取消")
+	}
+	defer s.python.release(ticket)
+	if errors.Is(queueErr, context.DeadlineExceeded) {
+		return nil, errors.New("试运行人数较多，请稍后再试")
+	}
+	prepared, err = s.prepareStudentRun(examNo, sessionID, questionID, code, blanks, testInput)
+	if err != nil {
+		return nil, err
+	}
+
+	python, pyErr := s.PythonPath()
+	if pyErr != nil {
+		python = ""
+	}
+	res := judge.RunPython(context.Background(), python, prepared.code, prepared.input, prepared.timeoutMS)
+	return &CodeRunResult{
+		Status:     res.Status,
+		ExitCode:   res.ExitCode,
+		Stdout:     res.Stdout,
+		Stderr:     res.Stderr,
+		DurationMS: res.DurationMS,
+		Reason:     res.Reason,
+	}, nil
+}
+
+type preparedStudentRun struct {
+	code      string
+	input     string
+	timeoutMS int
+}
+
+// prepareStudentRun 校验场次、交卷状态与题目，并生成实际执行的代码。
+// 排队前后各调用一次，避免排队期间考试结束或交卷后继续运行。
+func (s *Service) prepareStudentRun(examNo, sessionID, questionID, code string, blanks []string, testInput string) (*preparedStudentRun, error) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	sess, exam, err := s.studentWriteSession(examNo, sessionID, false)
 	if err != nil {
-		s.mu.Unlock()
 		return nil, err
 	}
 	var subStatus string
 	if err := s.db.QueryRow(`SELECT status FROM submissions WHERE session_id=? AND exam_no=?`, sess.ID, examNo).Scan(&subStatus); err == nil && subStatus == "submitted" {
-		s.mu.Unlock()
 		return nil, errors.New("试卷已提交，不能试运行")
 	}
 	q := s.findQuestion(exam.Paper, questionID)
 	if q == nil {
-		s.mu.Unlock()
 		return nil, errors.New("题目不存在")
 	}
 	qc := *q
-	s.mu.Unlock()
 
 	var runCode, input string
 	timeout := qc.TimeLimitMS
@@ -114,18 +163,32 @@ func (s *Service) RunStudentCode(examNo, sessionID, questionID, code string, bla
 	if len(runCode) > 100*1024 {
 		return nil, errors.New("代码过长，无法运行")
 	}
+	return &preparedStudentRun{code: runCode, input: input, timeoutMS: timeout}, nil
+}
 
-	python, pyErr := s.PythonPath()
-	if pyErr != nil {
-		python = ""
+func (s *Service) claimStudentRun(examNo string) bool {
+	s.runStudentMu.Lock()
+	defer s.runStudentMu.Unlock()
+	if s.runStudents[examNo] {
+		return false
 	}
-	res := judge.RunPython(context.Background(), python, runCode, input, timeout)
-	return &CodeRunResult{
-		Status:     res.Status,
-		ExitCode:   res.ExitCode,
-		Stdout:     res.Stdout,
-		Stderr:     res.Stderr,
-		DurationMS: res.DurationMS,
-		Reason:     res.Reason,
-	}, nil
+	s.runStudents[examNo] = true
+	return true
+}
+
+func (s *Service) releaseStudentRun(examNo string) {
+	s.runStudentMu.Lock()
+	delete(s.runStudents, examNo)
+	s.runStudentMu.Unlock()
+}
+
+// StudentRunStatus 返回当前考生的试运行状态与全局 Python 队列快照。
+func (s *Service) StudentRunStatus(examNo string) StudentRunStatus {
+	examNo = strings.TrimSpace(examNo)
+	state, position := s.python.trialStatus(examNo)
+	return StudentRunStatus{
+		Queue:    s.python.status(),
+		State:    state,
+		Position: position,
+	}
 }

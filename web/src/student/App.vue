@@ -189,6 +189,8 @@
                 v-if="q.code_template"
                 v-model="runInputs[q.id]"
                 :result="runResults[q.id]"
+                :queue="runQueues[q.id]"
+                :disabled="runBusy"
                 input-hint="测试输入（可选）：代码里用到 input() 时，每行填写一个输入数据；留空时不提供输入"
                 placeholder="例如：4"
                 @run="runCode(q)"
@@ -209,6 +211,8 @@
               <CodeRunPanel
                 v-model="runInputs[q.id]"
                 :result="runResults[q.id]"
+                :queue="runQueues[q.id]"
+                :disabled="runBusy"
                 input-hint="测试输入（可选）：代码里用到 input() 时，每行填写一个输入数据；留空时不提供输入"
                 placeholder="例如：3"
                 @run="runCode(q)"
@@ -642,7 +646,9 @@ async function loadExam(silent = false) {
     if (!wasSameExam || data.status !== 'running' || data.submitted) cancelSave()
     if (!wasSameExam) {
       submitting.value = false
+      stopRunStatusPolling()
       for (const k of Object.keys(runResults)) delete runResults[k]
+      for (const k of Object.keys(runQueues)) delete runQueues[k]
       for (const k of Object.keys(runInputs)) delete runInputs[k]
     }
     if (data.status === 'running' && (prevStatus !== 'running' || !wasSameExam)) {
@@ -713,8 +719,10 @@ function backToLogin() {
   restoredScrollKey = ''
   exam.value = null
   void loadStudents()
+  stopRunStatusPolling()
   for (const k of Object.keys(answers)) delete answers[k]
   for (const k of Object.keys(runResults)) delete runResults[k]
+  for (const k of Object.keys(runQueues)) delete runQueues[k]
   for (const k of Object.keys(runInputs)) delete runInputs[k]
 }
 
@@ -924,10 +932,40 @@ function closeForSubmission() {
 
 const runResults = reactive<Record<string, any>>({})
 const runInputs = reactive<Record<string, string>>({})
+const runQueues = reactive<Record<string, any>>({})
+const runBusy = computed(() => Object.values(runResults).some((r: any) => r?.running))
+let runPollTimer: any = null
+let runPollGen = 0
+function stopRunStatusPolling() {
+  runPollGen++
+  clearTimeout(runPollTimer)
+  runPollTimer = null
+}
+function startRunStatusPolling(questionID: string) {
+  stopRunStatusPolling()
+  const gen = runPollGen
+  const tick = async () => {
+    if (gen !== runPollGen || !runResults[questionID]?.running) return
+    try {
+      const st = await api<any>('GET', '/api/student/run-status')
+      if (gen !== runPollGen || !runResults[questionID]?.running) return
+      runQueues[questionID] = st
+    } catch {
+      // 运行请求本身会返回登录失效等错误；这里只负责排队提示，静默重试即可。
+    }
+    if (gen === runPollGen && runResults[questionID]?.running) {
+      runPollTimer = setTimeout(tick, 2000)
+    }
+  }
+  // 请求刚发出时尚未进入 Python 队列，稍后再取第一次状态。
+  runPollTimer = setTimeout(tick, 250)
+}
 async function runCode(q: any) {
-  if (!canEdit.value || runResults[q.id]?.running) return
+  if (!canEdit.value || runBusy.value) return
   runResults[q.id] = { running: true }
+  delete runQueues[q.id]
   const pending = runResults[q.id]
+  startRunStatusPolling(q.id)
   try {
     const payload: any = { session_id: exam.value.session_id, question_id: q.id, input: runInputs[q.id] || '' }
     if (q.type === 'program') payload.code = answers[q.id]?.code || ''
@@ -945,6 +983,8 @@ async function runCode(q: any) {
       running: false, status: 'error', exit_code: -1, duration_ms: 0,
       stdout: '', stderr: e.message || '试运行失败',
     }
+  } finally {
+    if (!runBusy.value) stopRunStatusPolling()
   }
 }
 
@@ -1043,6 +1083,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   leaveAccount()
   onPageHide()
+  stopRunStatusPolling()
   if (scrollSaveRaf) cancelAnimationFrame(scrollSaveRaf)
   restoreGen++
   window.removeEventListener('scroll', onWindowScroll)
@@ -1185,6 +1226,7 @@ onBeforeUnmount(() => {
 .run-input .muted { font-size: 12px; margin-bottom: 4px; }
 .run-bar { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
 .run-bar .hint { color: var(--muted); font-size: 12px; }
+.run-queue { margin-top: 8px; padding: 7px 10px; border-radius: 8px; background: #eff6ff; color: #1d4ed8; font-size: 13px; }
 .run-result { margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: #fbfdff; font-size: 14px; }
 .run-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
 .run-status { font-weight: 700; font-size: 14px; }

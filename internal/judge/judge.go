@@ -94,7 +94,6 @@ var (
 	initErr      error
 	engine       wazero.Runtime
 	pythonModule wazero.CompiledModule
-	slots        = make(chan struct{}, 4)
 )
 
 func ResolvePython() (string, error) {
@@ -130,8 +129,8 @@ func ResolvePythonWithCache(cacheDir string) (string, error) {
 
 func compilePython(wasm []byte, cacheDir string) (wazero.Runtime, wazero.CompiledModule, error) {
 	ctx := context.Background()
-	// 每个实例限制 128 MiB，插入上下文取消检查以打断死循环。
-	cfg := wazero.NewRuntimeConfig().WithDebugInfoEnabled(false).WithMemoryLimitPages(2048).WithCloseOnContextDone(true)
+	// 每个实例限制 64 MiB，插入上下文取消检查以打断死循环。
+	cfg := wazero.NewRuntimeConfig().WithDebugInfoEnabled(false).WithMemoryLimitPages(1024).WithCloseOnContextDone(true)
 	var cache wazero.CompilationCache
 	if cacheDir != "" {
 		// 缓存包含本机机器码，不接受软链接或其他用户可写的缓存目录。
@@ -197,6 +196,7 @@ exec(compile(code, "main.py", "exec"), {"__name__": "__main__", "__file__": "mai
 `
 
 // RunPython 不挂载宿主目录，不继承环境变量，不提供网络、进程或本机解释器回退。
+// 并发名额由调用方（service 的 Python 调度器）统一编排；本函数只负责单次沙箱运行。
 func RunPython(ctx context.Context, python, code, input string, timeoutMS int) RunResult {
 	fail := func(why string) RunResult {
 		return RunResult{SystemError: true, Status: "error", ExitCode: -1, Stderr: why, Reason: why}
@@ -215,12 +215,6 @@ func RunPython(ctx context.Context, python, code, input string, timeoutMS int) R
 	}
 	if _, err := ResolvePython(); err != nil {
 		return fail("Python 沙箱初始化失败")
-	}
-	select {
-	case slots <- struct{}{}:
-		defer func() { <-slots }()
-	case <-ctx.Done():
-		return fail("判题已取消")
 	}
 	if timeoutMS <= 0 {
 		timeoutMS = DefaultTimeLimitMS

@@ -8,28 +8,29 @@ import (
 )
 
 type ServerInfo struct {
-	AppName            string   `json:"app_name"`
-	Version            string   `json:"version"`
-	Port               int      `json:"port"`
-	DataDir            string   `json:"data_dir"`
-	UploadsDir         string   `json:"uploads_dir"`
-	IPs                []string `json:"ips"`
-	StudentURLs        []string `json:"student_urls"`
-	PythonPath         string   `json:"python_path"`
-	PythonOK           bool     `json:"python_ok"`
-	PythonInitializing bool     `json:"python_initializing"`
-	PythonError        string   `json:"python_error"`
-	School             string   `json:"school"`
-	RoomID             string   `json:"room_id"`
-	RoomName           string   `json:"room_name"`
-	CurrentExam        *Exam    `json:"current_exam"`
-	CurrentSession     *Session `json:"current_session"`
-	StudentCount       int      `json:"student_count"`
-	ClassCount         int      `json:"class_count"`
-	RoomCount          int      `json:"room_count"`
-	ExamCount          int      `json:"exam_count"`
-	SubmissionCount    int      `json:"submission_count"`
-	PendingGrade       int      `json:"pending_grade"`
+	AppName            string              `json:"app_name"`
+	Version            string              `json:"version"`
+	Port               int                 `json:"port"`
+	DataDir            string              `json:"data_dir"`
+	UploadsDir         string              `json:"uploads_dir"`
+	IPs                []string            `json:"ips"`
+	StudentURLs        []string            `json:"student_urls"`
+	PythonPath         string              `json:"python_path"`
+	PythonOK           bool                `json:"python_ok"`
+	PythonInitializing bool                `json:"python_initializing"`
+	PythonError        string              `json:"python_error"`
+	PythonRuntime      PythonRuntimeStatus `json:"python_runtime"`
+	School             string              `json:"school"`
+	RoomID             string              `json:"room_id"`
+	RoomName           string              `json:"room_name"`
+	CurrentExam        *Exam               `json:"current_exam"`
+	CurrentSession     *Session            `json:"current_session"`
+	StudentCount       int                 `json:"student_count"`
+	ClassCount         int                 `json:"class_count"`
+	RoomCount          int                 `json:"room_count"`
+	ExamCount          int                 `json:"exam_count"`
+	SubmissionCount    int                 `json:"submission_count"`
+	PendingGrade       int                 `json:"pending_grade"`
 }
 
 func localIPs() []string {
@@ -110,6 +111,7 @@ func (s *Service) Info(appName string) ServerInfo {
 	} else {
 		info.PythonOK = true
 	}
+	info.PythonRuntime = s.python.status()
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM students WHERE deleted_at=''`).Scan(&info.StudentCount)
 	if gs.School != "" {
 		_ = s.db.QueryRow(`SELECT COUNT(*) FROM classes WHERE school=?`, gs.School).Scan(&info.ClassCount)

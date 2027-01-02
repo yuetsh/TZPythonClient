@@ -152,3 +152,7 @@ func (s *Server) studentRunCode(w http.ResponseWriter, r *http.Request) {
 	}
 	ok(w, res)
 }
+
+func (s *Server) studentRunStatus(w http.ResponseWriter, r *http.Request) {
+	ok(w, s.svc.StudentRunStatus(subjectOf(r)))
+}

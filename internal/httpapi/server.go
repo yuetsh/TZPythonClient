@@ -61,6 +61,7 @@ func (s *Server) routes() {
 			r.Put("/answers", s.studentSaveAnswers)
 			r.Post("/submit", s.studentSubmit)
 			r.Post("/run-code", s.studentRunCode)
+			r.Get("/run-status", s.studentRunStatus)
 			r.Get("/status", s.studentStatus)
 		})
 	})

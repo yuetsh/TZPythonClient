@@ -33,7 +33,7 @@
 - 不兼容 IE11（最低 Chrome 91）
 - 不做多语言程序题（程序题仅 Python）
 - 不做公网暴露/多租户；默认面向可信机房内网
-- 代码判题使用内嵌 CPython 3.12.0（WASI）。每次运行使用独立实例，线性内存上限 128 MiB，无宿主文件、网络、子进程或环境变量访问。试运行与判题共用 4 个执行名额，超时终止实例，stdout/stderr 各限 64 KiB。
+- 代码判题使用内嵌 CPython 3.12.0（WASI）。每次运行使用独立实例，线性内存上限 64 MiB，无宿主文件、网络、子进程或环境变量访问。试运行与判题共用按 CPU 数自动调整的 2～8 个执行名额（上限 8 以控制内存），正式判题优先并在容量大于 1 时至少保留 1 个试运行名额；超时终止实例，stdout/stderr 各限 64 KiB。
 
 ### 1.4 已确认决策
 
@@ -148,10 +148,11 @@ tzpythonclient/
 │   │   ├── paper_answers.go    # 考后从数据中心取回答案并重算
 │   │   ├── sessions.go         # 场次安排、冲突检查、延时、结束、自动结束与答案触发
 │   │   ├── student_exam.go     # 学生登录、场次解析、草稿、提交
-│   │   ├── student_run.go      # 学生试运行（并发限制）
+│   │   ├── student_run.go      # 学生试运行（单人并发限制、排队状态）
+│   │   ├── python_scheduler.go # 试运行与判题共用的 Python 执行队列
 │   │   ├── grading.go          # 客观题/填空判分、异常重试、总分汇总
 │   │   ├── blank_run.go        # 代码填空运行判分工具
-│   │   ├── worker.go           # 程序题/填空运行队列（4 个 worker）
+│   │   ├── worker.go           # 程序题/填空判题 worker（数量随 Python 并发上限）
 │   │   ├── submissions.go      # 提交列表/详情、上报配置、上报日志
 │   │   ├── report.go           # HTTP 上报（机房令牌 + HMAC）、手动推送
 │   │   ├── bindings.go         # 机房绑定/解除绑定与绑定记录
@@ -161,7 +162,7 @@ tzpythonclient/
 │   │   ├── clear.go            # 清空全部数据
 │   │   └── info.go             # 服务概览（局域网地址、Python 状态等）
 │   └── httpapi/                # 路由、中间件、学生/管理 handler、导入解析
-├── migrations/                 # 0001–0020 SQL 迁移
+├── migrations/                 # 0001_init.sql，当前完整表结构
 ├── web/
 │   ├── src/shared/             # api 封装、公共样式
 │   ├── src/student/            # 学生端入口与答题页
@@ -356,13 +357,14 @@ PRAGMA busy_timeout=5000;
 - 在线心跳：`sessions.last_seen_at` 在已登录学生请求时更新；超过 90 秒无请求视为离线；退出登录删除会话
 - 试运行 `POST /api/student/run-code`：
   - 仅限 running 且本人未提交。程序题提交代码，填空题代入模板。标准输入只用学生提供的 input，留空时为空。
-  - 最多同时受理 8 个试运行请求，不计成绩，不写提交记录。
+  - 同一考生同时只允许一个试运行请求；与正式判题共用 Python 执行队列，正式判题优先，容量大于 1 时至少保留 1 个试运行名额。排队超过 30 秒返回“试运行人数较多，请稍后再试”；不计成绩，不写提交记录。
+  - `GET /api/student/run-status` 返回当前考生的状态（idle/queued/running）、试运行队列位置和全局 Python 队列快照，学生端运行期间每 2 秒轮询用于显示排队提示。
 - 成绩不实时反馈给学生
 
 ### 6.8 判分与后台任务
 
 **后台任务**
-- 4 个 worker 从数据库领取 `pending_run` 任务。通道只用于唤醒，数据库轮询兜底。
+- worker 数量与 Python 并发上限一致，从数据库领取 `pending_run` 任务。通道只用于唤醒，数据库轮询兜底。
 - 启动、提交或重判后唤醒，另每 30 秒检查一次遗留任务。
 - `tickLoop`：每 2 秒检查场次超时并自动结束；每 30 秒清理过期会话
 - 上报**没有**后台定时任务，仅由管理台手动触发 `PushNow`
@@ -386,7 +388,7 @@ PRAGMA busy_timeout=5000;
 - `program_runs` 保存首个失败用例的状态/退出码/stdout/stderr，`duration_ms` 为全部用例累计耗时
 - 全部通过：满分 `source=run_ok`；部分通过：`round2(score*passed/total)` `source=run_partial`；0 通过：0 分 `source=run_fail`；均置 `status=graded`
 - 解释器就绪后开始计时。未收到启动标记按环境异常处理，不计零分。
-- 内嵌 CPython 3.12.0（WASI）。每次运行使用独立实例，线性内存上限 128 MiB，无宿主文件、网络、子进程或环境变量访问。试运行与判题共用 4 个执行名额，超时终止实例，stdout/stderr 各限 64 KiB。
+- 内嵌 CPython 3.12.0（WASI）。每次运行使用独立实例，线性内存上限 64 MiB，无宿主文件、网络、子进程或环境变量访问。试运行与判题共用按 CPU 数自动调整的 2～8 个执行名额，正式判题优先并保留试运行名额；超时终止实例，stdout/stderr 各限 64 KiB。
 - worker 完成时校验 submission 状态/version 与 score 仍为 `pending_run`，避免过期任务覆盖
 - 清空全部数据会递增判题数据代次；清空前已认领或仍在运行的任务在读取和保存时校验代次，不匹配直接丢弃，即使清空后重建的记录复用了相同提交 ID 与 revision，也不会写回旧成绩或运行结果
 

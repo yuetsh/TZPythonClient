@@ -197,6 +197,74 @@ func TestStudentLoginByNameAndScopedOptions(t *testing.T) {
 	options(`[{"class_name":"二班","name":"王五"}]`)
 }
 
+func TestStudentRunStatusEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "exam.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.Migrate(db, tzpython.MigrationsFS); err != nil {
+		t.Fatal(err)
+	}
+	svc := service.New(db, dir, "test", nil)
+	if _, _, err := svc.ImportStudents([]service.ImportRow{{ExamNo: "S001", Name: "张三", ClassName: "一班"}}, false); err != nil {
+		t.Fatal(err)
+	}
+	exam, err := svc.SaveExam(service.ExamInput{Title: "试运行状态", DurationMin: 30, Paper: model.Paper{Questions: []model.Question{
+		{ID: "q1", Type: "judge", Score: 1, Stem: "判断", Answer: json.RawMessage("true")},
+	}}}, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	sess, err := svc.CreateExamSession(service.SessionInput{
+		ExamID: exam.ID, Name: "第一场",
+		StartAt: now.Add(-time.Minute).Format(time.RFC3339), EndAt: now.Add(30 * time.Minute).Format(time.RFC3339),
+		StudentExamNos: []string{"S001"},
+	}, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := New(svc, "test", nil).Handler()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/student/login", strings.NewReader(`{"name":"张三","exam_no":"S001"}`))
+	req.RemoteAddr = "10.0.0.1:1234"
+	handler.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("login: %d %s", rec.Code, rec.Body.String())
+	}
+	var token string
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == studentCookie {
+			token = c.Value
+		}
+	}
+	if token == "" {
+		t.Fatal("missing student cookie")
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest("GET", "/api/student/run-status", nil)
+	req.AddCookie(&http.Cookie{Name: studentCookie, Value: token})
+	req.RemoteAddr = "10.0.0.1:1234"
+	handler.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("run-status: %d %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Data service.StudentRunStatus `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Data.State != "idle" || out.Data.Position != 0 || out.Data.Queue.Capacity < 2 || out.Data.Queue.Running != 0 {
+		t.Fatalf("run-status = %+v", out.Data)
+	}
+	if sess.ID == "" {
+		t.Fatal("missing session")
+	}
+}
+
 func TestStudentSessionRejectsIPChangeAndScheduleEdit(t *testing.T) {
 	dir := t.TempDir()
 	db, err := store.Open(filepath.Join(dir, "exam.db"))

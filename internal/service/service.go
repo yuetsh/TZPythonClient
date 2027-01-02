@@ -47,12 +47,15 @@ type Service struct {
 
 	mu       sync.Mutex // 保护考试状态与提交相关的读-改-写
 	runWake  chan struct{}
-	runSem   chan struct{} // 学生试运行并发限制
+	python   *pythonScheduler // 学生试运行与正式判题共享的 Python 执行调度
 	stopCh   chan struct{}
 	stopOnce sync.Once
 	wg       sync.WaitGroup
 
 	loginMu sync.Mutex // 登录校验、发放会话与更新名单互斥
+
+	runStudentMu sync.Mutex
+	runStudents  map[string]bool // 同一考生同时只允许一个试运行请求
 
 	claimMu    sync.Mutex
 	runClaims  map[string]bool
@@ -72,14 +75,16 @@ func New(db *sql.DB, dataDir, version string, logf func(string, ...any)) *Servic
 	if logf == nil {
 		logf = log.Printf
 	}
+	jobs := pythonConcurrency()
 	return &Service{
 		db:                    db,
 		dataDir:               dataDir,
 		version:               version,
 		logf:                  logf,
-		runWake:               make(chan struct{}, gradingWorkerCount),
-		runSem:                make(chan struct{}, 8),
+		runWake:               make(chan struct{}, jobs),
+		python:                newPythonScheduler(jobs),
 		stopCh:                make(chan struct{}),
+		runStudents:           map[string]bool{},
 		runClaims:             map[string]bool{},
 		runBackoff:            map[string]time.Time{},
 		reportBatchMaxRecords: defaultReportBatchRecords,
@@ -115,9 +120,6 @@ func (s *Service) PythonPath() (string, error) {
 	return s.pyPath, s.pyErr
 }
 
-// gradingWorkerCount 正式判题并发 Worker 数：判题任务持久化在数据库，多 Worker 并行消费。
-const gradingWorkerCount = 4
-
 // 只在需要执行代码时等待，不持有考试锁，也不阻塞管理台查询。
 func (s *Service) waitForPython() bool {
 	if s.pyReady == nil {
@@ -134,13 +136,15 @@ func (s *Service) waitForPython() bool {
 // Start 后台预热沙箱，同时启动判题队列与考试超时检查。
 func (s *Service) Start() {
 	s.pyReady = make(chan struct{})
-	s.wg.Add(gradingWorkerCount + 2)
+	workers := s.python.capacity()
+	s.logf("Python 并发上限: %d", workers)
+	s.wg.Add(workers + 2)
 	go func() {
 		defer s.wg.Done()
 		defer close(s.pyReady)
 		s.RefreshPython()
 	}()
-	for i := 0; i < gradingWorkerCount; i++ {
+	for i := 0; i < workers; i++ {
 		go s.runWorker()
 	}
 	s.wakeRunner()

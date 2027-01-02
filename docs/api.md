@@ -29,6 +29,7 @@
 | POST | `/api/student/submit` | `{"session_id":"s_xxxx", "answers": {...}}`；`session_id` 必须为登录场次，省略 `answers` 时使用已保存草稿；仅允许提交一次 | `{"revision","submitted_at"}` |
 | GET | `/api/student/status` | - | 登录场次的状态 `{"exam_status","session_id","remaining_seconds","remaining_ms","submitted","revision","server_time"}` |
 | POST | `/api/student/run-code` | `{"session_id","question_id","code"?, "blanks"?, "input"?}`；`session_id` 必须为登录场次（程序题传 `code`，代码填空题传 `blanks` 数组；`input` 为可选测试输入 stdin，留空时标准输入为空） | 试运行结果 `{"status","exit_code","stdout","stderr","duration_ms","reason"?}`，`status` 为 `success`/`failed`/`timeout`/`error`；仅考试进行中且未提交时可用，不计入成绩、不写入提交记录 |
+| GET | `/api/student/run-status` | - | 当前考生的试运行状态：`{"state","position","queue":{"capacity","running","trial_running","grading_running","queued","trial_queued","grading_queued"}}`；`state` 为 `idle`/`queued`/`running`，`position` 为试运行队列位置（从 1 开始，非排队时为 0）。前端运行期间每 2 秒轮询用于排队提示 |
 
 学生会话绑定登录场次后，`GET /api/student/exam` 和 `/status` 始终按 token 所属场次返回，不会随场次时间自动切换到下一场；场次改期、移出名单、解除机位绑定或删除场次后旧 token 返回 401/40101。写接口显式传入非空且不等于登录场次的 `session_id` 返回 401/40101；`session_id` 为空返回 400/40001。`GET /api/student/students` 仅用于登录前展示可登录考生的班级与姓名。
 
@@ -70,6 +71,8 @@
 
 保存、提交和试运行都必须提供当前 `session_id`。到达 `end_at` 后进入 `closing`，不再下发题目，也不再接受保存或试运行。30 秒内只能提交 `{"session_id":"s_xxxx"}` 确认教师机已保存的草稿，携带新作答将被拒绝。倒计时触发的请求还须带 `"closing_only":true`，教师机尚未进入收卷期时拒绝自动交卷。切换到下一场后，迟到的旧请求仍只作用于原场次。收卷完成时，教师机自动提交该场尚未交卷的非空草稿。每人每场只能提交一次，提交成功后再次调用 `PUT /answers` 或 `POST /submit` 会返回错误（“试卷已提交，不能修改答案” / “试卷已提交，不能重复提交”）。前端提交前会弹出二次确认框。
 
+试运行同一考生同时只允许一个请求。试运行与正式判题共用按教师机 CPU 自动调整的 2～8 个 Python 执行名额：正式判题优先，容量大于 1 时至少保留 1 个试运行名额。排队超过 30 秒返回“试运行人数较多，请稍后再试”。
+
 ## 3. 管理端接口
 
 当前管理台不再提供本地新建试卷、本地名单文件导入、班级/机房写接口和图片上传接口；学生、教师名单与试卷均从数据中心拉取后确认导入。本机仍提供学生编辑/软删除、班级只读列表和本机设置只读查询。
@@ -87,7 +90,7 @@
 | POST | `/api/admin/admins` | 批量创建教师账号 `{accounts:[{username,password}]}`（密码留空自动生成 `TA`+4 位数字，用户名 2-32 位中文、字母、数字、`_ . -`；用户名与密码校验均不区分大小写），返回 `{created:[{username,password}], errors:[]}` |
 | DELETE | `/api/admin/admins/{username}` | 删除教师账号（不能删除自己或最后一个管理员，删除后其会话失效） |
 | POST | `/api/admin/admins/reset-password` | `{username, password?}` 重置其他教师账号密码（留空自动生成 `TA`+4 位数字，密码校验不区分大小写），返回 `{username, password}`，其原有会话失效 |
-| GET | `/api/admin/info` | 服务概览（地址、统计、当前考试）。Python 预热时 `python_initializing=true`，成功后 `python_ok=true`，失败原因见 `python_error` |
+| GET | `/api/admin/info` | 服务概览（地址、统计、当前考试）。Python 预热时 `python_initializing=true`，成功后 `python_ok=true`，失败原因见 `python_error`。`python_runtime` 返回 Python 执行队列快照：`{"capacity","running","trial_running","grading_running","queued","trial_queued","grading_queued"}` |
 | GET | `/api/admin/settings` | 只读本机设置 `{school, room_id}` |
 | POST | `/api/admin/settings/backup` | `{"path"}` |
 | GET | `/api/admin/machine/options` | 本机学校机房选项（来自学生名单与机房字典）及当前设置：`{schools, rooms:[{school, room_name}], school, room_id, room_name}`；机房所属学校优先取本机设置，否则按机房学生最多的学校推断 |
@@ -161,7 +164,7 @@
 ```
 - `multiple_partial=true` 时多选少选（无错选）得一半分，错选 0 分。
 - 代码填空题（`blank`）需提供 `code_template`，用 `{{1}}`、`{{2}}` … 标识第 1、2 空；每个空序号必须恰好出现一次，且数量与 `blanks` 数量一致；学生端会在代码模板的空位直接显示输入框，答案仍按 `{"blanks":[...]}` 提交并逐空比对 `accept`。可另配 `run_input`（stdin）与 `time_limit_ms`；若学生填写内容与 `accept` 文本不一致但未拿满分，后台会将填写内容代入模板运行，并与用每空第一个可接受答案生成的参考程序比较输出，输出一致则判满分，否则仍按逐空比对给分。
-- 程序题 `language` 固定 `python`，`time_limit_ms` 默认 2000，最大 10000；`test_cases` 必填（至少 1 个，最多 20 个，每个用例输入和期望输出不能同时为空，各不超过 64KB），按 OJ 方式逐个用例运行，输出比较忽略行尾空格与末尾空行，按通过用例比例给分（全部通过为满分；部分通过按比例；学生程序报错、超时、输出不一致记作该用例失败，判题环境异常暂不出分）。中心下载版在发布答案后补齐用例。运行时为内嵌 CPython 3.12.0（WASI），无宿主文件、环境变量、子进程或网络访问。单实例线性内存上限 128 MiB，stdout/stderr 各限 64 KiB，超时中止实例。
+- 程序题 `language` 固定 `python`，`time_limit_ms` 默认 2000，最大 10000；`test_cases` 必填（至少 1 个，最多 20 个，每个用例输入和期望输出不能同时为空，各不超过 64KB），按 OJ 方式逐个用例运行，输出比较忽略行尾空格与末尾空行，按通过用例比例给分（全部通过为满分；部分通过按比例；学生程序报错、超时、输出不一致记作该用例失败，判题环境异常暂不出分）。中心下载版在发布答案后补齐用例。运行时为内嵌 CPython 3.12.0（WASI），无宿主文件、环境变量、子进程或网络访问。单实例线性内存上限 64 MiB，stdout/stderr 各限 64 KiB，超时中止实例。
 
 ### 名单导入格式
 

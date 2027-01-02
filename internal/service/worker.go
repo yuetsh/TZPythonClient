@@ -21,7 +21,7 @@ type runJob struct {
 
 // 待判题目保存在数据库，通道只负责唤醒，不因集中交卷而丢任务。
 func (s *Service) wakeRunner() {
-	for i := 0; i < gradingWorkerCount; i++ {
+	for i := 0; i < s.python.capacity(); i++ {
 		select {
 		case s.runWake <- struct{}{}:
 		default:
@@ -172,7 +172,7 @@ func (s *Service) processRun(job runJob) bool {
 	if isProgram {
 		var ans studentAnswerProgram
 		_ = json.Unmarshal(raw, &ans)
-		out := gradeProgramByRun(python, qc, ans.Code)
+		out := s.gradeProgramByRun(python, qc, ans.Code)
 		return s.finishRun(job, paper, true, out) == nil
 	}
 
@@ -185,12 +185,12 @@ func (s *Service) processRun(job runJob) bool {
 	if exact < qc.Score-1e-6 && blankAllFilled(qc, ans.Blanks) {
 		if refCode, ok := blankReferenceCode(qc); ok {
 			code := fillBlankTemplate(qc.CodeTemplate, ans.Blanks)
-			res := judge.RunPython(context.Background(), python, code, qc.RunInput, qc.TimeLimitMS)
+			res := s.runGradingPython(python, code, qc.RunInput, qc.TimeLimitMS)
 			if res.SystemError {
 				return s.finishRun(job, paper, false, judgeError(res.Stderr)) == nil
 			}
 			if res.Status == "success" {
-				ref := judge.RunPython(context.Background(), python, refCode, qc.RunInput, qc.TimeLimitMS)
+				ref := s.runGradingPython(python, refCode, qc.RunInput, qc.TimeLimitMS)
 				if ref.Status != "success" {
 					return s.finishRun(job, paper, false, judgeError("参考程序运行失败，请检查试卷与运行环境")) == nil
 				}
@@ -222,8 +222,18 @@ func judgeError(message string) programOutcome {
 	return programOutcome{RunStatus: "error", ExitCode: -1, SystemError: true, Comment: message}
 }
 
+// runGradingPython 正式判题执行：优先获得 Python 名额。
+func (s *Service) runGradingPython(python, code, input string, timeoutMS int) judge.RunResult {
+	ticket, ok := s.python.acquire(context.Background(), false, "")
+	if !ok {
+		return judge.RunResult{SystemError: true, Status: "error", ExitCode: -1, Stderr: "判题已取消", Reason: "判题已取消"}
+	}
+	defer s.python.release(ticket)
+	return judge.RunPython(context.Background(), python, code, input, timeoutMS)
+}
+
 // gradeProgramByRun 按测试用例运行并比对输出（OJ 方式），按通过用例比例给分。
-func gradeProgramByRun(python string, q model.Question, code string) programOutcome {
+func (s *Service) gradeProgramByRun(python string, q model.Question, code string) programOutcome {
 	if len(q.TestCases) == 0 {
 		return judgeError("题目未配置测试用例，请联系考务组核对试卷")
 	}
@@ -233,7 +243,7 @@ func gradeProgramByRun(python string, q model.Question, code string) programOutc
 	var failOut *programOutcome
 	failReason := ""
 	for i, tc := range q.TestCases {
-		res := judge.RunPython(context.Background(), python, code, tc.Input, q.TimeLimitMS)
+		res := s.runGradingPython(python, code, tc.Input, q.TimeLimitMS)
 		totalDur += res.DurationMS
 		if res.SystemError {
 			return judgeError(res.Stderr)

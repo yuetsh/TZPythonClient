@@ -96,14 +96,15 @@ func TestRetryGradingOnlyFailedTasks(t *testing.T) {
 }
 
 func TestProgramSystemFailureVsStudentError(t *testing.T) {
+	s := &Service{python: newPythonScheduler(2)}
 	q := model.Question{Score: 10, TestCases: []model.TestCase{{Output: "2"}}}
 	for _, code := range []string{"", "import os"} {
-		got := gradeProgramByRun("", q, code)
+		got := s.gradeProgramByRun("", q, code)
 		if got.SystemError || got.Score != 0 || got.Source != "run_fail" {
 			t.Fatalf("student failure: %+v", got)
 		}
 	}
-	if out := gradeProgramByRun(t.TempDir(), q, "print(2)"); !out.SystemError {
+	if out := s.gradeProgramByRun(t.TempDir(), q, "print(2)"); !out.SystemError {
 		t.Fatalf("cannot start interpreter: %+v", out)
 	}
 }

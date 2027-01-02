@@ -24,7 +24,6 @@
       <div class="stat-card"><div class="num">{{ info.class_count }}</div><div class="lbl">班级数</div></div>
       <div class="stat-card"><div class="num">{{ info.exam_count }}</div><div class="lbl">试卷数</div></div>
       <div class="stat-card"><div class="num">{{ info.submission_count }}</div><div class="lbl">已提交答卷</div></div>
-      <div class="stat-card"><div class="num" :style="{ color: info.pending_grade > 0 ? 'var(--warn)' : '' }">{{ info.pending_grade }}</div><div class="lbl">未完成判分题目</div></div>
     </div>
 
     <div class="panel" v-if="info">
@@ -66,6 +65,23 @@
         </div>
       </template>
       <div v-else class="empty">还没有试卷，请先到“试卷与考试”中从数据中心拉取试卷。</div>
+    </div>
+
+    <div class="panel" v-if="info">
+      <div class="panel-title-row">
+        <h3>Python 运行监控</h3>
+        <n-button size="small" @click="load">刷新</n-button>
+      </div>
+      <div class="grid-stats">
+        <div class="stat-card"><div class="num">{{ info.python_runtime.running }} / {{ info.python_runtime.capacity }}</div><div class="lbl">正在执行 / 并发上限</div></div>
+        <div class="stat-card"><div class="num" :style="{ color: info.python_runtime.queued > 0 ? 'var(--warn)' : '' }">{{ info.python_runtime.queued }}</div><div class="lbl">排队等待</div></div>
+        <div class="stat-card"><div class="num">{{ info.python_runtime.trial_running }} / {{ info.python_runtime.trial_queued }}</div><div class="lbl">试运行 执行 / 排队</div></div>
+        <div class="stat-card"><div class="num">{{ info.python_runtime.grading_running }} / {{ info.python_runtime.grading_queued }}</div><div class="lbl">正式判题 执行 / 排队</div></div>
+        <div class="stat-card"><div class="num" :style="{ color: info.pending_grade > 0 ? 'var(--warn)' : '' }">{{ info.pending_grade }}</div><div class="lbl">未完成判分题目</div></div>
+      </div>
+      <div class="muted" style="font-size: 13px; margin-top: 10px">
+        Python 并发名额按教师机 CPU 自动调整（{{ info.python_runtime.capacity }} 个，上限 8 个）。正式判题优先；容量大于 1 时至少保留 1 个名额给试运行，避免集中判题时学生无法自测。
+      </div>
     </div>
 
     <div class="panel" v-if="info">

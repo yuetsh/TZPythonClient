@@ -416,7 +416,14 @@ async function confirmCenterSelection() {
     })
     centerModal.show = false
     await loadAll()
-    fb.ok(`已导入学生名单：学生 ${students.length} 人、任课老师 ${teachers.length} 人，成功导入 ${res.imported} 人`)
+    const errs: string[] = Array.isArray(res.errors) ? res.errors : []
+    const summary = `已导入学生名单：学生 ${students.length} 人、任课老师 ${teachers.length} 人，成功导入 ${res.imported} 人`
+    if (errs.length) {
+      const head = errs.slice(0, 3).join('；')
+      fb.warn(`${summary}；跳过 ${errs.length} 行：${head}${errs.length > 3 ? ' 等' : ''}`)
+    } else {
+      fb.ok(summary)
+    }
   } catch (e: any) {
     centerModal.error = '导入学生名单失败：' + (e.message || '未知错误')
   } finally {

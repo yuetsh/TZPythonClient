@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -172,27 +173,85 @@ func TestRunStudentCodeRequiresRunningAndUnsubmitted(t *testing.T) {
 func TestRunCodeChecksSessionAfterWaiting(t *testing.T) {
 	s := newRunTestService(t)
 	id := s.CurrentSession().ID
-	s.runSem = make(chan struct{})
+	held := holdPythonCapacity(t, s)
+	defer func() { releasePythonCapacity(s, held) }()
 	done := make(chan error, 1)
-	s.mu.Lock()
 	go func() {
 		_, err := s.RunStudentCode("S001", id, "q1", "print(7)", nil, "")
 		done <- err
 	}()
-	select {
-	case <-s.runSem:
-	case <-time.After(3 * time.Second):
-		s.mu.Unlock()
-		go func() { <-s.runSem; s.runSem <- struct{}{} }()
-		t.Fatal("trial checks the session before waiting for a worker")
-	}
+	waitTrialState(t, s, "S001", "queued")
 	_, err := s.db.Exec(`UPDATE exam_sessions SET status='ended' WHERE id=?`, id)
-	s.mu.Unlock()
-	s.runSem <- struct{}{}
 	if err != nil {
 		t.Fatal(err)
 	}
+	releasePythonCapacity(s, held)
+	held = nil
 	if err = <-done; err == nil {
 		t.Fatal("ran after close")
+	}
+}
+
+func TestRunCodeRejectsConcurrentStudentRunAndReportsQueue(t *testing.T) {
+	s := newRunTestService(t)
+	id := s.CurrentSession().ID
+	held := holdPythonCapacity(t, s)
+	defer func() { releasePythonCapacity(s, held) }()
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.RunStudentCode("S001", id, "q1", "print(7)", nil, "")
+		done <- err
+	}()
+	waitTrialState(t, s, "S001", "queued")
+
+	status := s.StudentRunStatus("S001")
+	if status.State != "queued" || status.Position != 1 || status.Queue.TrialQueued < 1 {
+		t.Fatalf("queue status = %+v", status)
+	}
+	if _, err := s.RunStudentCode("S001", id, "q1", "print(8)", nil, ""); err == nil || !strings.Contains(err.Error(), "已有试运行") {
+		t.Fatalf("second run should be rejected, got %v", err)
+	}
+
+	releasePythonCapacity(s, held)
+	held = nil
+	if err := <-done; err != nil {
+		t.Fatalf("queued run failed: %v", err)
+	}
+	if status := s.StudentRunStatus("S001"); status.State != "idle" {
+		t.Fatalf("completed run state = %+v", status)
+	}
+}
+
+func holdPythonCapacity(t *testing.T, s *Service) []*pythonTicket {
+	t.Helper()
+	held := make([]*pythonTicket, 0, s.python.capacity())
+	for i := 0; i < s.python.capacity(); i++ {
+		ticket, ok := s.python.acquire(context.Background(), false, "")
+		if !ok {
+			t.Fatal("failed to hold Python capacity")
+		}
+		held = append(held, ticket)
+	}
+	return held
+}
+
+func releasePythonCapacity(s *Service, held []*pythonTicket) {
+	for _, ticket := range held {
+		s.python.release(ticket)
+	}
+}
+
+func waitTrialState(t *testing.T, s *Service, examNo, want string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		state, _ := s.python.trialStatus(examNo)
+		if state == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("trial state = %q, want %q", state, want)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

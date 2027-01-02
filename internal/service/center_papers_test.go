@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"tzpython"
 	"tzpython/internal/model"
@@ -113,6 +115,85 @@ func TestPullAndImportCenterPapers(t *testing.T) {
 	}
 	if _, err := svc.ImportCenterPaper(" ", "teacher"); err == nil {
 		t.Fatal("expected error for empty id")
+	}
+}
+
+func TestImportCenterPaperConcurrentDoesNotDuplicate(t *testing.T) {
+	paperJSON := []byte(`{
+	  "title": "并发拉取卷",
+	  "duration_min": 30,
+	  "paper": {"questions": [
+	    {"id": "q1", "type": "judge", "stem": "<p>1+1=2</p>", "score": 5, "answer": true}
+	  ]}
+	}`)
+	var mu sync.Mutex
+	downloads := 0
+	bothStarted := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/papers/p1/download" {
+			http.NotFound(w, r)
+			return
+		}
+		mu.Lock()
+		downloads++
+		if downloads == 2 {
+			close(bothStarted)
+		}
+		mu.Unlock()
+		select {
+		case <-bothStarted:
+		case <-time.After(5 * time.Second):
+		}
+		_, _ = w.Write(paperJSON)
+	}))
+	defer srv.Close()
+
+	svc, _ := newImportTestService(t)
+	if err := svc.SaveReportConfig(ReportConfig{URL: srv.URL + "/api/report", Token: "tok"}, "teacher"); err != nil {
+		t.Fatal(err)
+	}
+	type importResult struct {
+		exam *Exam
+		err  error
+	}
+	results := make(chan importResult, 2)
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			e, err := svc.ImportCenterPaper("p1", "teacher")
+			results <- importResult{exam: e, err: err}
+		}()
+	}
+	wg.Wait()
+	close(results)
+
+	ids := map[string]bool{}
+	for res := range results {
+		if res.err != nil {
+			t.Fatalf("concurrent import failed: %v", res.err)
+		}
+		if res.exam == nil || res.exam.ID == "" {
+			t.Fatalf("concurrent import returned empty exam: %+v", res.exam)
+		}
+		ids[res.exam.ID] = true
+	}
+	if len(ids) != 1 {
+		t.Fatalf("concurrent import created different exams: %v", ids)
+	}
+	var count int
+	if err := svc.db.QueryRow(`SELECT COUNT(*) FROM exams WHERE source='center' AND center_paper_id='p1'`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("center paper exam count = %d, want 1", count)
+	}
+	mu.Lock()
+	gotDownloads := downloads
+	mu.Unlock()
+	if gotDownloads != 2 {
+		t.Fatalf("downloads = %d, want 2", gotDownloads)
 	}
 }
 

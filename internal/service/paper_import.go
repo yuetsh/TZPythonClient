@@ -3,6 +3,7 @@ package service
 import (
 	"archive/zip"
 	"bytes"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -263,6 +264,17 @@ func (s *Service) importExamJSON(fallbackTitle string, data []byte, ctx *paperIm
 	// 从查找旧图到保存试卷持有同一把锁，避免并发同步删除已复用的图片。
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// 并发拉取同一份中心试卷时，先完成导入的请求已写入；持锁后再次查重，直接复用已有试卷。
+	if source == ExamSourceCenter && centerPaperID != "" {
+		var existingID string
+		err := s.db.QueryRow(`SELECT id FROM exams WHERE source='center' AND center_paper_id=? ORDER BY updated_at DESC, id LIMIT 1`, centerPaperID).Scan(&existingID)
+		if err == nil {
+			return s.loadExam(existingID)
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	}
 	for i := range paper.Questions {
 		q := &paper.Questions[i]
 		label := fmt.Sprintf("第 %d 题", i+1)

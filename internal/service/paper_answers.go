@@ -42,7 +42,6 @@ func HidePaperAnswers(p *model.Paper) *model.Paper {
 type centerAnswerItem struct {
 	TestCases []model.TestCase  `json:"test_cases,omitempty"`
 	RunInput  string            `json:"run_input,omitempty"`
-	Scoring   string            `json:"scoring,omitempty"`
 	ID        string            `json:"id"`
 	Type      string            `json:"type"`
 	Answer    json.RawMessage   `json:"answer,omitempty"`
@@ -51,14 +50,12 @@ type centerAnswerItem struct {
 }
 
 type centerAnswersDoc struct {
-	UpdatedAt string             `json:"updated_at"`
 	PaperID   string             `json:"paper_id"`
-	Version   string             `json:"version"`
 	Questions []centerAnswerItem `json:"questions"`
 }
 
 // fetchCenterAnswers 向数据中心获取指定试卷的正确答案（需已完成机房绑定）。
-func (s *Service) fetchCenterAnswers(paperID, version, updatedAt string) (*centerAnswersDoc, error) {
+func (s *Service) fetchCenterAnswers(paperID string) (*centerAnswersDoc, error) {
 	if strings.TrimSpace(paperID) == "" {
 		return nil, errors.New("该试卷缺少数据中心试卷编号，无法获取答案")
 	}
@@ -66,8 +63,7 @@ func (s *Service) fetchCenterAnswers(paperID, version, updatedAt string) (*cente
 	if strings.TrimSpace(cfg.Token) == "" {
 		return nil, errors.New("请先在「数据中心上报」页完成机房绑定，再获取答案")
 	}
-	query := url.Values{"version": {version}, "updated_at": {updatedAt}}
-	resp, err := s.centerRequest(http.MethodGet, "/api/papers/"+url.PathEscape(paperID)+"/answers?"+query.Encode(), 30*time.Second)
+	resp, err := s.centerRequest(http.MethodGet, "/api/papers/"+url.PathEscape(paperID)+"/answers", 30*time.Second)
 	if err != nil {
 		return nil, err
 	}
@@ -131,21 +127,12 @@ func (s *Service) FetchCenterAnswers(examID, actor string) (int, error) {
 	if ok, err := s.centerAnswersAllowedLocked(examID); !ok {
 		return 0, err
 	}
-	if exam.CenterPaperVersion == "" || exam.CenterUpdatedAt == "" {
-		return 0, errors.New("场次缺少原卷版本，请联系考务组核对，禁止套用新版答案")
-	}
-	doc, err := s.fetchCenterAnswers(exam.CenterPaperID, exam.CenterPaperVersion, exam.CenterUpdatedAt)
+	doc, err := s.fetchCenterAnswers(exam.CenterPaperID)
 	if err != nil {
 		return 0, err
 	}
 	if doc.PaperID != exam.CenterPaperID {
 		return 0, errors.New("数据中心返回的试卷编号不匹配")
-	}
-	if doc.UpdatedAt == "" || doc.UpdatedAt != exam.CenterUpdatedAt {
-		return 0, errors.New("场次原卷与答案更新时间不一致，请联系考务组核对")
-	}
-	if doc.Version != exam.CenterPaperVersion {
-		return 0, errors.New("数据中心返回的答案版本与场次原卷不一致，已停止判分")
 	}
 	byID := map[string]centerAnswerItem{}
 	for _, it := range doc.Questions {
@@ -161,8 +148,8 @@ func (s *Service) FetchCenterAnswers(examID, actor string) (int, error) {
 	if ok, err := s.centerAnswersAllowedLocked(examID); !ok {
 		return 0, err
 	}
-	if cur.PaperVersion != exam.PaperVersion || cur.CenterUpdatedAt != exam.CenterUpdatedAt || cur.CenterPaperVersion != exam.CenterPaperVersion {
-		return 0, errors.New("获取答案期间试卷已更新，请重试")
+	if cur.CenterPaperID != exam.CenterPaperID {
+		return 0, errors.New("获取答案期间试卷信息发生变化，请重试")
 	}
 	paper := cur.Paper
 	if paper == nil {
@@ -176,9 +163,6 @@ func (s *Service) FetchCenterAnswers(examID, actor string) (int, error) {
 		it, ok := byID[q.ID]
 		if !ok {
 			return 0, fmt.Errorf("数据中心未返回题目 %s 的答案", q.ID)
-		}
-		if it.Scoring != q.Scoring {
-			return 0, fmt.Errorf("题目 %s 的计分方式与数据中心不一致，请核对场次原卷", q.ID)
 		}
 		if it.Type != q.Type {
 			return 0, fmt.Errorf("题目 %s 类型与数据中心不一致", q.ID)
@@ -228,7 +212,7 @@ func (s *Service) FetchCenterAnswers(examID, actor string) (int, error) {
 	return n, nil
 }
 
-// regradeExam 在试卷变动的同一事务中更新成绩，旧版任务和上报回执不能覆盖新版本。
+// regradeExam 在取回答案并更新试卷的同一事务中重判成绩，旧版任务和上报回执不能覆盖新版本。
 func regradeExam(tx *sql.Tx, examID string, paper *model.Paper, opts gradingOptions) (int, error) {
 	rows, err := tx.Query(`SELECT id, answers_json FROM submissions WHERE exam_id=? AND status='submitted'`, examID)
 	if err != nil {

@@ -72,7 +72,6 @@ type ReportQuestion struct {
 	Type         string          `json:"type"`
 	Stem         string          `json:"stem,omitempty"`
 	Score        float64         `json:"score"`
-	Scoring      string          `json:"scoring,omitempty"`
 	Options      []ReportOption  `json:"options,omitempty"`
 	Answer       json.RawMessage `json:"answer,omitempty"`
 	Blanks       []ReportBlank   `json:"blanks,omitempty"`
@@ -81,7 +80,6 @@ type ReportQuestion struct {
 }
 
 type ReportBatch struct {
-	PaperVersion    string           `json:"paper_version,omitempty"`
 	RoomID          string           `json:"room_id"`
 	School          string           `json:"school,omitempty"`
 	RoomName        string           `json:"room_name,omitempty"`
@@ -127,11 +125,10 @@ func reportPaperMeta(exam *Exam) (bool, []ReportQuestion) {
 	out := make([]ReportQuestion, 0, len(paper.Questions))
 	for _, q := range paper.Questions {
 		rq := ReportQuestion{
-			ID:      q.ID,
-			Type:    q.Type,
-			Stem:    reportPlainStem(q.Stem),
-			Score:   q.Score,
-			Scoring: q.Scoring,
+			ID:    q.ID,
+			Type:  q.Type,
+			Stem:  reportPlainStem(q.Stem),
+			Score: q.Score,
 		}
 		for _, opt := range q.Options {
 			rq.Options = append(rq.Options, ReportOption{Key: opt.Key, Text: opt.Text})
@@ -280,13 +277,9 @@ func (s *Service) buildReportBatch(examID, sessionID, sessionName string, cfg Re
 		return ReportBatch{}, nil, err
 	}
 	partial, questions := reportPaperMeta(exam)
-	version := exam.CenterPaperVersion
-	if version == "" {
-		version = exam.PaperVersion
-	}
 	return ReportBatch{RoomID: s.reportRoomID(cfg), School: cfg.School, RoomName: cfg.RoomName,
 		SessionID: sessionID, SessionName: sessionName, ExamID: examID, BatchID: auth.NewUUID(), Records: records,
-		PaperVersion: version, MultiplePartial: partial, Questions: questions}, ids, nil
+		MultiplePartial: partial, Questions: questions}, ids, nil
 }
 
 // 仅在中心确认整批已落库或重复内容完全相同时标记同步。

@@ -102,10 +102,9 @@
             <span class="q-no-sm">{{ qi + 1 }}</span>
             <span class="tag">{{ typeLabel(q.type) }}</span>
             <span v-if="stemBrief(q.stem)" class="q-stem-brief" :title="stemBrief(q.stem)">{{ stemBrief(q.stem) }}</span>
-            <span class="muted" style="white-space: nowrap">{{ q.scoring === 'void' ? '原 ' : '' }}{{ q.score }} 分</span>
+            <span class="muted" style="white-space: nowrap">{{ q.score }} 分</span>
             <span style="flex: 1"></span>
-            <span v-if="q.scoring" class="badge warn">{{ q.scoring === 'void' ? '作废' : '全员给分' }}</span>
-            <template v-else-if="q.type !== 'program'">
+            <template v-if="q.type !== 'program'">
               <span v-if="scoreOf(q.id) && objVerdictText(q)" class="verdict" :class="objVerdictClass(q)">{{ objVerdictText(q) }}</span>
               <span v-if="scoreOf(q.id) && objState(q) === 'partial'" class="muted" style="font-size: 13px">得分 {{ scoreOf(q.id).score }} 分</span>
               <span v-if="scoreOf(q.id) && !objVerdictText(q)" class="badge" :class="scoreBadge(scoreOf(q.id))">{{ scoreStatusLabel(scoreOf(q.id)) }}</span>
@@ -169,7 +168,7 @@
             <div v-if="!selected.answers_hidden && q.reference" class="muted" style="font-size: 13px; margin-top: 6px; white-space: pre-wrap">参考答案 / 评分要点：{{ q.reference }}</div>
 
             <!-- 运行结果 -->
-            <template v-if="!q.scoring && runOf(q.id)">
+            <template v-if="runOf(q.id)">
               <div class="row" style="margin-top: 10px">
                 <span class="muted">运行结果：</span>
                 <span class="badge" :class="runOf(q.id).run_status === 'success' ? 'ok' : 'err'">{{ runStatusLabel(runOf(q.id).run_status) }}</span>
@@ -402,7 +401,7 @@ function objEmpty(q: any): boolean {
 }
 function objState(q: any): 'correct' | 'partial' | 'wrong' | 'empty' | '' {
   const sc = scoreOf(q.id)
-  if (q.scoring || !sc) return ''
+  if (!sc) return ''
   if (objEmpty(q)) {
     // 空着不依赖标准答案，固定 0 分；等待答案阶段也可直接判定
     if (sc.status === 'waiting_answers' || ['auto', 'graded'].includes(sc.status)) return 'empty'

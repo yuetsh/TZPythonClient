@@ -114,7 +114,7 @@ func TestUnreleasedAnswerMessage(t *testing.T) {
 	if err := svc.SaveReportConfig(ReportConfig{URL: srv.URL, Token: "tok"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.fetchCenterAnswers("exam", "v1", "t1"); err == nil || !strings.Contains(err.Error(), "未发布") {
+	if _, err := svc.fetchCenterAnswers("exam"); err == nil || !strings.Contains(err.Error(), "未发布") {
 		t.Fatalf("answer error=%v", err)
 	}
 }

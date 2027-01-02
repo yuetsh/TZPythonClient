@@ -217,7 +217,7 @@ func judgeError(message string) programOutcome {
 // gradeProgramByRun 按测试用例运行并比对输出（OJ 方式），按通过用例比例给分。
 func gradeProgramByRun(python string, q model.Question, code string) programOutcome {
 	if len(q.TestCases) == 0 {
-		return judgeError("题目未配置测试用例，请同步修正后的试卷")
+		return judgeError("题目未配置测试用例，请联系考务组核对试卷")
 	}
 	total := len(q.TestCases)
 	passed := 0

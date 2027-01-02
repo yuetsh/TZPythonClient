@@ -143,9 +143,9 @@ tzpython/
 │   │   ├── org_students.go     # 班级/机房（按学校）、学生名单与导入
 │   │   ├── roster_parse.go / xlsx.go # CSV/JSON/XLSX 名单解析
 │   │   ├── center_rosters.go   # 数据中心名单拉取、候选解析、确认导入
-│   │   ├── exams.go            # 试卷 CRUD/校验/清洗、中心试卷更新、旧开考接口兼容
+│   │   ├── exams.go            # 试卷 CRUD/校验/清洗、旧开考接口兼容
 │   │   ├── paper_import.go     # JSON/ZIP 试卷导入与图片入库
-│   │   ├── center_papers.go    # 数据中心试卷列表/下载/同步更新
+│   │   ├── center_papers.go    # 数据中心试卷列表/下载
 │   │   ├── paper_answers.go    # 考后从数据中心取回答案并重算
 │   │   ├── sessions.go         # 场次安排、冲突检查、延时、结束、自动结束与答案触发
 │   │   ├── student_exam.go     # 学生登录、场次解析、草稿、提交
@@ -197,12 +197,10 @@ PRAGMA busy_timeout=5000;
   - 学生登录使用姓名和准考证号。历史密码字段不参与登录校验。
   - 软删除：`deleted_at` 非空表示已删除，不物理删除，保留场次名单与历史提交
   - `status`：`active` / `disabled`
-- `exams(id, title, duration_min, paper_json, status, start_at, end_at, room_id, updated_at, source, center_paper_id, answers_ready, center_updated_at, center_paper_version)`：
+- `exams(id, title, duration_min, paper_json, status, start_at, end_at, room_id, updated_at, source, center_paper_id, answers_ready)`：
   - `source`：空为本地试卷，`center` 为数据中心拉取试卷（只读）
-  - `center_paper_id`：对应中心试卷 ID，用于去重与同步检测
+  - `center_paper_id`：对应中心试卷 ID，用于去重
   - `answers_ready`：中心试卷是否已取回答案（0/1）
-  - `center_updated_at`：拉取/同步时中心侧 `updated_at`，用于判断中心是否有更新
-  - `center_paper_version`：拉取/同步时中心响应的 `X-Paper-Version`（试卷内容哈希），取答案时须与答案 `version` 一致
   - `status/start_at/end_at/room_id` 仅兼容旧单考试模型；当前考试通过 `exam_sessions` 安排
 - `exam_sessions(id, exam_id, room_id, name, start_at, end_at, status, created_at, updated_at)`：场次，`status` 存储为 `scheduled` / `ended`，running 与 closing 由时间动态计算
 - `exam_session_students(session_id, exam_no)`：场次考生名单
@@ -214,7 +212,6 @@ PRAGMA busy_timeout=5000;
   - `score_version` 在成绩/判分状态变化时递增并重置 `synced=0`；`synced_version` 记录已上报的成绩版本，改分后可再次上报
 - `submission_scores(submission_id, question_id, qtype, max_score, score, status, source, comment, run_status, updated_at)`：
   - 客观题/填空最终状态为 `auto`，程序题为 `graded`。未出分状态有 `waiting_answers`、`pending_run` 和 `judge_error`。
-  - `scoring=full_credit` 或 `void` 优先于题型规则，直接写入同名 `source` 和 `graded` 状态。作废题不参与总分汇总。
 - `program_runs(submission_id, question_id, run_status, exit_code, stdout, stderr, duration_ms, ran_at)`：保存程序题首个失败用例或填空运行输出
 - `sessions(token PK, kind, subject, exam_id, expires_at, created_at, last_seen_at)`：学生/管理员会话，唯一键 `(kind, subject)` 保证同账号单会话；`last_seen_at` 用于在线心跳
 - `admins(username PK, password_hash, must_change)`：管理员/教师账号
@@ -234,16 +231,14 @@ PRAGMA busy_timeout=5000;
 - 0006 `exams` 增加 `source`、`center_paper_id`、`answers_ready`
 - 0007 `students.deleted_at`
 - 0008 `sessions.last_seen_at`
-- 0009 `exams.center_updated_at`
 - 0010 `submissions.score_version`、`synced_version`
-- 0011 `exams.center_paper_version`
 - 0012 `students.login_code`（已停用）
 - 0013 待判队列部分索引
 - 0014 `students.login_code_center`（已停用）
 - 0015 `submissions.draft_seq` 保存每份草稿最新序号。
 - 0016 删除 `students.login_code`、`students.login_code_center`
 - 0017 场次学生登录机位绑定 `student_login_bindings` 与登录审计 `student_login_events`
-- 0009 `exams.center_updated_at`
+- 0018 移除 `exams.center_updated_at`、`exams.center_paper_version`
 
 ---
 
@@ -298,7 +293,7 @@ PRAGMA busy_timeout=5000;
 - `paper` 结构：`multiple_partial` + `questions[]`，题目字段含 `id/type/stem/score/options/answer/blanks/code_template/run_input/test_cases/reference/starter_code/time_limit_ms/language` 等，详见 [api.md](api.md)
 - 校验规则（`SanitizeAndValidatePaper`）：
   - 试卷至少 1 题；标题非空；时长 1–600 分钟；题号唯一非空；分值 >0；题干清洗后非空
-  - 单选/多选至少 2 个选项，key/文本非空且唯一；本地试卷必须配置答案且答案在选项内（中心来源无答案版本跳过答案必填）
+  - 单选/多选至少 2 个选项，key/文本非空且唯一；本地试卷必须配置答案且答案在选项内（中心来源试卷暂无答案时跳过答案必填）
   - 判断必须配置布尔答案
   - 代码填空：`code_template` 必填、`blanks` 至少 1 个；`{{n}}` 数量与序号必须与 `blanks` 对应；本地试卷每空至少 1 个非空 `accept`；`run_input`、`time_limit_ms` 保留（100–10000，默认 2000）
   - 程序题：`language` 固定 `python`；`test_cases` 必填 1–20 个，每用例输入/输出不能同时为空且各 ≤64KB；`time_limit_ms` 100–10000 默认 2000
@@ -310,23 +305,22 @@ PRAGMA busy_timeout=5000;
   - zip 内引用为相对 JSON 目录或包根目录路径，不区分大小写，文件名唯一时可只写文件名
 - 教师机版移除标准答案、参考答案、填空可接受值、程序题测试用例和填空运行输入。
 
-### 6.5 数据中心试卷：拉取、只读、同步、取答案
+### 6.5 数据中心试卷：拉取、只读、取答案
 
 - **地址推导**：上报配置 `report.url` 推导中心根地址（如 `https://tzpython.xuyue.cc/api/report` → `https://tzpython.xuyue.cc`）；未配置时使用 `DefaultReportURL`；完成机房绑定（`report.token` 非空）时请求携带 `Authorization: Bearer <token>`
 - **拉取**：
   - `GET /api/admin/exams/center` 列出中心 `public=1` 试卷
-  - `POST /api/admin/exams/import-center` 下载 `.json/.zip` 并走导入流程，标记 `source=center`、`center_paper_id`、`center_updated_at`、`answers_ready=0`
+  - `POST /api/admin/exams/import-center` 下载 `.json/.zip` 并走导入流程，标记 `source=center`、`center_paper_id`、`answers_ready=0`
   - 列表、下载和取答案都要求有效机房令牌。
 - **只读**：本地保存/编辑接口对 `source=center` 试卷返回“数据中心拉取的试卷不能修改”；不能用不同来源覆盖
-- **版本管理**。试卷编号、内容版本和更新时间共同标识一个版本。相同版本重复拉取直接复用。已有场次或提交时，新版另存，原场次的图片、题目、答案、用例和计分规则保持不变。
-  - 更新后清理不再被任何试卷引用的旧题干图片
+- **去重**：同一中心试卷重复拉取直接复用本机记录，不覆盖已有场次和成绩。
 - **取回答案**：
   - 接口 `POST /api/admin/exams/{id}/fetch-answers`；自动触发：场次结束时若试卷为 `source=center`、`answers_ready=0` 且所有场次已结束，后台尝试调用一次
   - 前提：必须已完成机房绑定（中心 `/api/papers/{id}/answers` 需有效 Bearer 机房令牌）；至少安排过一个场次且所有场次均已结束
-  - 按下载时的 `X-Paper-Version` 和 `X-Paper-Updated-At` 请求原卷答案。校验版本、题目结构及评分方式，缺少原版时停止判分。
-  - 在同一事务中合并答案与用例、设置 `answers_ready=1` 并重判本版本答卷。重判递增 revision 并重置上报状态。
+  - 按试卷编号获取当前答案，校验试卷编号与题目结构，缺少答案时停止判分。
+  - 在同一事务中合并答案与用例、设置 `answers_ready=1` 并重判本卷答卷。重判递增 revision 并重置上报状态。
   - 上报门槛：中心来源试卷必须 `answers_ready=1` 才会上报
-  - 中心编辑后关闭答案发布，各版本都收卷后由管理员开启。自动获取失败时可手动重试。
+  - 中心发布答案后，确认该卷所有场次收卷即可获取。自动获取失败时可手动重试。
 
 ### 6.6 场次与考试生命周期
 
@@ -355,14 +349,13 @@ PRAGMA busy_timeout=5000;
 - 监考视图：`GET /api/admin/sessions/{id}/monitor` 返回本场考生机位绑定、在线/提交状态和最近登录审计；`DELETE /api/admin/sessions/{id}/bindings/{examNo}` 解除绑定并使其当前登录下线
 - 场次选择优先级：进行中 > 最近下一场未开始 > 最近已结束 > 无考试
   - scheduled：显示未开始/ready，不返回题目
-  - running：返回清洗后的题目正文（不含答案/accept/reference）、`remaining_seconds`、本人草稿、`paper_version`
+  - running：返回清洗后的题目正文（不含答案/accept/reference）、`remaining_seconds`、本人草稿
   - ended：显示已结束，不返回题目
 - 草稿与提交：
   - `PUT /api/student/answers` 整卷覆盖草稿；服务端只保留试卷内题号并按题型清洗结构；代码超过 64KB 按 UTF-8 边界截断
   - `POST /api/student/submit` 仅一次。截止前可提交完整答案，省略时用草稿。提交后禁止修改。
   - 保存、试运行和提交都校验 `session_id`。截止前最后 30 秒每次修改立即保存，递增的 `draft_seq` 防止旧请求覆盖新答案。截止后的 30 秒只能按原场次确认已保存的草稿，不接受新作答。
 - 倒计时使用教师机返回的 `remaining_ms`、网络往返时间估计和浏览器单调时钟，每 100 ms 更新，每 5 秒轮询校准。
-- 试卷版本刷新：`/api/student/status` 返回 `paper_version = sha256(title + duration + paperJSON)` 前 16 位；变化时前端重新拉取 `/api/student/exam` 更新题目，已作答内容保留
 - 在线心跳：`sessions.last_seen_at` 在已登录学生请求时更新；超过 90 秒无请求视为离线；退出登录删除会话
 - 试运行 `POST /api/student/run-code`：
   - 仅限 running 且本人未提交。程序题提交代码，填空题代入模板。标准输入只用学生提供的 input，留空时为空。
@@ -480,7 +473,7 @@ PRAGMA busy_timeout=5000;
 ## 9. 历史兼容与已移除功能
 
 - **AI 阅卷已移除**：原 `internal/grader`（DeepSeek 客户端）、`internal/service/ai.go`、AI 配置/测试接口、`adopt-ai` 接口与前端 AI 面板均已删除；程序题统一由 OJ 测试用例判分
-- 教师机不提供人工评分接口，争议题由数据中心统一设置并在教师机同步后重判。
+- 教师机不提供人工评分接口；试卷在线编辑、版本归档与按版本取答案、考中勘误、争议题改分/作废与学生试题更新提示均已移除，已安排场次固定使用原卷。
 - 原 `/admin/ai` 前端路由重定向到 `/admin/report`（「数据中心上报」）
 - 原 `teacher_name` 上报字段已从教师机配置移除；中心仍兼容接收旧版本教师机上报的 `teacher_name`
 
@@ -504,7 +497,7 @@ PRAGMA busy_timeout=5000;
 
 1. 截止前最后 30 秒每次修改立即保存，递增的 `draft_seq` 防止旧请求覆盖新答案。截止后的 30 秒只能按原场次确认已保存的草稿，不接受新作答。
 2. 中心卷的客观题在取回答案前处于等待状态，整卷成绩留空。上报要求 `answers_ready=1`，未完成机房绑定无法取答案和上报。
-3. 旧卷缺少版本或中心无相应归档时，须由考务组核对。
+3. 中心试卷发布后内容不可修改；需要调整时请新建试卷。
 4. 代码检查使用正则，注释或字符串也可能命中。原生扩展不可用。
 5. `clear-students` 会删除其他机房并清空全部场次考生名单，但保留场次本身与提交成绩。
 6. 上报仅手动触发；`PushNow` 不受开关限制，只检查上报地址是否配置。

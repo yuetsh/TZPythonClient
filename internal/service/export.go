@@ -164,9 +164,6 @@ func (s *Service) ExportCSV(examID string) ([]byte, error) {
 					sp = sc.Score
 				}
 				value := fmtScore(sp)
-				if q.Scoring == "void" {
-					value = "作废"
-				}
 				rec = append(rec, value, formatAnswer(q, answers[q.ID]))
 			}
 		}

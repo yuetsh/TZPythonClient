@@ -1,9 +1,6 @@
 package service
 
 import (
-	"crypto/sha256"
-	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -69,9 +66,6 @@ func sanitizeAndValidatePaper(p *model.Paper, requireAnswers bool) error {
 			return fmt.Errorf("题号重复：%s", q.ID)
 		}
 		seen[q.ID] = true
-		if q.Scoring != "" && q.Scoring != "full_credit" && q.Scoring != "void" {
-			return fmt.Errorf("题目 %s 的计分方式无效", q.ID)
-		}
 		if q.Score <= 0 {
 			return fmt.Errorf("题目 %s 分值必须大于 0", q.ID)
 		}
@@ -211,28 +205,25 @@ type ExamInput struct {
 }
 
 type Exam struct {
-	ID                 string       `json:"id"`
-	Title              string       `json:"title"`
-	DurationMin        int          `json:"duration_min"`
-	Paper              *model.Paper `json:"paper,omitempty"`
-	Status             string       `json:"status"`
-	StartAt            string       `json:"start_at"`
-	EndAt              string       `json:"end_at"`
-	RoomID             string       `json:"room_id"`
-	RoomName           string       `json:"room_name"`
-	UpdatedAt          string       `json:"updated_at"`
-	RemainingSeconds   int64        `json:"remaining_seconds"`
-	QuestionCount      int          `json:"question_count"`
-	TotalScore         float64      `json:"total_score"`
-	SubmissionCount    int          `json:"submission_count"`
-	SubmittedCount     int          `json:"submitted_count"`
-	SessionCount       int          `json:"session_count"`
-	Source             string       `json:"source"`
-	CenterPaperID      string       `json:"center_paper_id,omitempty"`
-	CenterUpdatedAt    string       `json:"center_updated_at,omitempty"`
-	CenterPaperVersion string       `json:"center_paper_version,omitempty"`
-	AnswersReady       bool         `json:"answers_ready"`
-	PaperVersion       string       `json:"-"`
+	ID               string       `json:"id"`
+	Title            string       `json:"title"`
+	DurationMin      int          `json:"duration_min"`
+	Paper            *model.Paper `json:"paper,omitempty"`
+	Status           string       `json:"status"`
+	StartAt          string       `json:"start_at"`
+	EndAt            string       `json:"end_at"`
+	RoomID           string       `json:"room_id"`
+	RoomName         string       `json:"room_name"`
+	UpdatedAt        string       `json:"updated_at"`
+	RemainingSeconds int64        `json:"remaining_seconds"`
+	QuestionCount    int          `json:"question_count"`
+	TotalScore       float64      `json:"total_score"`
+	SubmissionCount  int          `json:"submission_count"`
+	SubmittedCount   int          `json:"submitted_count"`
+	SessionCount     int          `json:"session_count"`
+	Source           string       `json:"source"`
+	CenterPaperID    string       `json:"center_paper_id,omitempty"`
+	AnswersReady     bool         `json:"answers_ready"`
 }
 
 func (s *Service) loadExam(id string) (*Exam, error) {
@@ -240,14 +231,13 @@ func (s *Service) loadExam(id string) (*Exam, error) {
 	var paperJSON string
 	var roomName sqlNullString
 	var answersReady int
-	err := s.db.QueryRow(`SELECT e.id, e.title, e.duration_min, e.paper_json, e.status, COALESCE(e.start_at,''), COALESCE(e.end_at,''), e.room_id, COALESCE(r.name,''), e.updated_at, e.source, e.center_paper_id, e.center_updated_at, e.center_paper_version, e.answers_ready
+	err := s.db.QueryRow(`SELECT e.id, e.title, e.duration_min, e.paper_json, e.status, COALESCE(e.start_at,''), COALESCE(e.end_at,''), e.room_id, COALESCE(r.name,''), e.updated_at, e.source, e.center_paper_id, e.answers_ready
 		FROM exams e LEFT JOIN rooms r ON r.id=e.room_id WHERE e.id=?`, id).
-		Scan(&e.ID, &e.Title, &e.DurationMin, &paperJSON, &e.Status, &e.StartAt, &e.EndAt, &e.RoomID, &roomName.String, &e.UpdatedAt, &e.Source, &e.CenterPaperID, &e.CenterUpdatedAt, &e.CenterPaperVersion, &answersReady)
+		Scan(&e.ID, &e.Title, &e.DurationMin, &paperJSON, &e.Status, &e.StartAt, &e.EndAt, &e.RoomID, &roomName.String, &e.UpdatedAt, &e.Source, &e.CenterPaperID, &answersReady)
 	if err != nil {
 		return nil, errNotFound
 	}
 	e.AnswersReady = answersReady == 1
-	e.PaperVersion = paperContentVersion(e.Title, e.DurationMin, paperJSON)
 	paper, err := model.ParsePaper(paperJSON)
 	if err != nil {
 		return nil, err
@@ -328,9 +318,7 @@ func (e *Exam) fillComputed() {
 		e.QuestionCount = len(e.Paper.Questions)
 		total := 0.0
 		for _, q := range e.Paper.Questions {
-			if q.Scoring != "void" {
-				total += q.Score
-			}
+			total += q.Score
 		}
 		e.TotalScore = round2(total)
 	}
@@ -401,47 +389,24 @@ func (s *Service) GetExam(id string) (*Exam, error) {
 func (s *Service) SaveExam(in ExamInput, actor string) (*Exam, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.saveExamLocked(in, actor, "", "", "", "")
+	return s.saveExamLocked(in, actor, "", "")
 }
 
-func (s *Service) saveExamLocked(in ExamInput, actor, source, centerPaperID, centerUpdatedAt, centerPaperVersion string) (*Exam, error) {
-	centerUpdatedAt = strings.TrimSpace(centerUpdatedAt)
-	centerPaperVersion = strings.TrimSpace(centerPaperVersion)
-	if source == ExamSourceCenter && (centerUpdatedAt == "" || centerPaperVersion == "") {
-		return nil, errors.New("缺少试卷版本")
-	}
+func (s *Service) saveExamLocked(in ExamInput, actor, source, centerPaperID string) (*Exam, error) {
 	id := strings.TrimSpace(in.ID)
-	// 场次通过 exam_id 固定版本。只复用相同版本或从未安排场次、没有作答的本地副本。
-	if id == "" && source == ExamSourceCenter {
-		if centerPaperID == "" {
-			return nil, errors.New("缺少数据中心试卷编号")
-		}
-		err := s.db.QueryRow(`SELECT id FROM exams e WHERE source='center' AND center_paper_id=?
-            AND NOT EXISTS(SELECT 1 FROM exam_sessions WHERE exam_id=e.id)
-            AND NOT EXISTS(SELECT 1 FROM submissions WHERE exam_id=e.id)
-            ORDER BY updated_at DESC, id LIMIT 1`, centerPaperID).Scan(&id)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
-		}
+	centerPaperID = strings.TrimSpace(centerPaperID)
+	if source == ExamSourceCenter && centerPaperID == "" {
+		return nil, errors.New("缺少数据中心试卷编号")
 	}
 	var cur *Exam
-	var oldPaperJSON string
 	if id != "" {
 		var err error
 		cur, err = s.loadExam(id)
 		if err != nil {
 			return nil, err
 		}
-		if cur.Source == ExamSourceCenter && source != ExamSourceCenter {
+		if cur.Source == ExamSourceCenter || source == ExamSourceCenter {
 			return nil, errors.New("数据中心拉取的试卷不能修改")
-		}
-		if source == ExamSourceCenter {
-			if strings.TrimSpace(cur.CenterPaperID) == "" || strings.TrimSpace(cur.CenterPaperID) != strings.TrimSpace(centerPaperID) {
-				return nil, errors.New("数据中心拉取的试卷不能修改")
-			}
-			_ = s.db.QueryRow(`SELECT paper_json FROM exams WHERE id=?`, id).Scan(&oldPaperJSON)
-			// 同步更新保留本机试卷的默认机房，不因中心下发内容里的 room_id 校验失败
-			in.RoomID = cur.RoomID
 		}
 	}
 	in.Title = strings.TrimSpace(in.Title)
@@ -454,7 +419,7 @@ func (s *Service) saveExamLocked(in ExamInput, actor, source, centerPaperID, cen
 	if err := sanitizeAndValidatePaper(&in.Paper, source != ExamSourceCenter); err != nil {
 		return nil, err
 	}
-	if in.RoomID != "" && !(source == ExamSourceCenter && cur != nil) {
+	if in.RoomID != "" {
 		var n int
 		_ = s.db.QueryRow(`SELECT COUNT(*) FROM rooms WHERE id=?`, in.RoomID).Scan(&n)
 		if n == 0 {
@@ -472,25 +437,11 @@ func (s *Service) saveExamLocked(in ExamInput, actor, source, centerPaperID, cen
 		if source != ExamSourceCenter {
 			answersReady = 1
 		}
-		if _, err := s.db.Exec(`INSERT INTO exams(id, title, duration_min, paper_json, status, room_id, updated_at, source, center_paper_id, center_updated_at, center_paper_version, answers_ready) VALUES(?,?,?,?,'draft',?,?,?,?,?,?,?)`,
-			id, in.Title, in.DurationMin, string(paperJSON), in.RoomID, now, source, centerPaperID, centerUpdatedAt, centerPaperVersion, answersReady); err != nil {
+		if _, err := s.db.Exec(`INSERT INTO exams(id, title, duration_min, paper_json, status, room_id, updated_at, source, center_paper_id, answers_ready) VALUES(?,?,?,?,'draft',?,?,?,?,?)`,
+			id, in.Title, in.DurationMin, string(paperJSON), in.RoomID, now, source, centerPaperID, answersReady); err != nil {
 			return nil, err
 		}
 		s.Audit(actor, "exam_create", id+" "+in.Title)
-		return s.loadExam(id)
-	}
-	if source == ExamSourceCenter {
-		res, err := s.db.Exec(`UPDATE exams SET title=?, duration_min=?, paper_json=?, center_updated_at=?, center_paper_version=?, answers_ready=0, updated_at=?
-            WHERE id=? AND NOT EXISTS(SELECT 1 FROM exam_sessions WHERE exam_id=?) AND NOT EXISTS(SELECT 1 FROM submissions WHERE exam_id=?)`,
-			in.Title, in.DurationMin, string(paperJSON), centerUpdatedAt, centerPaperVersion, now, id, id, id)
-		if err != nil {
-			return nil, err
-		}
-		if n, err := res.RowsAffected(); err != nil || n != 1 {
-			return nil, errors.New("场次已固定试卷版本，不能覆盖")
-		}
-		s.cleanupReplacedPaperImages(id, oldPaperJSON, string(paperJSON))
-		s.Audit(actor, "exam_resync", id+" "+in.Title)
 		return s.loadExam(id)
 	}
 	if cur.Status == "running" {
@@ -615,38 +566,4 @@ func (s *Service) CurrentExam() *Exam {
 		e.Paper = HidePaperAnswers(e.Paper)
 	}
 	return e
-}
-
-var uploadedURLRe = regexp.MustCompile(`/files/[a-f0-9]{32}\.(?:png|jpg|jpeg|gif|webp)`)
-
-// cleanupReplacedPaperImages 删除试卷更新后不再被引用的旧题干图片（仍被其他试卷引用时保留）。
-func (s *Service) cleanupReplacedPaperImages(examID, oldJSON, newJSON string) {
-	if oldJSON == "" {
-		return
-	}
-	keep := map[string]bool{}
-	for _, u := range uploadedURLRe.FindAllString(newJSON, -1) {
-		keep[u] = true
-	}
-	for _, u := range uploadedURLRe.FindAllString(oldJSON, -1) {
-		if keep[u] {
-			continue
-		}
-		var n int
-		_ = s.db.QueryRow(`SELECT COUNT(*) FROM exams WHERE id<>? AND paper_json LIKE ?`, examID, "%"+u+"%").Scan(&n)
-		if n == 0 {
-			s.deleteUploadByURL(u)
-		}
-	}
-}
-
-// paperContentVersion 根据试卷内容计算版本号，用于学生端感知考试期间试卷内容的同步更新。
-func paperContentVersion(title string, durationMin int, paperJSON string) string {
-	h := sha256.New()
-	_, _ = h.Write([]byte(title))
-	_, _ = h.Write([]byte{0})
-	_, _ = h.Write([]byte(strconv.Itoa(durationMin)))
-	_, _ = h.Write([]byte{0})
-	_, _ = h.Write([]byte(paperJSON))
-	return hex.EncodeToString(h.Sum(nil))[:16]
 }

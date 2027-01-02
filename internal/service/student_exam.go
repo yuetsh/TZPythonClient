@@ -21,7 +21,6 @@ var (
 )
 
 type StudentQuestion struct {
-	Scoring      string         `json:"scoring,omitempty"`
 	ID           string         `json:"id"`
 	Type         string         `json:"type"`
 	Stem         string         `json:"stem"`
@@ -54,7 +53,6 @@ type StudentExam struct {
 	Questions        []StudentQuestion          `json:"questions,omitempty"`
 	StudentName      string                     `json:"student_name,omitempty"`
 	ExamNo           string                     `json:"exam_no,omitempty"`
-	PaperVersion     string                     `json:"paper_version,omitempty"`
 }
 
 // 登录页只提供班级和姓名。同班同名只显示一次，由学生自己输入准考证号区分。
@@ -254,7 +252,7 @@ func studentQuestions(p *model.Paper) []StudentQuestion {
 			ID:    q.ID,
 			Type:  q.Type,
 			Stem:  q.Stem,
-			Score: q.Score, Scoring: q.Scoring,
+			Score: q.Score,
 		}
 		switch q.Type {
 		case "single", "multiple":
@@ -296,7 +294,6 @@ func (s *Service) StudentGetExam(examNo string) (*StudentExam, error) {
 	res.SessionName = sess.Name
 	res.Title = ex.Title
 	res.DurationMin = ex.DurationMin
-	res.PaperVersion = ex.PaperVersion
 	res.StartAt = sess.StartAt
 	res.EndAt = sess.EndAt
 
@@ -479,7 +476,6 @@ type StudentStatus struct {
 	RemainingSeconds int64  `json:"remaining_seconds"`
 	Submitted        bool   `json:"submitted"`
 	Revision         int    `json:"revision"`
-	PaperVersion     string `json:"paper_version,omitempty"`
 	ServerTime       string `json:"server_time"`
 }
 
@@ -490,7 +486,6 @@ func (s *Service) StudentStatus(examNo string) (*StudentStatus, error) {
 	sess, ex, state, rerr := s.resolveStudentExam(examNo, time.Now().UTC())
 	if rerr == nil && sess != nil && ex != nil {
 		out.SessionID = sess.ID
-		out.PaperVersion = ex.PaperVersion
 		switch state {
 		case "running":
 			out.ExamStatus = "running"

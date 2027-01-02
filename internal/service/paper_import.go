@@ -3,8 +3,6 @@ package service
 import (
 	"archive/zip"
 	"bytes"
-	"crypto/sha256"
-	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -12,7 +10,6 @@ import (
 	"html"
 	"io"
 	"net/url"
-	"os"
 	"path"
 	"regexp"
 	"strings"
@@ -52,7 +49,6 @@ type paperImportCtx struct {
 	zipBase    map[string]string
 	zipBaseDup map[string]bool
 	cache      map[string]string
-	images     map[[sha256.Size]byte]string
 	uploaded   []string
 }
 
@@ -67,11 +63,7 @@ func newPaperImportCtx(svc *Service) *paperImportCtx {
 	}
 }
 
-func (s *Service) importExamFileWithSource(filename string, data []byte, actor, source, centerPaperID, centerUpdatedAt string) (*Exam, error) {
-	return s.importExamFileWithSourceVersion(filename, data, actor, source, centerPaperID, centerUpdatedAt, "")
-}
-
-func (s *Service) importExamFileWithSourceVersion(filename string, data []byte, actor, source, centerPaperID, centerUpdatedAt, centerPaperVersion string) (*Exam, error) {
+func (s *Service) importExamFileWithSource(filename string, data []byte, actor, source, centerPaperID string) (*Exam, error) {
 	if len(data) == 0 {
 		return nil, errors.New("文件为空")
 	}
@@ -80,10 +72,10 @@ func (s *Service) importExamFileWithSourceVersion(filename string, data []byte, 
 	}
 	lower := strings.ToLower(strings.TrimSpace(filename))
 	if strings.HasSuffix(lower, ".zip") || isZipMagic(data) {
-		return s.importExamZip(filename, data, actor, source, centerPaperID, centerUpdatedAt, centerPaperVersion)
+		return s.importExamZip(filename, data, actor, source, centerPaperID)
 	}
 	ctx := newPaperImportCtx(s)
-	return s.importExamJSON(baseWithoutExt(filename), data, ctx, actor, source, centerPaperID, centerUpdatedAt, centerPaperVersion)
+	return s.importExamJSON(baseWithoutExt(filename), data, ctx, actor, source, centerPaperID)
 }
 
 func isZipMagic(data []byte) bool {
@@ -149,7 +141,7 @@ func readZipEntry(f *zip.File, limit int64) ([]byte, error) {
 	return b, nil
 }
 
-func (s *Service) importExamZip(filename string, data []byte, actor, source, centerPaperID, centerUpdatedAt, centerPaperVersion string) (*Exam, error) {
+func (s *Service) importExamZip(filename string, data []byte, actor, source, centerPaperID string) (*Exam, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, errors.New("压缩包无法解析，请使用标准 ZIP 格式")
@@ -220,10 +212,10 @@ func (s *Service) importExamZip(filename string, data []byte, actor, source, cen
 	if dir := path.Dir(jsonName); dir != "." {
 		ctx.jsonDir = dir
 	}
-	return s.importExamJSON(baseWithoutExt(filename), jsonData, ctx, actor, source, centerPaperID, centerUpdatedAt, centerPaperVersion)
+	return s.importExamJSON(baseWithoutExt(filename), jsonData, ctx, actor, source, centerPaperID)
 }
 
-func (s *Service) importExamJSON(fallbackTitle string, data []byte, ctx *paperImportCtx, actor, source, centerPaperID, centerUpdatedAt, centerPaperVersion string) (exam *Exam, err error) {
+func (s *Service) importExamJSON(fallbackTitle string, data []byte, ctx *paperImportCtx, actor, source, centerPaperID string) (exam *Exam, err error) {
 	defer func() {
 		if err != nil {
 			ctx.cleanup()
@@ -271,18 +263,6 @@ func (s *Service) importExamJSON(fallbackTitle string, data []byte, ctx *paperIm
 	// 从查找旧图到保存试卷持有同一把锁，避免并发同步删除已复用的图片。
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if source == ExamSourceCenter && centerPaperID != "" {
-		// 同版本直接返回，保留判分结果，避免重复写入附件。
-		var existing string
-		err := s.db.QueryRow(`SELECT id FROM exams WHERE source='center' AND center_paper_id=? AND center_paper_version=? AND center_updated_at=? AND center_paper_version<>'' LIMIT 1`, centerPaperID, centerPaperVersion, centerUpdatedAt).Scan(&existing)
-		if err == nil {
-			return s.GetExam(existing)
-		}
-		if err != sql.ErrNoRows {
-			return nil, err
-		}
-		ctx.indexPaperImages(centerPaperID)
-	}
 	for i := range paper.Questions {
 		q := &paper.Questions[i]
 		label := fmt.Sprintf("第 %d 题", i+1)
@@ -317,7 +297,7 @@ func (s *Service) importExamJSON(fallbackTitle string, data []byte, ctx *paperIm
 		DurationMin: dur,
 		RoomID:      strings.TrimSpace(raw.RoomID),
 		Paper:       paper,
-	}, actor, source, centerPaperID, centerUpdatedAt, centerPaperVersion)
+	}, actor, source, centerPaperID)
 }
 
 func (c *paperImportCtx) cleanup() {
@@ -465,38 +445,10 @@ func (c *paperImportCtx) lookupZipImage(src string) (*zipImageFile, string, bool
 	return nil, "", false
 }
 
-// 复用同卷中内容未变的配图，避免学生端把随机生成的新图片地址当作题目勘误。
-func (c *paperImportCtx) indexPaperImages(paperID string) {
-	c.images = make(map[[sha256.Size]byte]string)
-	var doc string
-	if err := c.svc.db.QueryRow(`SELECT paper_json FROM exams WHERE center_paper_id=?`, paperID).Scan(&doc); err != nil {
-		return
-	}
-	seen := make(map[string]bool)
-	for _, u := range uploadedURLRe.FindAllString(doc, -1) {
-		if seen[u] {
-			continue
-		}
-		seen[u] = true
-		if file, ok := c.svc.UploadFilePath(strings.TrimPrefix(u, "/files/")); ok {
-			if data, err := os.ReadFile(file); err == nil {
-				c.images[sha256.Sum256(data)] = u
-			}
-		}
-	}
-}
-
 func (c *paperImportCtx) saveImage(name string, data []byte) (string, error) {
-	digest := sha256.Sum256(data)
-	if u, ok := c.images[digest]; ok {
-		return u, nil
-	}
 	u, err := c.svc.SaveUpload(name, data)
 	if err != nil {
 		return "", err
-	}
-	if c.images != nil {
-		c.images[digest] = u
 	}
 	c.uploaded = append(c.uploaded, u)
 	return u, nil

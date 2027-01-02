@@ -1,6 +1,7 @@
 package service
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,10 +15,7 @@ import (
 
 // CenterPaper 是数据中心试卷库中的一份可拉取试卷。
 type CenterPaper struct {
-	Version         string `json:"version,omitempty"`
 	AnswersReleased bool   `json:"answers_released"`
-	FullCreditCount int    `json:"full_credit_count,omitempty"`
-	VoidCount       int    `json:"void_count,omitempty"`
 	ID              string `json:"id"`
 	Title           string `json:"title"`
 	Filename        string `json:"filename"`
@@ -125,6 +123,14 @@ func (s *Service) ImportCenterPaper(id, actor string) (*Exam, error) {
 	if id == "" {
 		return nil, errors.New("请选择要拉取的试卷")
 	}
+	var existing string
+	err := s.db.QueryRow(`SELECT id FROM exams WHERE source='center' AND center_paper_id=? ORDER BY updated_at DESC, id LIMIT 1`, id).Scan(&existing)
+	if err == nil {
+		return s.loadExam(existing)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
 	resp, err := s.centerRequest(http.MethodGet, "/api/papers/"+url.PathEscape(id)+"/download", 60*time.Second)
 	if err != nil {
 		return nil, err
@@ -160,7 +166,5 @@ func (s *Service) ImportCenterPaper(id, actor string) (*Exam, error) {
 		}
 		filename = "center-paper-" + id + ext
 	}
-	updatedAt := resp.Header.Get("X-Paper-Updated-At")
-	version := resp.Header.Get("X-Paper-Version")
-	return s.importExamFileWithSourceVersion(filename, data, actor, ExamSourceCenter, id, updatedAt, version)
+	return s.importExamFileWithSource(filename, data, actor, ExamSourceCenter, id)
 }

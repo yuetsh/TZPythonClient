@@ -27,7 +27,7 @@
 | GET | `/api/student/exam` | - | 考试状态、题目、本人草稿（见下） |
 | PUT | `/api/student/answers` | `{"session_id":"s_xxxx", "draft_seq": 1, "answers": {题号: 作答}}` | -（整卷覆盖，按场次和学生递增 draft_seq，已使用序号时拒绝旧序号和重复序号） |
 | POST | `/api/student/submit` | `{"session_id":"s_xxxx", "answers": {...}}`，省略 `answers` 时使用已保存草稿；仅允许提交一次 | `{"revision","submitted_at"}` |
-| GET | `/api/student/status` | - | `{"exam_status","session_id","paper_version","remaining_seconds","remaining_ms","submitted","revision","server_time"}` |
+| GET | `/api/student/status` | - | `{"exam_status","session_id","remaining_seconds","remaining_ms","submitted","revision","server_time"}` |
 | POST | `/api/student/run-code` | `{"session_id","question_id","code"?, "blanks"?, "input"?}`（程序题传 `code`，代码填空题传 `blanks` 数组；`input` 为可选测试输入 stdin，留空时标准输入为空） | 试运行结果 `{"status","exit_code","stdout","stderr","duration_ms","reason"?}`，`status` 为 `success`/`failed`/`timeout`/`error`；仅考试进行中且未提交时可用，不计入成绩、不写入提交记录 |
 
 `GET /api/student/exam` 的 `data` 主要字段：
@@ -108,7 +108,7 @@
 | POST | `/api/admin/exams/import-center` | `{"id"}`：从数据中心下载该试卷（`GET {中心}/api/papers/{id}/download`，`.json` 或 `.zip`）并走本机导入流程，返回新建的试卷；找不到（404）或下载/导入失败返回 400 |
 | GET/DELETE | `/api/admin/exams/{id}` | 详情 / 删除（已有提交时拒绝） |
 | GET | `/api/admin/exams/{id}/submitted-exam-nos` | 该试卷已有提交记录的考号列表（跨场次），安排场次时已提交考生默认不选中 |
-| POST | `/api/admin/exams/{id}/fetch-answers` | 中心卷已完成机房绑定且本机至少一场、所有场次均已结束时可用。校验试卷编号、`updated_at`、内容版本 `X-Paper-Version`、计分方式和题目结构，按场次原版答案判分，返回 `{regraded}`。若答案已就绪，再次获取也会重跑程序题。完成后须重新上报 |
+| POST | `/api/admin/exams/{id}/fetch-answers` | 中心卷已完成机房绑定且本机至少一场、所有场次均已结束时可用。校验试卷编号和题目结构，按当前试卷答案判分，返回 `{regraded}`。若答案已就绪，再次获取也会重跑程序题。完成后须重新上报 |
 | GET/POST | `/api/admin/sessions` | 考试场次列表 / 新建场次 `{exam_id, room_id, name, start_at, end_at, student_nos:[...]}`（同机房时间不可重叠，同一考生时间不可重叠；名单可为空，后续再补；空名称自动生成「第 N 场」） |
 | GET/PUT/DELETE | `/api/admin/sessions/{id}` | 场次详情 / 修改 / 删除（有提交时拒绝）；场次进行中时 PUT 仅允许调整考生名单：可新增考生，不能移除已登录或已有提交/草稿记录的考生，场次名称与时间不变；已结束场次不能修改 |
 | POST | `/api/admin/sessions/{id}/end` | 结束场次（自动提交有草稿的未交卷学生） |
@@ -152,7 +152,7 @@
 
 - `stem` 入库前做白名单清洗：仅保留排版标签；图片只允许 `src` 为 `/files/<32位hex>.(png|jpg|jpeg|gif|webp)`。
 - 导入试卷支持 `.json` 或 `.zip`（仅题干 `stem` 可放图片，选项 `text` 为纯文本）。图片需为 PNG / JPG / GIF / WEBP（单张 ≤ 5 MB；zip 内图片总量 ≤ 50 MB、最多 100 张），导入时由服务端保存到本机 `uploads/` 并替换为 `/files/...` 地址，失败会自动清理已保存图片。
-- **从数据中心拉取**需有效机房令牌。教师机版不含答案、参考答案、测试用例或填空运行输入。重复拉取相同版本直接返回原记录。存在场次或提交时，新版另存。考后取答案使用 `GET /api/papers/{id}/answers?version=...&updated_at=...`，查询值来自下载响应头。中心发布后，教师机核对原卷版本，写入答案、`test_cases` 和 `run_input`，再判分。
+- **从数据中心拉取**需有效机房令牌。教师机版不含答案、参考答案、测试用例或填空运行输入。重复拉取同一中心试卷直接复用本机记录。考后取答案使用 `GET /api/papers/{id}/answers`，写入答案、`test_cases` 和 `run_input` 后再判分。
 - **JSON 导入**：`stem` 的 `<img>` 可用以下写法：
   - 直接写 base64 data URI：`<img src="data:image/png;base64,iVBORw0KGgo...">`；
   - 在试卷（`paper.images` 或顶层 `images`）或题目（`q.images`）中定义名称到 data URI 的映射，题干用 `<img src="fig1">` 或 `<img src="{{image:fig1}}">` 引用（同一图片多处引用只保存一份）；
@@ -197,7 +197,6 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
   "session_name": "上午场",
   "exam_id": "e_xxxx",
   "batch_id": "uuid",
-  "paper_version": "v1",
   "multiple_partial": true,
   "questions": [
     {"id": "q1", "type": "single", "stem": "纯文本题干（图片以 [图片] 占位）", "score": 5,
@@ -236,7 +235,7 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 }
 ```
 
-`multiple_partial` 与 `questions` 是随批次上报的试卷题目快照（仅用于数据中心提交详情展示，不参与判分）：题干转为纯文本，不含图片本体与程序题测试用例；`scoring` 为 `full_credit`/`void` 的争议题也会带上。旧版教师机不传这两个字段时仍可正常上报，中心提交详情退回显示各题得分与原始作答。
+`multiple_partial` 与 `questions` 是随批次上报的试卷题目快照（仅用于数据中心提交详情展示，不参与判分）：题干转为纯文本，不含图片本体与程序题测试用例。旧版教师机不传这两个字段时仍可正常上报，中心提交详情退回显示各题得分与原始作答。
 
 请求头：
 
@@ -255,8 +254,6 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 - 失败时不会丢失本地数据；也可随时用“导出成绩 JSON/CSV”导出成绩。
 - **换机判分**：考试结束后来不及判分时，可在“系统设置 → 数据迁移”下载整机数据包，到另一台电脑安装程序并完成首次设置后导入该数据包，继续判分，判分完成后按上述上报配置推送到数据中心（数据包内已包含本机学校机房、上报配置与机房绑定，导入后可直接使用）。数据包内含机房令牌，请妥善保管。
 
-### 争议题的计分字段
+### 答案获取
 
-试卷、学生题目和答案响应采用相同的 `scoring` 字段。省略或空字符串按正常规则判分，`full_credit` 给所有已提交记录该题满分，`void` 将该题从满分与总分中剔除。其他值拒绝保存。下载响应头 `X-Paper-Updated-At` 与答案 `updated_at` 均必填且须一致；`X-Paper-Version` 与答案 `version` 携带试卷内容哈希，必填且须一致。
-
-上报与 JSON 导出的题目 `source` 使用相应的 `full_credit` 或 `void`。作废题 `score` 为 `null`、`max_score` 为 0，原始分值仍保存在试卷中。两类争议题都不进入后台运行队列。
+所有题目均按正常规则判分，不支持作废题或全员给分。中心试卷发布后内容不可修改，教师机考后按试卷编号获取当前答案；没有按版本匹配的流程。

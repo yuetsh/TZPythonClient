@@ -122,13 +122,12 @@ func TestRegradeAndStaleReport(t *testing.T) {
 	if err := s.EndExamSession(session.ID, "admin", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(`UPDATE exams SET source='center',center_paper_id='p1',center_updated_at='v1',center_paper_version='pv1' WHERE id=?`, exam.ID); err != nil {
+	if _, err := s.db.Exec(`UPDATE exams SET source='center',center_paper_id='p1' WHERE id=?`, exam.ID); err != nil {
 		t.Fatal(err)
 	}
-	answersVersion := "pv1"
 	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/papers/p1/answers" {
-			_, _ = w.Write([]byte(`{"code":0,"data":{"paper_id":"p1","updated_at":"v1","version":"` + answersVersion + `","questions":[{"id":"q1","type":"judge","answer":false}]}}`))
+			_, _ = w.Write([]byte(`{"code":0,"data":{"paper_id":"p1","questions":[{"id":"q1","type":"judge","answer":false}]}}`))
 			return
 		}
 		var batch ReportBatch
@@ -155,18 +154,6 @@ func TestRegradeAndStaleReport(t *testing.T) {
 	}
 	if n, err := s.PushNow(); err != nil || n != 1 {
 		t.Fatalf("repush: %d %v", n, err)
-	}
-	// updated_at 相同但试卷内容版本不一致时也必须拒绝
-	answersVersion = "pv9"
-	if _, err := s.FetchCenterAnswers(exam.ID, "admin"); err == nil || !strings.Contains(err.Error(), "版本") {
-		t.Fatalf("mismatched content version accepted: %v", err)
-	}
-	answersVersion = "pv2"
-	if _, err := s.db.Exec(`UPDATE exams SET center_updated_at='v2'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.FetchCenterAnswers(exam.ID, "admin"); err == nil || !strings.Contains(err.Error(), "更新时间") {
-		t.Fatalf("mismatched version accepted: %v", err)
 	}
 	if n, err := s.PushNow(); err != nil || n != 0 {
 		t.Fatalf("duplicate: %d %v", n, err)

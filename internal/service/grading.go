@@ -208,11 +208,7 @@ func stageScores(tx *sql.Tx, id int64, paper *model.Paper, answers map[string]js
 		var score any
 		status, source, comment := "waiting_answers", "", ""
 		maxScore := q.Score
-		if q.Scoring == "void" {
-			maxScore, status, source, comment = 0, "graded", "void", "本题作废，不计入试卷满分和个人总分"
-		} else if q.Scoring == "full_credit" {
-			score, status, source, comment = round2(q.Score), "graded", "full_credit", "全员给分，未作答也得本题满分"
-		} else if q.Type == "program" && opts.answersReady {
+		if q.Type == "program" && opts.answersReady {
 			status = "pending_run"
 		} else if opts.answersReady {
 			points := GradeObjective(q, answers[q.ID], paper.MultiplePartial)
@@ -267,9 +263,6 @@ func recompute(tx *sql.Tx, id int64, paper *model.Paper) error {
 	var obj, prog float64
 	var pending, waiting, failed bool
 	for _, q := range paper.Questions {
-		if q.Scoring == "void" {
-			continue
-		}
 		r := scores[q.ID]
 		switch r.status {
 		case "pending_run":

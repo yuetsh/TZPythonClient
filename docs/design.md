@@ -98,7 +98,7 @@
 - `--data-dir <dir>`：指定数据目录
 - `--port 8080`：监听端口（被占用时自动顺延查找），监听 `0.0.0.0`
 - `--no-browser`：启动后不自动打开浏览器
-- `--reset-admin`：重置 `admin` 密码为 `TA+4位数字`，写入 `initial_admin_password.txt` 并退出；首次登录需强制改密
+- `--reset-admin`：重置管理员主账号（首次初始化创建的账号）密码为 `TA+4位数字`，写入 `initial_admin_password.txt` 并退出；首次登录需强制改密
 - `--version`
 
 ---
@@ -251,10 +251,10 @@ PRAGMA busy_timeout=5000;
 
 ### 6.1 初始化、账号与会话
 
-- **首次初始化**：没有任何管理员时，仅允许教师机本机（回环或本机网卡 IP）调用 `GET/POST /api/admin/setup` 设置第一个管理员（默认 `admin`）；用户名 2–32 位字母数字 `_ . -`，密码至少 6 位，两者校验均不区分大小写。非本机返回 403/40302。
-- **忘记密码**：本机 `POST /api/admin/recover` 将 `admin` 重置为新密码并自动登录（不存在则重建），不影响其他教师账号。
+- **首次初始化**：没有任何管理员时，仅允许教师机本机（回环或本机网卡 IP）调用 `GET/POST /api/admin/setup` 设置第一个管理员；用户名为必填的教师真实姓名（2–32 位中文、字母、数字、`_ . -`），密码至少 6 位，两者校验均不区分大小写。非本机返回 403/40302。
+- **忘记密码**：本机 `POST /api/admin/recover` 将管理员主账号（首个管理员）密码重置为新密码并自动登录，不影响其他教师账号。
 - **教师账号**：管理员在「系统设置 → 教师账号管理」批量添加/重置密码/删除；密码留空自动生成 `TA+4位数字` 并返回显示；不能删除自己或最后一个管理员；重置或删除后该账号原会话失效。
-- **`--reset-admin`**：重置 `admin` 密码，`must_change=1`；首次登录后必须先改密，否则除 `/me`、`/password`、`/logout` 外返回 403/40901。
+- **`--reset-admin`**：重置管理员主账号密码，`must_change=1`；首次登录后必须先改密，否则除 `/me`、`/password`、`/logout` 外返回 403/40901。
 - **会话**：
   - 管理员 Cookie `sid_admin`（Path `/api/admin`，12 小时）；学生 Cookie `sid_student`（Path `/api/student`，8 小时）
   - 同一账号再次登录会使旧会话失效；管理员登出调用 `DeleteSession` 删除服务端会话
@@ -407,11 +407,11 @@ PRAGMA busy_timeout=5000;
 
 - 配置 `report_config`：`{url, token, mode, room_id, school, room_name}`；`mode` 固定 `after_grading`（保留兼容旧配置）
 - 管理台「数据中心上报」页可配置：
-  - 上报地址（默认 `https://tzpython.xuyue.cc/api/report`，本地调试可改为 `http://127.0.0.1:9000/api/report`）
-  - 机房绑定：教师机在「数据中心上报」页（或首次/修改本机学校机房时自动）向中心提交绑定申请；机房未被其他教师机绑定时中心自动通过，已绑定其他教师机（冲突）时需中心管理员在「学校与机房」裁决；通过后教师机自动取得机房令牌并写入 `report_config`（token、room_id、school、room_name），同时把本机学校/机房设置（`school`、`room_id`）同步为绑定的学校/机房；换绑时请求携带旧绑定凭据（旧机房令牌或旧待裁决申请凭据），新绑定生效后数据中心自动释放旧机房绑定，无需人工填写或分发上报码
-  - 绑定接口：`POST /api/rooms/bind`（公开，提交申请，可带申请人/备注 `remark` 供中心管理员确认，返回 claim_id/poll_token；请求带 `User-Agent: tzpythonclient/<版本> (<系统>)`）与 `POST /api/rooms/bind/status`（轮询状态，确认后返回机房令牌）；中心管理端提供待确认列表、通过、拒绝、解除绑定（轮换令牌使原教师机失效）
-  - 自动解除绑定：教师退出登录、删除所有数据、切换上报地址到其他数据中心时，教师机凭当前绑定凭据调用中心 `POST /api/rooms/unbind` 解除绑定并清空本机令牌；换绑到其他机房时由新绑定申请携带旧凭据、在新绑定生效后自动释放旧机房绑定。数据中心不可达时保留本机凭据不丢，避免产生无法解除的残留绑定。
-  - 学校名称、机房名称、机房 ID 由绑定结果自动写入；URL 若填写须为 http/https 完整地址
+  - 上报地址（默认 `https://tzpython.xuyue.cc/api/report`，本地调试可通过已有配置使用 `http://127.0.0.1:9000/api/report`）；绑定后界面只读，不能再修改上报地址
+  - 机房绑定（一次性）：首次初始化管理员（用户名为教师真实姓名）后必须立即完成绑定，不能跳过；从数据中心拉取的学校/机房列表中选择（不能手填），向中心 `POST /api/rooms/bind` 提交 `{school, room_name, room_id, client_name, remark=管理员姓名}`。中心机房空闲时直接绑定并返回 `{status:"approved", school, room_name, room_id, token}`；机房已被其他教师机绑定时返回 409 拒绝，需中心管理员先解除绑定。教师机把机房令牌写入 `report_config`（token、room_id、school、room_name），绑定记录写入 `report_binding`，并把本机学校/机房设置（`school`、`room_id`）同步为绑定结果。绑定后不能更改学校/机房或重新绑定；绑错只能在「系统设置」删除所有数据后重新初始化并绑定
+  - 绑定接口：`POST /api/rooms/bind`（公开，请求带 `User-Agent: tzpythonclient/<版本> (<系统>)`，`remark` 为当前管理员姓名）；中心管理端「学校与机房」展示已绑定教师、机器与 IP，并提供解除绑定（轮换令牌使原教师机失效）
+  - 自动解除绑定：教师退出登录、删除所有数据时，教师机凭当前机房令牌调用中心 `POST /api/rooms/unbind` `{room_id, token}` 解除绑定，并清空本机令牌与绑定记录。数据中心不可达时保留本机凭据不丢，避免产生无法解除的残留绑定
+  - 学校名称、机房名称、机房 ID 由绑定结果自动写入
 - 鉴权（必须使用机房令牌）：
   - `Authorization: Bearer <token>`；上报批次另带 `X-Signature: hex(HMAC-SHA256(token, 原始请求体))`
   - 中心不再支持免令牌按学校+机房名称上报，答案接口同样校验机房令牌
@@ -435,7 +435,7 @@ PRAGMA busy_timeout=5000;
   - 导入后自动恢复数据库中待运行的任务
   - 导入后重新入队 `pending_run` 题目；处理图片替换并在成功后清理旧图；失败回滚
 - **清空全部数据** `POST /api/admin/clear-data`（`confirm=DELETE_ALL`）：
-  - 删除班级、机房、学生、试卷、场次及名单、提交/得分/运行、上传图片（记录 + 磁盘文件）、上报日志、审计日志、全部会话（学生与管理员）与登录失败记录、管理员账号（含密码）、全部设置（`school`/`room_id`/`report_config`/`report_binding`/`python_path`），并删除数据目录下的数据库备份文件与 `initial_admin_password.txt`
+  - 删除前先凭当前令牌调用中心 `POST /api/rooms/unbind` 解除机房绑定；随后删除班级、机房、学生、试卷、场次及名单、提交/得分/运行、上传图片（记录 + 磁盘文件）、上报日志、审计日志、全部会话（学生与管理员）与登录失败记录、管理员账号（含密码）、全部设置（`school`/`room_id`/`report_config`/`report_binding`/`python_path`），并删除数据目录下的数据库备份文件与 `initial_admin_password.txt`
   - 清除管理员登录 Cookie；清空后 `needs_setup=true`，恢复到首次使用前的全新状态，需重新在教师机本机初始化管理员账号
 - **清空学生名单** `POST /api/admin/clear-students`（`confirm=CLEAR_STUDENTS`）：
   - 删除学生、班级、除本机当前机房外的其他机房、全部场次考生名单、学生会话与学生登录失败记录
@@ -456,7 +456,7 @@ PRAGMA busy_timeout=5000;
 - 学生登录校验姓名与准考证号，并限定在本人场次名单与登录时间窗口内；同一场次来源 IP 与考号绑定，防止用他人考号换机登录。登录页不下发准考证号。管理端接口需要管理员会话。
 - 题干 HTML 白名单清洗；图片仅本机 `/files/...`；上传文件按表记录读取
 - 代码执行的权限边界由 WASI 提供。正则检查只用于提前拒绝题目不允许的调用。
-- 上报中心按机房令牌鉴权并校验 HMAC 签名；中心答案接口需要有效 Bearer 机房令牌，令牌由机房绑定确认后下发
+- 上报中心按机房令牌鉴权并校验 HMAC 签名；中心答案接口需要有效 Bearer 机房令牌，令牌由机房绑定成功后直接下发
 - 数据迁移包含 `report_config` 中的机房令牌，文件传播时注意保管
 
 ---

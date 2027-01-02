@@ -320,7 +320,6 @@ func (s *Service) PushNow() (int, error) {
 	}
 	defer pushMu.Unlock()
 
-	s.tryCompleteRoomBinding("system")
 	cfg := s.GetReportConfig()
 	if strings.TrimSpace(cfg.URL) == "" {
 		cfg.URL = DefaultReportURL

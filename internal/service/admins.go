@@ -9,7 +9,7 @@ import (
 	"tzpython/internal/auth"
 )
 
-var adminUsernameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{2,32}$`)
+var adminUsernameRe = regexp.MustCompile(`^[\p{Han}A-Za-z0-9_.-]{2,32}$`)
 
 // AdminInfo 教师/管理员账号信息（列表用，不含密码）。
 type AdminInfo struct {
@@ -62,7 +62,7 @@ func (s *Service) CreateAdmins(accounts []AdminAccountInput, actor string) (crea
 		u := strings.TrimSpace(a.Username)
 		pw := strings.TrimSpace(a.Password)
 		if !adminUsernameRe.MatchString(u) {
-			errs = append(errs, fmt.Sprintf("第 %d 行：用户名需为 2-32 位字母、数字、下划线、点或短横线", i+1))
+			errs = append(errs, fmt.Sprintf("第 %d 行：用户名需为 2-32 位中文、字母、数字、下划线、点或短横线", i+1))
 			continue
 		}
 		if pw != "" && len(pw) < 6 {

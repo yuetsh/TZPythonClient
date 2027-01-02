@@ -134,7 +134,6 @@ func (s *Server) routes() {
 			r.Post("/data/import", s.adminImportData)
 
 			r.Get("/report/config", s.adminGetReportConfig)
-			r.Post("/report/config", s.adminSaveReportConfig)
 			r.Get("/report/binding", s.adminGetReportBinding)
 			r.Post("/report/binding", s.adminStartReportBinding)
 			r.Get("/report/directory", s.adminReportDirectory)

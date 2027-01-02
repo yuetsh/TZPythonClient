@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -92,6 +91,10 @@ func (s *Server) adminSaveSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := readJSON(r, &in); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	if st, _ := s.svc.RoomBindingStatus(subjectOf(r)); st.Status == "approved" {
+		fail(w, http.StatusBadRequest, 40001, "机房绑定后学校与机房不可修改；如绑定错误请在系统设置中删除所有数据后重新开始")
 		return
 	}
 	school := strings.TrimSpace(in.School)
@@ -688,47 +691,6 @@ func (s *Server) adminGetReportConfig(w http.ResponseWriter, r *http.Request) {
 	ok(w, c)
 }
 
-func (s *Server) adminSaveReportConfig(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		URL string `json:"url"`
-	}
-	if err := readJSON(r, &in); err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	// 机房令牌/学校/机房由机房绑定流程管理，这里仅允许修改上报地址。
-	cur := s.svc.GetReportConfig()
-	targetURL := strings.TrimSpace(in.URL)
-	// 上报地址切换到另一个数据中心时，先解除原数据中心绑定并清空本机旧凭据
-	if targetURL != "" && !sameCenterURL(cur.URL, targetURL) {
-		_ = s.svc.ReleaseRoomBinding(subjectOf(r))
-		_ = s.svc.ClearLocalRoomBinding(subjectOf(r))
-		cur = s.svc.GetReportConfig()
-	}
-	if targetURL != "" {
-		cur.URL = targetURL
-	}
-	if err := s.svc.SaveReportConfig(cur, subjectOf(r)); err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	ok(w, s.svc.GetReportConfig())
-}
-
-// sameCenterURL 判断两个上报地址是否指向同一个数据中心（协议与主机一致）。
-func sameCenterURL(a, b string) bool {
-	a = strings.TrimSpace(a)
-	if a == "" {
-		a = service.DefaultReportURL
-	}
-	ua, err1 := url.Parse(a)
-	ub, err2 := url.Parse(strings.TrimSpace(b))
-	if err1 != nil || err2 != nil {
-		return false
-	}
-	return ua.Scheme == ub.Scheme && ua.Host == ub.Host
-}
-
 func (s *Server) adminGetReportBinding(w http.ResponseWriter, r *http.Request) {
 	st, err := s.svc.RoomBindingStatus(subjectOf(r))
 	if err != nil {
@@ -743,13 +705,12 @@ func (s *Server) adminStartReportBinding(w http.ResponseWriter, r *http.Request)
 		School   string `json:"school"`
 		RoomName string `json:"room_name"`
 		RoomID   string `json:"room_id"`
-		Remark   string `json:"remark"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
-	st, err := s.svc.StartRoomBinding(in.School, in.RoomName, in.RoomID, in.Remark, subjectOf(r))
+	st, err := s.svc.StartRoomBinding(in.School, in.RoomName, in.RoomID, subjectOf(r))
 	if err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return

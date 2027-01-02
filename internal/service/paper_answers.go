@@ -62,7 +62,6 @@ func (s *Service) fetchCenterAnswers(paperID, version, updatedAt string) (*cente
 	if strings.TrimSpace(paperID) == "" {
 		return nil, errors.New("该试卷缺少数据中心试卷编号，无法获取答案")
 	}
-	s.tryCompleteRoomBinding("system")
 	cfg := s.GetReportConfig()
 	if strings.TrimSpace(cfg.Token) == "" {
 		return nil, errors.New("请先在「数据中心上报」页完成机房绑定，再获取答案")

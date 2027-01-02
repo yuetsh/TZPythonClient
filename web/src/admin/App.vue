@@ -11,18 +11,18 @@
           <p class="muted" style="margin: 0">首次使用｜设置管理员账号</p>
         </div>
         <p class="form-hint" style="margin: 0 0 12px">
-          当前还没有任何管理员账号。请设置管理员用户名和密码（密码至少 6 位），完成后自动进入管理台。
+          当前还没有任何管理员账号。请用真实姓名作为管理员用户名并设置密码（密码至少 6 位），完成后需要选择学校与机房完成绑定。
         </p>
         <form @submit.prevent="doSetup">
-          <label class="a-label">管理员用户名</label>
-          <n-input v-model:value="setupForm.username" autocomplete="username" placeholder="admin" :disabled="busy" />
+          <label class="a-label">管理员用户名（真实姓名）</label>
+          <n-input v-model:value="setupForm.username" autocomplete="username" placeholder="请填写真实姓名" :disabled="busy" />
           <label class="a-label">密码</label>
           <n-input v-model:value="setupForm.password" type="password" show-password-on="click" autocomplete="new-password" placeholder="至少 6 位" :disabled="busy" />
           <label class="a-label">确认密码</label>
           <n-input v-model:value="setupForm.confirm" type="password" show-password-on="click" autocomplete="new-password" placeholder="再次输入密码" :disabled="busy" />
           <n-alert v-if="setupError" type="error" :bordered="false" style="margin-top: 12px">{{ setupError }}</n-alert>
           <n-button type="primary" block attr-type="submit" style="margin-top: 16px" :disabled="busy" :loading="busy">
-            {{ busy ? '设置中…' : '完成设置并进入管理台' }}
+            {{ busy ? '设置中…' : '完成设置并绑定机房' }}
           </n-button>
         </form>
         <p class="form-hint" style="margin: 14px 0 0; text-align: center">
@@ -60,7 +60,7 @@
         </div>
         <template v-if="setup.local">
           <p class="form-hint" style="margin: 0 0 12px">
-            将把管理员账号 <span class="mono">admin</span> 的密码重置为下面的新密码，并自动登录管理台；其他教师账号不受影响。
+            将把本机管理员主账号的密码重置为下面的新密码，并自动登录管理台；其他教师账号不受影响。
           </p>
           <form @submit.prevent="doRecover">
             <label class="a-label">新密码</label>
@@ -91,7 +91,7 @@
         </div>
         <form @submit.prevent="doLogin">
           <label class="a-label">用户名</label>
-          <n-input v-model:value="loginForm.username" autocomplete="username" placeholder="admin" />
+          <n-input v-model:value="loginForm.username" autocomplete="username" placeholder="请输入用户名" />
           <label class="a-label">密码</label>
           <n-input v-model:value="loginForm.password" type="password" show-password-on="click" autocomplete="current-password" placeholder="请输入密码" />
           <n-alert v-if="loginError" type="error" :bordered="false" style="margin-top: 12px">{{ loginError }}</n-alert>
@@ -165,12 +165,12 @@
       </div>
     </template>
 
-    <IdentitySetup v-model:show="showIdentity" required @saved="onIdentitySaved" />
+    <IdentitySetup v-model:show="showIdentity" @saved="onIdentitySaved" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, computed, onMounted, watch } from 'vue'
+import { reactive, ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { adminApi, ApiError, setCsrfToken } from '../shared/api'
 import { adminTabs } from './router'
@@ -188,10 +188,10 @@ const gradingExamId = computed(() => (route.query.exam_id as string) || '')
 const busy = ref(false)
 const loginError = ref('')
 const pwError = ref('')
-const loginForm = reactive({ username: 'admin', password: '' })
+const loginForm = reactive({ username: '', password: '' })
 const pwForm = reactive({ old: '', n1: '', n2: '' })
-const setup = ref<any>({ needs_setup: false, local: false, default_username: 'admin' })
-const setupForm = reactive({ username: 'admin', password: '', confirm: '' })
+const setup = ref<any>({ needs_setup: false, local: false })
+const setupForm = reactive({ username: '', password: '', confirm: '' })
 const setupError = ref('')
 const loginMode = ref<'login' | 'recover'>('login')
 const recoverForm = reactive({ password: '', confirm: '' })
@@ -231,15 +231,15 @@ async function fetchMe() {
   }
 }
 
-// 首次登录（本机学校与机房均未设置）时引导选择
+// 首次初始化或退出登录解除绑定后，必须完成机房绑定才能使用管理台
 async function checkIdentityNeeded() {
   if (identityChecked) return
   identityChecked = true
   try {
-    const s = await adminApi<any>('GET', '/api/admin/settings')
-    if (!s.school || !s.room_id) showIdentity.value = true
+    const st = await refreshBinding()
+    if (st?.status !== 'approved') showIdentity.value = true
   } catch (e) {
-    /* ignore */
+    showIdentity.value = true
   }
 }
 
@@ -247,7 +247,7 @@ const viewKey = ref(0)
 
 function onIdentitySaved() {
   loadMachine()
-  // 重新挂载当前页面，让设置/概览/上报等页面重新拉取刚保存的学校与机房
+  // 重新挂载当前页面，让设置/概览/上报等页面重新拉取刚绑定的学校与机房
   viewKey.value++
 }
 
@@ -263,7 +263,7 @@ async function loadMachineInfo() {
 
 async function loadMachine() {
   await loadMachineInfo()
-  // 顶栏同步显示机房绑定状态（待裁决时自动轮询，确认后自动更新）
+  // 顶栏同步显示机房绑定状态
   try {
     await refreshBinding()
   } catch (e) {
@@ -271,28 +271,12 @@ async function loadMachine() {
   }
 }
 
-// 绑定生效（自动通过或管理员裁决通过）后，后端会把本机学校/机房同步为绑定机房，
-// 这里刷新顶栏显示，保证右上角学校/机房与绑定状态一致。
-watch(
-  () => [bindingState.value?.status, bindingState.value?.school, bindingState.value?.room_name] as const,
-  ([status, school, roomName]) => {
-    if (status !== 'approved') return
-    const sch = (school || '').trim()
-    const room = (roomName || '').trim()
-    if (sch && room && (machine.school !== sch || machine.roomName !== room)) void loadMachineInfo()
-  },
-)
-
 async function loadSetup() {
   try {
     const st = await adminApi<any>('GET', '/api/admin/setup')
     setup.value = st
-    if (st.needs_setup && st.local) {
-      const cur = (setupForm.username || '').trim()
-      if (!cur) setupForm.username = st.default_username || 'admin'
-    }
   } catch (e) {
-    setup.value = { needs_setup: false, local: false, default_username: 'admin' }
+    setup.value = { needs_setup: false, local: false }
   }
 }
 
@@ -305,7 +289,11 @@ async function reloadSetup() {
 async function doSetup() {
   if (busy.value) return
   setupError.value = ''
-  const username = (setupForm.username || '').trim() || 'admin'
+  const username = (setupForm.username || '').trim()
+  if (!username) {
+    setupError.value = '请填写管理员用户名（真实姓名）'
+    return
+  }
   if (setupForm.password.length < 6) {
     setupError.value = '密码至少 6 位'
     return
@@ -370,7 +358,7 @@ async function doRecover() {
     await fetchMe()
     if (!me.value) {
       setCsrfToken('')
-      loginError.value = '自动登录失败，请使用用户名 admin 和刚设置的新密码登录'
+      loginError.value = '自动登录失败，请使用刚设置的用户名和密码登录'
     }
   } catch (e: any) {
     recoverError.value = e.message || '重置失败'

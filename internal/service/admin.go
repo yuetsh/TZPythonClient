@@ -25,10 +25,10 @@ func (s *Service) NeedsSetup() (bool, error) {
 func (s *Service) SetupAdmin(username, password string) (token string, err error) {
 	username = strings.TrimSpace(username)
 	if username == "" {
-		username = DefaultAdminUser
+		return "", errors.New("请填写用户名（建议填写真实姓名）")
 	}
 	if !adminUsernameRe.MatchString(username) {
-		return "", errors.New("用户名需为 2-32 位字母、数字、下划线、点或短横线")
+		return "", errors.New("用户名需为 2-32 位中文、字母、数字、下划线、点或短横线")
 	}
 	if len(password) < 6 {
 		return "", errors.New("密码至少 6 位")
@@ -64,42 +64,41 @@ func (s *Service) SetupAdmin(username, password string) (token string, err error
 	return token, nil
 }
 
-// RecoverAdmin 本机找回管理员密码：把默认管理员 admin 重置为指定密码（不存在则重建），
-// 踢掉 admin 的旧会话，返回新的登录 token。其他教师账号不受影响。
-func (s *Service) RecoverAdmin(password string) (token string, err error) {
+// RecoverAdmin 本机找回管理员密码：把首个管理员账号（首次初始化创建的主账号）重置为指定密码，
+// 踢掉其旧会话，返回账号名与新的登录 token。其他教师账号不受影响。
+func (s *Service) RecoverAdmin(password string) (username, token string, err error) {
 	if len(password) < 6 {
-		return "", errors.New("密码至少 6 位")
+		return "", "", errors.New("密码至少 6 位")
 	}
 	if len(password) > 128 {
-		return "", errors.New("密码过长")
+		return "", "", errors.New("密码过长")
 	}
 	hash, err := auth.HashPassword(password)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	s.mu.Lock()
 	var dbUser string
-	qerr := s.db.QueryRow(`SELECT username FROM admins WHERE username=? COLLATE NOCASE LIMIT 1`, DefaultAdminUser).Scan(&dbUser)
-	if qerr == nil {
-		_, err = s.db.Exec(`UPDATE admins SET password_hash=?, must_change=0 WHERE username=?`, hash, dbUser)
-	} else {
-		dbUser = DefaultAdminUser
-		_, err = s.db.Exec(`INSERT INTO admins(username, password_hash, must_change) VALUES(?,?,0)`, DefaultAdminUser, hash)
+	qerr := s.db.QueryRow(`SELECT username FROM admins ORDER BY rowid LIMIT 1`).Scan(&dbUser)
+	if qerr != nil {
+		s.mu.Unlock()
+		return "", "", errors.New("尚未初始化管理员账号，请先完成首次设置")
 	}
+	_, err = s.db.Exec(`UPDATE admins SET password_hash=?, must_change=0 WHERE username=?`, hash, dbUser)
 	if err == nil {
 		_, _ = s.db.Exec(`DELETE FROM sessions WHERE kind='admin' AND subject=? COLLATE NOCASE`, dbUser)
 	}
 	s.mu.Unlock()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	_ = os.Remove(filepath.Join(s.dataDir, "initial_admin_password.txt"))
 	s.Audit(dbUser, "admin_recover_local", "")
 	token, err = s.CreateSession("admin", dbUser, "", 12*time.Hour)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return token, nil
+	return dbUser, token, nil
 }
 
 func (s *Service) AdminLogin(username, password, ip string) (token string, mustChange bool, err error) {
@@ -155,18 +154,21 @@ func (s *Service) ChangeAdminPassword(username, oldPw, newPw string) error {
 	return nil
 }
 
-// ResetAdminPassword 重置默认管理员 admin 的密码并返回新的随机密码（忘记密码时由教师机命令行触发）。
-// 其他教师账号不受影响。
-func (s *Service) ResetAdminPassword() (string, error) {
+// ResetAdminPassword 重置首个管理员账号（首次初始化创建的主账号）的密码并返回账号名与新的随机密码
+// （忘记密码时由教师机命令行触发）。其他教师账号不受影响。
+func (s *Service) ResetAdminPassword() (username, password string, err error) {
+	var dbUser string
+	if err := s.db.QueryRow(`SELECT username FROM admins ORDER BY rowid LIMIT 1`).Scan(&dbUser); err != nil {
+		return "", "", errors.New("尚未初始化管理员账号，请打开管理台完成首次设置")
+	}
 	pw := auth.RandomTeacherPassword()
 	hash, err := auth.HashPassword(pw)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	_, _ = s.db.Exec(`DELETE FROM admins WHERE username=? COLLATE NOCASE`, DefaultAdminUser)
-	if _, err := s.db.Exec(`INSERT INTO admins(username, password_hash, must_change) VALUES(?,?,1)`, DefaultAdminUser, hash); err != nil {
-		return "", err
+	if _, err := s.db.Exec(`UPDATE admins SET password_hash=?, must_change=1 WHERE username=?`, hash, dbUser); err != nil {
+		return "", "", err
 	}
-	_, _ = s.db.Exec(`DELETE FROM sessions WHERE kind='admin' AND subject=? COLLATE NOCASE`, DefaultAdminUser)
-	return pw, nil
+	_, _ = s.db.Exec(`DELETE FROM sessions WHERE kind='admin' AND subject=? COLLATE NOCASE`, dbUser)
+	return dbUser, pw, nil
 }

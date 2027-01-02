@@ -2,28 +2,29 @@
   <n-modal
     :show="show"
     preset="card"
-    title="设置本机学校与机房"
+    title="绑定数据中心机房"
     style="max-width: 580px; width: calc(100% - 32px)"
     :mask-closable="false"
-    :closable="!required"
-    :close-on-esc="!required"
-    @update:show="onShowChange"
+    :closable="false"
+    :close-on-esc="false"
   >
+    <p class="form-hint" style="margin: 0 0 12px">
+      首次使用需要绑定本机所在学校与机房。绑定是一次性的，完成后不能更改；如绑定错误，只能在「系统设置」中删除所有数据后重新开始。
+    </p>
     <div class="row" style="align-items: center; flex-wrap: wrap; margin-bottom: 14px">
       <span class="badge" :class="netBadgeClass">{{ netBadgeText }}</span>
-      <n-button size="small" :loading="pulling" :disabled="pulling" @click="pullCenter">从数据中心拉取</n-button>
+      <n-button size="small" :loading="pulling" :disabled="pulling" @click="pullCenter">重新拉取</n-button>
     </div>
-
     <div class="form-row">
       <label>学校名称</label>
       <div class="ctl" style="max-width: 380px">
         <n-select
           v-model:value="school"
           :options="schoolOptions"
-          :loading="loadingOptions"
+          :loading="pulling"
+          :disabled="!dirLoaded"
           filterable
-          tag
-          placeholder="从数据中心选择或输入学校"
+          placeholder="从数据中心选择学校"
         />
       </div>
     </div>
@@ -33,28 +34,20 @@
         <n-select
           v-model:value="roomName"
           :options="roomOptions"
-          :loading="loadingOptions"
-          :disabled="!school"
+          :loading="pulling"
+          :disabled="!dirLoaded || !school"
           filterable
-          tag
-          placeholder="从数据中心选择或输入机房"
+          placeholder="从数据中心选择机房"
         />
       </div>
     </div>
-    <div class="form-row">
-      <label>申请人 / 备注</label>
-      <div class="ctl" style="max-width: 380px">
-        <n-input v-model:value="remark" maxlength="100" placeholder="选填，如：张老师（便于数据中心管理员确认）" />
-      </div>
-    </div>
-    <div class="form-hint" style="margin-top: 4px">申请人/备注会显示在数据中心「待确认的机房绑定」列表中，帮助管理员核实是本机房申请。</div>
+    <div class="form-hint">申请人自动使用当前登录的教师姓名。</div>
     <n-alert v-if="error" type="error" :bordered="false" :show-icon="false" style="margin-top: 10px">{{ error }}</n-alert>
 
     <template #footer>
       <div class="modal-foot">
-        <n-button v-if="!required" :disabled="saving" @click="onShowChange(false)">稍后设置</n-button>
-        <n-button type="primary" :loading="saving" :disabled="saving || loading || !school || !roomName" @click="save">
-          {{ saving ? '保存中…' : '保存' }}
+        <n-button type="primary" :loading="saving" :disabled="saving || !dirLoaded || !school || !roomName" @click="save">
+          {{ saving ? '绑定中…' : '确认绑定' }}
         </n-button>
       </div>
     </template>
@@ -62,41 +55,34 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { adminApi } from '../shared/api'
+import { setBindingState } from '../shared/binding'
 
-const props = defineProps<{ show: boolean; required?: boolean }>()
+const props = defineProps<{ show: boolean }>()
 const emit = defineEmits<{ (e: 'update:show', v: boolean): void; (e: 'saved'): void }>()
 
 type DirRoom = { room_id?: string; school: string; room_name: string }
 
-const loading = ref(false)
-const loadingOptions = ref(false)
 const pulling = ref(false)
 const saving = ref(false)
 const error = ref('')
-const settings = ref<any>(null)
-
+const dirLoaded = ref(false)
 const centerSchools = ref<string[]>([])
 const centerRooms = ref<DirRoom[]>([])
-
 const school = ref<string | null>(null)
 const roomName = ref<string | null>(null)
-const remark = ref('')
 
-// checking / online / failed
-const netState = ref<'checking' | 'online' | 'failed'>('checking')
-const netError = ref('')
-
-// 学校/机房来自数据中心目录；选择学校后机房只列该校的机房。
 const schoolOptions = computed(() => {
   const set = new Set<string>()
   for (const s of centerSchools.value) {
     const v = (s || '').trim()
     if (v) set.add(v)
   }
-  const cur = (school.value || '').trim()
-  if (cur) set.add(cur)
+  for (const r of centerRooms.value) {
+    const v = (r.school || '').trim()
+    if (v) set.add(v)
+  }
   return [...set].map((v) => ({ label: v, value: v }))
 })
 
@@ -105,120 +91,65 @@ const roomOptions = computed(() => {
   const set = new Set<string>()
   for (const r of centerRooms.value) {
     const name = (r.room_name || '').trim()
-    const rsch = (r.school || '').trim()
-    if (!name) continue
-    if (rsch === sch) set.add(name)
+    if (name && (r.school || '').trim() === sch) set.add(name)
   }
-  const cur = (roomName.value || '').trim()
-  if (cur) set.add(cur)
   return [...set].map((v) => ({ label: v, value: v }))
 })
 
 const netBadgeClass = computed(() => {
-  if (netState.value === 'online') return 'ok'
-  if (netState.value === 'failed') return 'err'
-  return 'info'
+  if (dirLoaded.value) return 'ok'
+  return pulling.value ? 'info' : 'err'
 })
 const netBadgeText = computed(() => {
-  switch (netState.value) {
-    case 'checking':
-      return '正在从数据中心拉取学校与机房…'
-    case 'online':
-      return `已从数据中心拉取 ${centerSchools.value.length} 所学校、${centerRooms.value.length} 个机房`
-    case 'failed':
-      return `拉取数据中心失败：${netError.value || '未知错误'}`
-  }
-  return ''
+  if (dirLoaded.value) return `已从数据中心拉取 ${schoolOptions.value.length} 所学校、${centerRooms.value.length} 个机房`
+  return pulling.value ? '正在从数据中心拉取学校与机房…' : '未能从数据中心拉取学校与机房，请检查网络后重试'
 })
-
-function onShowChange(v: boolean) {
-  if (!v && props.required) return
-  if (!saving.value) emit('update:show', v)
-}
 
 async function pullCenter() {
   if (pulling.value) return
   pulling.value = true
-  netState.value = 'checking'
-  netError.value = ''
+  error.value = ''
   try {
     const d = await adminApi<any>('GET', '/api/admin/report/directory')
     centerSchools.value = Array.isArray(d.schools) ? d.schools : []
     centerRooms.value = Array.isArray(d.rooms) ? d.rooms : []
-    netState.value = 'online'
+    dirLoaded.value = true
   } catch (e: any) {
-    netState.value = 'failed'
-    netError.value = e.message || '拉取失败'
+    dirLoaded.value = false
+    error.value = `拉取数据中心学校与机房失败：${e?.message || '未知错误'}`
   } finally {
     pulling.value = false
   }
 }
 
-async function load() {
+function reset() {
   error.value = ''
-  netError.value = ''
+  dirLoaded.value = false
   centerSchools.value = []
   centerRooms.value = []
-  netState.value = 'checking'
-  loading.value = true
-  loadingOptions.value = true
-  try {
-    const [s, opts] = await Promise.all([
-      adminApi<any>('GET', '/api/admin/settings'),
-      adminApi<any>('GET', '/api/admin/machine/options'),
-    ])
-    settings.value = s
-    school.value = (s.school || opts.school || '').trim() || null
-    roomName.value = (opts.room_name || '').trim() || null
-  } catch (e: any) {
-    error.value = e.message || '加载选项失败'
-  } finally {
-    loading.value = false
-    loadingOptions.value = false
-  }
-  if (!error.value) await pullCenter()
+  school.value = null
+  roomName.value = null
 }
 
 async function save() {
-  if (saving.value || loading.value) return
-  error.value = ''
+  if (saving.value) return
   const sch = (school.value || '').trim()
   const room = (roomName.value || '').trim()
-  if (!sch || !room) {
-    error.value = '请选择或填写学校和机房名称'
-    return
-  }
+  if (!sch || !room) return
+  const found = centerRooms.value.find((r) => (r.school || '').trim() === sch && (r.room_name || '').trim() === room)
   saving.value = true
+  error.value = ''
   try {
-    const s = settings.value || {}
-    await adminApi('POST', '/api/admin/settings', {
+    const st = await adminApi<any>('POST', '/api/admin/report/binding', {
       school: sch,
-      room_id: '',
       room_name: room,
-      python_path: s.python_path || '',
+      room_id: found?.room_id || '',
     })
-    // 自动向数据中心申请绑定该机房（管理员确认后生效），老师无需填写任何码。
-    try {
-      const found = centerRooms.value.find((r) => (r.school || '').trim() === sch && (r.room_name || '').trim() === room)
-      const st = await adminApi<any>('GET', '/api/admin/report/binding')
-      const sameApproved =
-        st?.status === 'approved' && st.school === sch && st.room_name === room && (!found?.room_id || !st.room_id || found.room_id === st.room_id)
-      const samePending = st?.status === 'pending' && st.school === sch && st.room_name === room
-      if (!sameApproved && !samePending) {
-        await adminApi('POST', '/api/admin/report/binding', {
-          school: sch,
-          room_name: room,
-          room_id: found?.room_id || '',
-          remark: remark.value.trim(),
-        })
-      }
-    } catch {
-      /* 数据中心暂时不可达时忽略，可在「数据中心上报」页重新绑定 */
-    }
+    setBindingState(st)
     emit('saved')
     emit('update:show', false)
   } catch (e: any) {
-    error.value = e.message || '保存失败'
+    error.value = e?.message || '绑定失败'
   } finally {
     saving.value = false
   }
@@ -227,7 +158,10 @@ async function save() {
 watch(
   () => props.show,
   (v) => {
-    if (v) load()
+    if (v) {
+      reset()
+      void pullCenter()
+    }
   },
 )
 </script>

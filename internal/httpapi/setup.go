@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"tzpython/internal/auth"
-	"tzpython/internal/service"
 )
 
 // isLocalRequest 判断请求是否来自运行本程序的机器本身（回环地址或本机网卡地址）。
@@ -57,9 +56,8 @@ func (s *Server) adminSetupStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, map[string]any{
-		"needs_setup":      needs,
-		"local":            isLocalRequest(r),
-		"default_username": service.DefaultAdminUser,
+		"needs_setup": needs,
+		"local":       isLocalRequest(r),
 	})
 }
 
@@ -89,7 +87,7 @@ func (s *Server) adminSetup(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// adminRecover 本机找回管理员密码：仅教师机本机可调用，把 admin 重置为指定密码并自动登录。
+// adminRecover 本机找回管理员密码：仅教师机本机可调用，把管理员主账号重置为指定密码并自动登录。
 func (s *Server) adminRecover(w http.ResponseWriter, r *http.Request) {
 	if !isLocalRequest(r) {
 		fail(w, http.StatusForbidden, 40302, "忘记密码只能在运行本程序的教师机上重置，请到教师机本机打开管理台操作")
@@ -102,7 +100,7 @@ func (s *Server) adminRecover(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
-	token, err := s.svc.RecoverAdmin(in.Password)
+	username, token, err := s.svc.RecoverAdmin(in.Password)
 	if err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
@@ -110,6 +108,6 @@ func (s *Server) adminRecover(w http.ResponseWriter, r *http.Request) {
 	setCookie(w, adminCookie, token, "/api/admin", 12*3600)
 	ok(w, map[string]any{
 		"csrf_token": auth.CSRFForToken(token),
-		"username":   service.DefaultAdminUser,
+		"username":   username,
 	})
 }

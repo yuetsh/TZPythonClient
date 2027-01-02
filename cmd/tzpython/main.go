@@ -87,13 +87,13 @@ func main() {
 
 	svc := service.New(db, dir, config.Version, log.Printf)
 	if *resetAdmin {
-		pw, err := svc.ResetAdminPassword()
+		user, pw, err := svc.ResetAdminPassword()
 		if err != nil {
 			fatal("重置管理员密码失败: %v", err)
 		}
 		pwPath := filepath.Join(dir, "initial_admin_password.txt")
 		_ = os.WriteFile(pwPath, []byte(pw+"\n"), 0o600)
-		notifyUser("管理员密码已重置", fmt.Sprintf("管理员账号: %s\n新密码: %s\n（已写入 %s）", service.DefaultAdminUser, pw, pwPath))
+		notifyUser("管理员密码已重置", fmt.Sprintf("管理员账号: %s\n新密码: %s\n（已写入 %s）", user, pw, pwPath))
 		return
 	}
 

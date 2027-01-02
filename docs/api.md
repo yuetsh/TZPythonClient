@@ -12,8 +12,8 @@
 
 - 学生登录后下发 Cookie `sid_student`（Path `/api/student`，8 小时）；同一场次内来源 IP 与考号绑定（一个机位一个考号、一个考号一个机位），同一考号同一机位再次登录会使旧会话失效（旧请求返回 401/40101），换机需管理员解除绑定。登录还要求考生在当前场次名单内且处于开考前 30 分钟至场次结束的登录窗口。
 - 管理员登录后下发 Cookie `sid_admin`（Path `/api/admin`，12 小时）。除 `/login` 外，管理端非 GET 请求必须带 `X-CSRF-Token` 请求头（登录或 `/api/admin/me` 返回 `csrf_token`）。
-- 首次启动且没有任何管理员账号时，需要在教师机本机（回环地址或本机网卡地址）调用 `GET /api/admin/setup` 查看状态、`POST /api/admin/setup` 设置第一个管理员账号 `{username, password}`（成功即下发会话 Cookie 并返回 `csrf_token`）；非本机请求返回 403/40302，已有管理员时返回 400/40001。
-- 忘记管理员密码时，在教师机本机调用 `POST /api/admin/recover` `{password}`：把 `admin` 重置为指定新密码（不存在则重建）并自动登录，返回 `{csrf_token, username:"admin"}`；非本机请求返回 403/40302。其他教师账号不受影响。
+- 首次启动且没有任何管理员账号时，需要在教师机本机（回环地址或本机网卡地址）调用 `GET /api/admin/setup` 查看状态、`POST /api/admin/setup` 设置第一个管理员账号 `{username, password}`（成功即下发会话 Cookie 并返回 `csrf_token`）；`username` 为必填的教师真实姓名（2-32 位中文、字母、数字、`_ . -`）；非本机请求返回 403/40302，已有管理员时返回 400/40001。
+- 忘记管理员密码时，在教师机本机调用 `POST /api/admin/recover` `{password}`：把管理员主账号（首个管理员）重置为指定新密码并自动登录，返回 `{csrf_token, username}`；非本机请求返回 403/40302。其他教师账号不受影响。
 - 经 `--reset-admin` 重置的密码首次登录后必须先调用 `POST /api/admin/password` 修改密码，否则除 `/me`、`/password`、`/logout` 外均返回 403/40901。
 - 登录失败限速：同一准考证号或 IP 5 次/5 分钟失败后锁定 5 分钟。
 
@@ -72,19 +72,19 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/admin/setup` | 公开：`{needs_setup, local, default_username}` |
+| GET | `/api/admin/setup` | 公开：`{needs_setup, local}` |
 | POST | `/api/admin/setup` | 公开但仅本机：`{username, password}` 首次初始化管理员，返回 `{csrf_token, username}` 并设置 Cookie |
-| POST | `/api/admin/recover` | 公开但仅本机：`{password}` 找回管理员密码（重置 `admin` 并自动登录），返回 `{csrf_token, username}` 并设置 Cookie |
+| POST | `/api/admin/recover` | 公开但仅本机：`{password}` 找回管理员密码（重置管理员主账号并自动登录），返回 `{csrf_token, username}` 并设置 Cookie |
 | POST | `/api/admin/login` | 登录，返回 `{must_change, csrf_token}` |
 | POST | `/api/admin/logout` | 退出 |
 | GET | `/api/admin/me` | `{username, must_change, csrf_token, app_name}` |
 | POST | `/api/admin/password` | `{old_password, new_password}` |
 | GET | `/api/admin/admins` | 教师/管理员账号列表 `[{username, must_change}]` |
-| POST | `/api/admin/admins` | 批量创建教师账号 `{accounts:[{username,password}]}`（密码留空自动生成 `TA`+4 位数字，用户名 2-32 位字母数字 `_ . -`；用户名与密码校验均不区分大小写），返回 `{created:[{username,password}], errors:[]}` |
+| POST | `/api/admin/admins` | 批量创建教师账号 `{accounts:[{username,password}]}`（密码留空自动生成 `TA`+4 位数字，用户名 2-32 位中文、字母、数字、`_ . -`；用户名与密码校验均不区分大小写），返回 `{created:[{username,password}], errors:[]}` |
 | DELETE | `/api/admin/admins/{username}` | 删除教师账号（不能删除自己或最后一个管理员，删除后其会话失效） |
 | POST | `/api/admin/admins/reset-password` | `{username, password?}` 重置其他教师账号密码（留空自动生成 `TA`+4 位数字，密码校验不区分大小写），返回 `{username, password}`，其原有会话失效 |
 | GET | `/api/admin/info` | 服务概览（地址、统计、当前考试）。Python 预热时 `python_initializing=true`，成功后 `python_ok=true`，失败原因见 `python_error` |
-| GET/POST | `/api/admin/settings` | `{school, room_id, room_name?, python_path}`；`room_id` 为空且填了 `room_name` 时按名称查找或自动创建机房 |
+| GET/POST | `/api/admin/settings` | `{school, room_id, room_name?, python_path}`；`room_id` 为空且填了 `room_name` 时按名称查找或自动创建机房；机房绑定后不可修改学校与机房（返回 400） |
 | POST | `/api/admin/settings/backup` | `{"path"}` |
 | GET | `/api/admin/machine/options` | 本机学校机房选项（来自学生名单与机房字典）及当前设置：`{schools, rooms:[{school, room_name}], school, room_id, room_name}`；机房所属学校优先取本机设置，否则按机房学生最多的学校推断 |
 | POST | `/api/admin/clear-data` | `{"confirm":"DELETE_ALL"}` 删除本机全部数据（班级/机房/学生/试卷/场次及名单/提交/成绩/运行记录/上报日志/审计日志/上传图片及其磁盘文件/数据库备份文件/全部会话与登录失败记录/管理员账号与密码/全部设置包括本机学校机房、上报配置与绑定、Python 路径），并清除管理员登录 Cookie，恢复到首次使用前的全新状态（需重新初始化管理员）；确认文本不符则返回 400 |
@@ -122,9 +122,9 @@
 | GET | `/api/admin/export/submissions.json?exam_id=` | 导出 JSON（`{"exam_id","records":[...]}`，与上报记录同构） |
 | GET | `/api/admin/data/export` | 下载整机数据迁移包（`tzpython-data-<时间>.zip`）：含 `data.json`（班级/机房/学生/试卷/场次及考生/提交/判分/运行记录/上传记录/上报日志/审计日志 + 本机学校机房、上报配置）与 `uploads/` 题干图片，用于换机继续阅卷；注意上报配置与机房绑定含机房令牌 |
 | POST | `/api/admin/data/import` | multipart：`file`（本程序导出的 `.zip`，≤300 MB）、`confirm` 固定为 `导入数据`；覆盖本机全部业务数据与学校机房/上报配置（保留管理员账号、管理员会话与 Python 路径），并重新入队待运行的程序题；返回导入条数摘要 |
-| GET/POST | `/api/admin/report/config` | 查询 `{url, token, mode, room_id, school, room_name}`；POST 仅更新上报地址 `{url}`，`token`/`room_id`/`school`/`room_name` 由机房绑定流程自动写入。`url` 为空时使用默认数据中心 `https://tzpython.xuyue.cc` |
-| GET | `/api/admin/report/binding` | 查询本机机房绑定状态：`{status, school, room_name, room_id, claimed_at?, message?}`，`status` 为 `unbound`（未绑定）/`pending`（已提交申请等待中心管理员确认）/`approved`（已绑定）/`rejected`（被拒绝）/`revoked`（绑定被解除）。`pending` 时自动向数据中心轮询，确认后把机房令牌写入上报配置 |
-| POST | `/api/admin/report/binding` | `{school, room_name, room_id?}`：向数据中心提交机房绑定申请（`POST {中心}/api/rooms/bind`），返回 `status=pending`；管理员确认后通过 GET 自动完成绑定 |
+| GET | `/api/admin/report/config` | 查询 `{url, token, mode, room_id, school, room_name}`；`token`/`room_id`/`school`/`room_name` 由机房绑定流程自动写入，上报地址绑定后不可修改。`url` 为空时使用默认数据中心 `https://tzpython.xuyue.cc` |
+| GET | `/api/admin/report/binding` | 查询本机机房绑定状态：`{status, school, room_name, room_id, claimed_at?, message?}`，`status` 为 `unbound`（未绑定）或 `approved`（已绑定），仅读取本机记录不访问数据中心 |
+| POST | `/api/admin/report/binding` | `{school, room_name, room_id?}`：向数据中心绑定机房（`POST {中心}/api/rooms/bind`，申请人自动取当前管理员姓名）。机房空闲时直接绑定成功并返回 `{status:"approved", school, room_name, room_id, ...}`；机房已被其他教师机绑定时返回 400 错误；本机已绑定后不能重新绑定 |
 | GET | `/api/admin/report/directory` | 从数据中心拉取公开的学校机房目录（`GET {中心}/api/directory`），返回 `{schools, rooms:[{school, room_name}]}`，用于首次登录选择本机学校机房；中心不可达返回 400 |
 | POST | `/api/admin/report/push` | 立即上报未同步记录，返回 `{count, message}` |
 | GET | `/api/admin/report/logs` | 最近 50 条上报日志 |
@@ -243,7 +243,7 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 - `Content-Type: application/json`
 - `X-Room-Id: <room_id>`（优先 `report.room_id`，其次系统设置的本机房 ID，最后 `"room"`）
 - **机房绑定与令牌（必须）**：上报、拉取试卷/名单与考后取答案统一使用机房绑定得到的令牌，请求携带 `Authorization: Bearer <token>`；上报批次另带 `X-Signature: hex(HMAC-SHA256(token, 原始请求体))`。中心按令牌绑定的机房（学校、机房名称、`room_id`）识别，不再支持免令牌按学校机房名称上报，也不再需要人工分发上报码。
-- **绑定流程**：中心管理台先在「学校与机房」登记学校与机房；教师机首次设置学校机房后自动调用 `POST {中心}/api/rooms/bind` 申请绑定（带上学校、机房名称、`room_id` 与计算机名），中心管理台出现待确认申请；管理员在「学校与机房」点击通过后，中心轮换该机房令牌并作废旧绑定，教师机轮询 `POST {中心}/api/rooms/bind/status` 自动取得令牌并保存到上报配置。解除绑定或重新绑定其他设备后，原教师机令牌立即失效，需要重新申请绑定。
+- **绑定流程（一次性）**：中心管理台先在「学校与机房」登记学校与机房；教师机首次初始化管理员（真实姓名）后必须立即从数据中心拉取的学校/机房列表中选择并调用 `POST {中心}/api/rooms/bind`（带上学校、机房名称、`room_id`、计算机名与管理员姓名），中心机房空闲时直接绑定成功、轮换令牌并在响应中返回机房令牌，教师机保存到上报配置；绑定不能跳过，完成后不能更改上报地址或重新绑定，绑错只能在「系统设置」删除所有数据后重新初始化并绑定。机房已被其他教师机绑定时中心返回 409 拒绝，需管理员在「学校与机房」解除绑定。教师退出登录或删除所有数据时调用 `POST {中心}/api/rooms/unbind` 解除绑定；解除后原教师机令牌立即失效。
 - 考后从数据中心取回答案（`POST /api/admin/exams/{id}/fetch-answers`）使用同一机房令牌，各机房只在自己场次结束后才取答案，互不影响。
 
 响应约定：

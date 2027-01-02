@@ -1,29 +1,17 @@
 <template>
   <div>
     <div class="panel">
-      <div class="panel-title-row">
-        <h3>本机房与运行设置</h3>
-        <div class="actions" style="display: flex; align-items: center; gap: 10px">
-          <n-button size="small" @click="showIdentity = true">从数据中心拉取 / 选择学校机房</n-button>
-        </div>
-      </div>
+      <h3>本机房与运行设置</h3>
       <div class="form-row">
         <label>本机学校</label>
-        <div class="ctl" style="max-width: 380px">
-          <n-select v-model:value="form.school" :options="schoolOptions" filterable tag placeholder="选择或输入学校名称" />
+        <div class="ctl">
+          <span>{{ form.school || '未绑定' }}</span>
         </div>
       </div>
       <div class="form-row">
         <label>本机房</label>
-        <div class="ctl" style="max-width: 380px">
-          <n-select
-            v-model:value="form.room_name"
-            :options="roomOptions"
-            :disabled="!form.school"
-            filterable
-            tag
-            placeholder="选择或输入机房名称"
-          />
+        <div class="ctl">
+          <span>{{ form.room_name || '未绑定' }}</span>
         </div>
       </div>
       <div class="form-row">
@@ -37,9 +25,8 @@
           </div>
         </div>
       </div>
-      <n-alert v-if="msg" type="success" :bordered="false" :show-icon="false" style="margin-bottom: 12px">{{ msg }}</n-alert>
+      <div class="form-hint" style="margin-bottom: 12px">本机学校与机房在绑定时确定，绑定后不可更改；如绑定错误，请使用下方「删除所有数据」重新开始。</div>
       <div class="row">
-        <n-button type="primary" :disabled="busy" @click="save">保存设置</n-button>
         <n-button :disabled="busy" @click="backup">立即备份数据库</n-button>
       </div>
     </div>
@@ -123,14 +110,14 @@
     <div class="panel" style="border-color: #fecaca">
       <h3 style="color: var(--err)">危险操作</h3>
       <n-alert type="error" :bordered="false" style="margin-bottom: 12px">
-        删除所有数据将清空本机全部数据：班级、机房、学生、试卷、提交与成绩、上传图片、上报日志、审计日志、数据库备份文件、上报配置与绑定、本机学校/机房设置，以及全部教师/管理员账号和密码，且<strong>无法恢复</strong>。删除后将回到首次使用前的全新状态，需要重新在教师机本机初始化管理员账号。
+        删除所有数据将清空本机全部数据：班级、机房、学生、试卷、提交与成绩、上传图片、上报日志、审计日志、数据库备份文件、上报配置与绑定、本机学校/机房设置，以及全部教师/管理员账号和密码，且<strong>无法恢复</strong>。删除前会先解除数据中心机房绑定；删除后将回到首次使用前的全新状态，需要重新在教师机本机初始化管理员账号并绑定机房。
       </n-alert>
       <n-button type="error" :disabled="busy" @click="openClearAll">删除所有数据</n-button>
     </div>
 
     <n-modal v-model:show="showClear" preset="card" title="删除所有数据" style="max-width: 520px; width: calc(100% - 32px)">
       <n-alert type="error" :bordered="false" style="margin-bottom: 12px">
-        此操作不可恢复！将删除本机全部数据（包括管理员账号与密码、上报配置、全部设置和数据库备份），并退出当前登录，恢复到首次使用前的全新状态。
+        此操作不可恢复！将解除数据中心机房绑定并删除本机全部数据（包括管理员账号与密码、上报配置、全部设置和数据库备份），并退出当前登录，恢复到首次使用前的全新状态。
       </n-alert>
       <div class="form-hint" style="margin-bottom: 8px">请输入「删除所有数据」以确认：</div>
       <n-input v-model:value="clearConfirm" placeholder="删除所有数据" autocomplete="off" />
@@ -164,8 +151,6 @@
       </template>
     </n-modal>
 
-    <IdentitySetup v-model:show="showIdentity" @saved="onIdentitySaved" />
-
     <div class="panel" v-if="info">
       <h3>服务器信息</h3>
       <table>
@@ -185,38 +170,12 @@ import { computed, h, reactive, ref, onMounted, watch } from 'vue'
 import { NInput, NInputNumber } from 'naive-ui'
 import { adminApi } from '../shared/api'
 import { useFeedback } from '../shared/feedback'
-import IdentitySetup from './IdentitySetup.vue'
 
 const fb = useFeedback()
 
 defineProps<{ me: any }>()
 const emit = defineEmits<{ (e: 'password-changed'): void; (e: 'machine-changed'): void }>()
 
-const localSchools = ref<string[]>([])
-const centerSchools = ref<string[]>([])
-const centerRooms = ref<{ room_id?: string; school: string; room_name: string }[]>([])
-const schoolOptions = computed(() => {
-  const set = new Set<string>()
-  const base = centerSchools.value.length ? centerSchools.value : localSchools.value
-  for (const s of [...base, form.school]) {
-    const v = (s || '').trim()
-    if (v) set.add(v)
-  }
-  return [...set].map((v) => ({ label: v, value: v }))
-})
-const roomOptions = computed(() => {
-  const sch = (form.school || '').trim()
-  const set = new Set<string>()
-  for (const r of centerRooms.value) {
-    const name = (r.room_name || '').trim()
-    const rsch = (r.school || '').trim()
-    if (name && rsch === sch) set.add(name)
-  }
-  const cur = (form.room_name || '').trim()
-  if (cur) set.add(cur)
-  return Array.from(set).map((v) => ({ label: v, value: v }))
-})
-const showIdentity = ref(false)
 const transferInput = ref<HTMLInputElement | null>(null)
 const exportBusy = ref(false)
 const showImport = ref(false)
@@ -245,7 +204,6 @@ const adminErr = ref<string[]>([])
 const form = reactive({ school: '', room_id: '', room_name: '', python_path: '' })
 const pw = reactive({ old: '', n1: '', n2: '' })
 const busy = ref(false)
-const msg = ref('')
 const pwMsg = ref('')
 const pwOk = ref(true)
 const showClear = ref(false)
@@ -261,70 +219,13 @@ async function load() {
       adminApi<any>('GET', '/api/admin/machine/options'),
     ])
     info.value = inf
-    centerSchools.value = []
-    centerRooms.value = []
-    try {
-      const d = await adminApi<any>('GET', '/api/admin/report/directory')
-      centerSchools.value = Array.isArray(d.schools) ? d.schools : []
-      centerRooms.value = Array.isArray(d.rooms) ? d.rooms : []
-    } catch (e) {
-      /* 拉取失败时回退本机数据 */
-    }
     admins.value = as
-    localSchools.value = Array.isArray(opts.schools) ? opts.schools : []
     form.school = s.school || ''
     form.room_id = s.room_id || ''
     form.room_name = (inf && inf.room_name) || (opts && opts.room_name) || ''
     form.python_path = s.python_path || ''
   } catch (e: any) {
     fb.error(e.message || '加载失败')
-  }
-}
-
-async function onIdentitySaved() {
-  msg.value = '本机学校与机房已保存'
-  await load()
-  emit('machine-changed')
-}
-
-async function save() {
-  if (!form.school.trim() || !form.room_name.trim()) {
-    fb.error('本机学校与机房为必填项，请填写后再保存')
-    return
-  }
-  busy.value = true
-  msg.value = ''
-  try {
-    const payload: any = { ...form, room_id: '' }
-    await adminApi('POST', '/api/admin/settings', payload)
-    // 学校/机房变化后自动向数据中心申请绑定（已绑定同一机房时不重复申请）
-    let bindErr = ''
-    try {
-      const sch = form.school.trim()
-      const room = form.room_name.trim()
-      const found = centerRooms.value.find((r) => (r.school || '').trim() === sch && (r.room_name || '').trim() === room)
-      const st = await adminApi<any>('GET', '/api/admin/report/binding')
-      const sameApproved =
-        st?.status === 'approved' && st.school === sch && st.room_name === room && (!found?.room_id || !st.room_id || found.room_id === st.room_id)
-      const samePending = st?.status === 'pending' && st.school === sch && st.room_name === room
-      if (!sameApproved && !samePending) {
-        await adminApi('POST', '/api/admin/report/binding', {
-          school: sch,
-          room_name: room,
-          room_id: found?.room_id || '',
-        })
-      }
-    } catch (e: any) {
-      bindErr = e?.message || '无法连接数据中心'
-    }
-    info.value = await adminApi<any>('GET', '/api/admin/info')
-    emit('machine-changed')
-    msg.value = '设置已保存'
-    if (bindErr) fb.warn(`设置已保存，但自动申请机房绑定失败：${bindErr}（可在「数据中心上报」页重试）`)
-  } catch (e: any) {
-    fb.error(e.message || '保存失败')
-  } finally {
-    busy.value = false
   }
 }
 

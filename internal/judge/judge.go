@@ -85,7 +85,7 @@ func (l *limitedBuffer) String() string {
 //go:embed runtime/python.wasm.gz
 var pythonGzip []byte
 
-const runtimeName = "CPython 3.12.0 (WASI)"
+const runtimeName = "Python 3.12.0"
 const pythonReady = "TZ_READY\n"
 
 // 编译一次，只共享只读代码。每个用例有独立的线性内存、文件描述符和 Python 全局变量。

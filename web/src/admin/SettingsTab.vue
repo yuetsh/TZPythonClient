@@ -32,9 +32,8 @@
           <div class="form-hint">
             <span v-if="!info" class="muted">正在查询…</span>
             <span v-else-if="info.python_initializing" class="badge warn">初始化中</span>
-            <span v-else-if="info.python_ok" class="badge ok">正常</span>
+            <span v-else-if="info.python_ok" class="badge ok">{{ info.python_path || 'Python' }}</span>
             <span v-else class="badge err">不可用 {{ info.python_error }}</span>
-            <span class="mono">{{ info?.python_path }}</span>
           </div>
         </div>
       </div>

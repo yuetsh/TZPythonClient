@@ -298,6 +298,7 @@ async function save() {
     const payload: any = { ...form, room_id: '' }
     await adminApi('POST', '/api/admin/settings', payload)
     // 学校/机房变化后自动向数据中心申请绑定（已绑定同一机房时不重复申请）
+    let bindErr = ''
     try {
       const sch = form.school.trim()
       const room = form.room_name.trim()
@@ -313,12 +314,13 @@ async function save() {
           room_id: found?.room_id || '',
         })
       }
-    } catch {
-      /* 数据中心不可达时忽略，可在「数据中心上报」页重新绑定 */
+    } catch (e: any) {
+      bindErr = e?.message || '无法连接数据中心'
     }
     info.value = await adminApi<any>('GET', '/api/admin/info')
     emit('machine-changed')
     msg.value = '设置已保存'
+    if (bindErr) fb.warn(`设置已保存，但自动申请机房绑定失败：${bindErr}（可在「数据中心上报」页重试）`)
   } catch (e: any) {
     fb.error(e.message || '保存失败')
   } finally {

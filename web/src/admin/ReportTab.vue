@@ -99,7 +99,9 @@ const logs = ref<any[]>([])
 
 const bindState = ref<any>(null)
 const bindLoading = ref(false)
+const bindNotice = ref('')
 let pollTimer: number | null = null
+let autoBindTried = false
 
 const showBind = ref(false)
 const pickSchool = ref<string | null>(null)
@@ -140,6 +142,7 @@ const bindBadgeText = computed(() => {
 })
 
 const bindHint = computed(() => {
+  if (bindNotice.value) return bindNotice.value
   const st = bindState.value
   if (!st) return ''
   if (st.message) return st.message
@@ -191,6 +194,29 @@ function startPoll() {
   }, 2000)
 }
 
+async function autoBindFromSettings(st: any) {
+  if (autoBindTried || !st || st.status !== 'unbound') return
+  const school = (st.school || '').trim()
+  const roomName = (st.room_name || '').trim()
+  if (!school || !roomName) return
+  autoBindTried = true
+  bindLoading.value = true
+  try {
+    const next = await adminApi<any>('POST', '/api/admin/report/binding', {
+      school,
+      room_name: roomName,
+      room_id: st.room_id || '',
+    })
+    bindState.value = next
+    bindNotice.value = ''
+    if (next?.status === 'pending' && pollTimer === null) startPoll()
+  } catch (e: any) {
+    bindNotice.value = `已保存的学校/机房自动申请绑定失败：${e?.message || '未知错误'}。请确认数据中心已登记并启用该机房，然后点击「绑定机房」重试。`
+  } finally {
+    bindLoading.value = false
+  }
+}
+
 async function loadBinding() {
   try {
     const st = await adminApi<any>('GET', '/api/admin/report/binding')
@@ -199,6 +225,8 @@ async function loadBinding() {
       if (pollTimer === null) startPoll()
     } else {
       stopPoll()
+      if (st?.status !== 'unbound') bindNotice.value = ''
+      if (st?.status === 'unbound') void autoBindFromSettings(st)
     }
   } catch (e: any) {
     stopPoll()
@@ -248,8 +276,8 @@ async function pullDirectory() {
 }
 
 function openBindModal() {
-  pickSchool.value = null
-  pickRoomName.value = null
+  pickSchool.value = (bindState.value?.school || '').trim() || null
+  pickRoomName.value = (bindState.value?.room_name || '').trim() || null
   showBind.value = true
   dirLoaded.value = false
   void pullDirectory()
@@ -268,6 +296,7 @@ async function submitBind() {
       room_id: found?.room_id || '',
     })
     bindState.value = st
+    bindNotice.value = ''
     showBind.value = false
     reportMsg.value = ''
     if (st?.status === 'pending') startPoll()

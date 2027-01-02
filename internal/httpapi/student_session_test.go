@@ -29,10 +29,6 @@ func TestLateSubmissionBelongsOnlyToNamedSession(t *testing.T) {
 	if err = svc.SaveStudent(service.StudentInput{ExamNo: "001", Name: "考生"}); err != nil {
 		t.Fatal(err)
 	}
-	token, err := svc.CreateSession("student", "001", "", time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
 	handler := New(svc, "test", nil).Handler()
 	create := func(title string, from, to time.Time) string {
 		e, err := svc.SaveExam(service.ExamInput{Title: title, DurationMin: 20, Paper: model.Paper{Questions: []model.Question{{ID: "q1", Type: "judge", Score: 1, Stem: "判断", Answer: json.RawMessage("true")}}}}, "admin")
@@ -48,6 +44,15 @@ func TestLateSubmissionBelongsOnlyToNamedSession(t *testing.T) {
 	cut := time.Now().UTC().Add(-5 * time.Second)
 	first := create("第一场", cut.Add(-time.Hour), cut)
 	second := create("第二场", cut, cut.Add(time.Hour))
+	const testIP = "10.0.0.1"
+	token, err := svc.CreateSession("student", "001", first, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO student_login_bindings(session_id, exam_no, ip, bound_at) VALUES(?,?,?,?)`,
+		first, "001", testIP, time.Now().UTC().Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
 	send := func(method, path, id string, want int) {
 		t.Helper()
 		payload := map[string]any{"session_id": id, "answers": map[string]any{"q1": map[string]bool{"bool": true}}}
@@ -59,6 +64,7 @@ func TestLateSubmissionBelongsOnlyToNamedSession(t *testing.T) {
 		body, _ := json.Marshal(payload)
 		req := httptest.NewRequest(method, "/api/student/"+path, strings.NewReader(string(body)))
 		req.AddCookie(&http.Cookie{Name: studentCookie, Value: token})
+		req.RemoteAddr = testIP + ":1234"
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		if rec.Code != want {
@@ -68,10 +74,32 @@ func TestLateSubmissionBelongsOnlyToNamedSession(t *testing.T) {
 	send("PUT", "answers", first, 400)
 	send("PUT", "answers", "", 400)
 	send("POST", "submit", "", 400)
-	send("POST", "submit", "unknown", 400)
+	send("POST", "submit", "unknown", 401)
 	send("POST", "submit", first, 400)
-	send("POST", "confirm", second, 400) // 教师机仍在计时，拒绝提前自动交卷
 	send("POST", "confirm", first, 200)
+	// 第一场仍处于收卷宽限期，但旧 token 只能读取/操作第一场，不能写入第二场。
+	send("PUT", "answers", second, 401)
+	statusReq := httptest.NewRequest("GET", "/api/student/status", nil)
+	statusReq.AddCookie(&http.Cookie{Name: studentCookie, Value: token})
+	statusReq.RemoteAddr = testIP + ":1234"
+	statusRec := httptest.NewRecorder()
+	handler.ServeHTTP(statusRec, statusReq)
+	var statusOut struct {
+		Data struct {
+			SessionID string `json:"session_id"`
+			ExamState string `json:"exam_status"`
+		} `json:"data"`
+	}
+	if statusRec.Code != 200 || json.Unmarshal(statusRec.Body.Bytes(), &statusOut) != nil ||
+		statusOut.Data.SessionID != first {
+		t.Fatalf("old session status = %d %s, want session %q", statusRec.Code, statusRec.Body.String(), first)
+	}
+	// 进入第二场需要重新登录取得新 token。
+	token, _, err = svc.StudentLogin("001", "考生", testIP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send("POST", "confirm", second, 400) // 教师机仍在计时，拒绝提前自动交卷
 	var id string
 	if err := db.QueryRow("SELECT session_id FROM submissions WHERE status='submitted'").Scan(&id); err != nil || id != first {
 		t.Fatalf("late submit went to %q, want %q, err=%v", id, first, err)
@@ -167,4 +195,102 @@ func TestStudentLoginByNameAndScopedOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	options(`[{"class_name":"二班","name":"王五"}]`)
+}
+
+func TestStudentSessionRejectsIPChangeAndScheduleEdit(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "exam.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.Migrate(db, tzpython.MigrationsFS); err != nil {
+		t.Fatal(err)
+	}
+	svc := service.New(db, dir, "test", nil)
+	for _, st := range []service.StudentInput{
+		{ExamNo: "S001", Name: "张三"},
+		{ExamNo: "S002", Name: "李四"},
+	} {
+		if err := svc.SaveStudent(st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exam, err := svc.SaveExam(service.ExamInput{Title: "场次绑定", DurationMin: 30, Paper: model.Paper{Questions: []model.Question{{ID: "q1", Type: "judge", Score: 1, Stem: "判断", Answer: json.RawMessage("true")}}}}, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if _, err := svc.CreateExamSession(service.SessionInput{
+		ExamID: exam.ID, StartAt: now.Add(-time.Minute).Format(time.RFC3339), EndAt: now.Add(5 * time.Minute).Format(time.RFC3339),
+		StudentExamNos: []string{"S001"},
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	scheduled, err := svc.CreateExamSession(service.SessionInput{
+		ExamID: exam.ID, StartAt: now.Add(10 * time.Minute).Format(time.RFC3339), EndAt: now.Add(40 * time.Minute).Format(time.RFC3339),
+		StudentExamNos: []string{"S002"},
+	}, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := New(svc, "test", nil).Handler()
+	login := func(name, examNo, ip string) *http.Cookie {
+		t.Helper()
+		body, _ := json.Marshal(map[string]string{"name": name, "exam_no": examNo})
+		req := httptest.NewRequest("POST", "/api/student/login", strings.NewReader(string(body)))
+		req.RemoteAddr = ip + ":1234"
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != 200 {
+			t.Fatalf("student login %s status=%d %s", examNo, rec.Code, rec.Body.String())
+		}
+		cookies := rec.Result().Cookies()
+		if len(cookies) != 1 {
+			t.Fatalf("student login %s cookies=%d", examNo, len(cookies))
+		}
+		return cookies[0]
+	}
+	getExam := func(cookie *http.Cookie, ip string) int {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/api/student/exam", nil)
+		req.AddCookie(cookie)
+		req.RemoteAddr = ip + ":1234"
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	cookie := login("张三", "S001", "10.0.0.1")
+	if code := getExam(cookie, "10.0.0.1"); code != 200 {
+		t.Fatalf("same-IP exam request status=%d, want 200", code)
+	}
+	if code := getExam(cookie, "10.0.0.2"); code != 401 {
+		t.Fatalf("changed-IP exam request status=%d, want 401", code)
+	}
+	// 令牌被踢掉后，同一绑定机位重新登录仍应可用。
+	cookie = login("张三", "S001", "10.0.0.1")
+	if code := getExam(cookie, "10.0.0.1"); code != 200 {
+		t.Fatalf("relogin after IP rejection status=%d, want 200", code)
+	}
+
+	// 修改考试场次会清掉已建立的绑定，旧令牌必须重新登录。
+	cookie = login("李四", "S002", "10.0.0.3")
+	if code := getExam(cookie, "10.0.0.3"); code != 200 {
+		t.Fatalf("scheduled session exam request status=%d, want 200", code)
+	}
+	if _, err := svc.UpdateExamSession(scheduled.ID, service.SessionInput{
+		StartAt: now.Add(20 * time.Minute).Format(time.RFC3339), EndAt: now.Add(50 * time.Minute).Format(time.RFC3339),
+		StudentExamNos: []string{"S002"},
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if code := getExam(cookie, "10.0.0.3"); code != 401 {
+		t.Fatalf("exam request after schedule edit status=%d, want 401", code)
+	}
+	// 重新登录后绑定新场次信息，仍可正常查看。
+	cookie = login("李四", "S002", "10.0.0.3")
+	if code := getExam(cookie, "10.0.0.3"); code != 200 {
+		t.Fatalf("relogin after schedule edit status=%d, want 200", code)
+	}
 }

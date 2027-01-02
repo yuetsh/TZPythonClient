@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"tzpython/internal/service"
@@ -44,7 +45,11 @@ func (s *Server) studentLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) studentGetExam(w http.ResponseWriter, r *http.Request) {
-	res, err := s.svc.StudentGetExam(subjectOf(r))
+	res, err := s.svc.StudentGetExamForSession(subjectOf(r), examSessionIDOf(r))
+	if errors.Is(err, service.ErrStudentSessionInvalid) {
+		fail(w, http.StatusUnauthorized, 40101, err.Error())
+		return
+	}
 	if err != nil {
 		s.internalError(w, err)
 		return
@@ -64,6 +69,10 @@ func (s *Server) studentSaveAnswers(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Answers == nil {
 		in.Answers = map[string]json.RawMessage{}
+	}
+	if in.SessionID != "" && in.SessionID != examSessionIDOf(r) {
+		fail(w, http.StatusUnauthorized, 40101, "当前登录场次已变化，请重新登录")
+		return
 	}
 	if err := s.svc.SaveDraftSequence(subjectOf(r), in.SessionID, in.Answers, in.DraftSeq); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
@@ -85,6 +94,10 @@ func (s *Server) studentSubmit(w http.ResponseWriter, r *http.Request) {
 	var rev int
 	var at string
 	var err error
+	if in.SessionID != "" && in.SessionID != examSessionIDOf(r) {
+		fail(w, http.StatusUnauthorized, 40101, "当前登录场次已变化，请重新登录")
+		return
+	}
 	if in.ClosingOnly {
 		if in.Answers != nil {
 			fail(w, http.StatusBadRequest, 40001, "自动收卷不能附带作答")
@@ -102,7 +115,11 @@ func (s *Server) studentSubmit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) studentStatus(w http.ResponseWriter, r *http.Request) {
-	st, err := s.svc.StudentStatus(subjectOf(r))
+	st, err := s.svc.StudentStatusForSession(subjectOf(r), examSessionIDOf(r))
+	if errors.Is(err, service.ErrStudentSessionInvalid) {
+		fail(w, http.StatusUnauthorized, 40101, err.Error())
+		return
+	}
 	if err != nil {
 		s.internalError(w, err)
 		return
@@ -122,6 +139,10 @@ func (s *Server) studentRunCode(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := readJSON(r, &in); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
+		return
+	}
+	if in.SessionID != "" && in.SessionID != examSessionIDOf(r) {
+		fail(w, http.StatusUnauthorized, 40101, "当前登录场次已变化，请重新登录")
 		return
 	}
 	res, err := s.svc.RunStudentCode(subjectOf(r), in.SessionID, in.QuestionID, in.Code, in.Blanks, in.Input)

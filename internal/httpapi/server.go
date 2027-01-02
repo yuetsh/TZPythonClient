@@ -25,8 +25,9 @@ const (
 type ctxKey string
 
 const (
-	ctxSubject ctxKey = "subject"
-	ctxToken   ctxKey = "token"
+	ctxSubject     ctxKey = "subject"
+	ctxToken       ctxKey = "token"
+	ctxExamSession ctxKey = "exam_session"
 )
 
 type Server struct {
@@ -268,15 +269,21 @@ func (s *Server) requireStudent(next http.Handler) http.Handler {
 			fail(w, http.StatusUnauthorized, 40100, "请先登录")
 			return
 		}
-		subject, _, valid := s.svc.GetSession("student", c.Value)
+		subject, examSessionID, valid := s.svc.GetSession("student", c.Value)
 		if !valid {
 			fail(w, http.StatusUnauthorized, 40101, "你的账号已在其他设备登录，请重新登录")
+			return
+		}
+		if err := s.svc.ValidateStudentSession(subject, examSessionID, clientIP(r)); err != nil {
+			s.svc.DeleteSession("student", c.Value)
+			fail(w, http.StatusUnauthorized, 40101, err.Error())
 			return
 		}
 		// 内网心跳：学生页轮询状态时顺带刷新最近活跃时间
 		s.svc.TouchSession("student", c.Value)
 		ctx := context.WithValue(r.Context(), ctxSubject, subject)
 		ctx = context.WithValue(ctx, ctxToken, c.Value)
+		ctx = context.WithValue(ctx, ctxExamSession, examSessionID)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -327,6 +334,11 @@ func subjectOf(r *http.Request) string {
 
 func tokenOf(r *http.Request) string {
 	v, _ := r.Context().Value(ctxToken).(string)
+	return v
+}
+
+func examSessionIDOf(r *http.Request) string {
+	v, _ := r.Context().Value(ctxExamSession).(string)
 	return v
 }
 

@@ -236,7 +236,10 @@ func (s *Service) UpdateGeneralSettings(roomID, school, pythonPath string) error
 // 学生页每 5 秒在内网轮询一次状态；浏览器后台标签定时器最慢约每分钟触发一次，故留足余量。
 const studentOnlineWindow = 90 * time.Second
 
-func (s *Service) CreateSession(kind, subject, examID string, ttl time.Duration) (string, error) {
+func (s *Service) CreateSession(kind, subject, examSessionID string, ttl time.Duration) (string, error) {
+	if kind == "student" && strings.TrimSpace(examSessionID) == "" {
+		return "", errors.New("缺少场次编号")
+	}
 	token := auth.RandomToken(32)
 	now := time.Now().UTC()
 	tx, err := s.db.Begin()
@@ -247,8 +250,8 @@ func (s *Service) CreateSession(kind, subject, examID string, ttl time.Duration)
 		tx.Rollback()
 		return "", err
 	}
-	if _, err := tx.Exec(`INSERT INTO sessions(token, kind, subject, exam_id, expires_at, last_seen_at, created_at) VALUES(?,?,?,?,?,?,?)`,
-		token, kind, subject, examID, fmtTime(now.Add(ttl)), fmtTime(now), fmtTime(now)); err != nil {
+	if _, err := tx.Exec(`INSERT INTO sessions(token, kind, subject, exam_session_id, expires_at, last_seen_at, created_at) VALUES(?,?,?,?,?,?,?)`,
+		token, kind, subject, examSessionID, fmtTime(now.Add(ttl)), fmtTime(now), fmtTime(now)); err != nil {
 		tx.Rollback()
 		return "", err
 	}
@@ -269,12 +272,12 @@ func (s *Service) TouchSession(kind, token string) {
 		fmtTime(now), token, kind, fmtTime(now.Add(-2*time.Second)))
 }
 
-func (s *Service) GetSession(kind, token string) (subject, examID string, ok bool) {
+func (s *Service) GetSession(kind, token string) (subject, examSessionID string, ok bool) {
 	if token == "" {
 		return "", "", false
 	}
 	var expires string
-	err := s.db.QueryRow(`SELECT subject, exam_id, expires_at FROM sessions WHERE token=? AND kind=?`, token, kind).Scan(&subject, &examID, &expires)
+	err := s.db.QueryRow(`SELECT subject, exam_session_id, expires_at FROM sessions WHERE token=? AND kind=?`, token, kind).Scan(&subject, &examSessionID, &expires)
 	if err != nil {
 		return "", "", false
 	}
@@ -283,7 +286,7 @@ func (s *Service) GetSession(kind, token string) (subject, examID string, ok boo
 		_, _ = s.db.Exec(`DELETE FROM sessions WHERE token=?`, token)
 		return "", "", false
 	}
-	return subject, examID, true
+	return subject, examSessionID, true
 }
 
 func (s *Service) DeleteSession(kind, token string) {

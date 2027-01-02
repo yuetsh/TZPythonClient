@@ -18,6 +18,8 @@ const studentLoginLeadTime = 30 * time.Minute
 var (
 	errLoginBoundOtherIP = errors.New("该考生已在其他机位登录，如需换机请联系监考老师")
 	errLoginIPOccupied   = errors.New("该机位已绑定其他考生，不能登录其他账号")
+	// ErrStudentSessionInvalid 表示登录令牌对应的场次名单或机位绑定已失效。
+	ErrStudentSessionInvalid = errors.New("当前场次或机位绑定已失效，请重新登录")
 )
 
 type StudentQuestion struct {
@@ -133,12 +135,36 @@ func (s *Service) StudentLoginWithUA(examNo, name, ip, ua string) (token, studen
 	}
 	s.clearFails(uKey)
 	s.clearFails(iKey)
-	token, err = s.CreateSession("student", examNo, "", 8*time.Hour)
+	token, err = s.CreateSession("student", examNo, sess.ID, 8*time.Hour)
 	if err != nil {
 		return "", "", err
 	}
 	s.logStudentLoginEvent(sess.ID, examNo, ip, ua, "ok", "登录成功")
 	return token, st.Name, nil
+}
+
+// ValidateStudentSession 校验学生会话仍对应登录场次内的有效机位绑定。
+// 读取接口允许查看已结束场次，写入接口仍由 studentWriteSession 限制只在 running/closing 生效。
+func (s *Service) ValidateStudentSession(examNo, sessionID, ip string) error {
+	examNo = strings.TrimSpace(examNo)
+	sessionID = strings.TrimSpace(sessionID)
+	ip = strings.TrimSpace(ip)
+	if examNo == "" || sessionID == "" || ip == "" {
+		return ErrStudentSessionInvalid
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var boundIP string
+	err := s.db.QueryRow(`SELECT b.ip FROM student_login_bindings b
+		JOIN exam_sessions es ON es.id=b.session_id
+		JOIN exam_session_students ss ON ss.session_id=b.session_id AND ss.exam_no=b.exam_no
+		JOIN students st ON st.exam_no=b.exam_no
+		WHERE b.session_id=? AND b.exam_no=? AND st.status='active' AND st.deleted_at=''`,
+		sessionID, examNo).Scan(&boundIP)
+	if err != nil || strings.TrimSpace(boundIP) != ip {
+		return ErrStudentSessionInvalid
+	}
+	return nil
 }
 
 // lookupLoginSessionID 尝试解析登录场次 ID，仅用于记审计日志。
@@ -271,6 +297,15 @@ func studentQuestions(p *model.Paper) []StudentQuestion {
 }
 
 func (s *Service) StudentGetExam(examNo string) (*StudentExam, error) {
+	return s.studentGetExam(examNo, "")
+}
+
+// StudentGetExamForSession 返回登录令牌所属场次的考试内容，不自动切换到下一场。
+func (s *Service) StudentGetExamForSession(examNo, sessionID string) (*StudentExam, error) {
+	return s.studentGetExam(examNo, sessionID)
+}
+
+func (s *Service) studentGetExam(examNo, sessionID string) (*StudentExam, error) {
 	st, _, err := s.getStudent(examNo)
 	if err != nil {
 		return nil, err
@@ -284,7 +319,10 @@ func (s *Service) StudentGetExam(examNo string) (*StudentExam, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sess, ex, state, rerr := s.resolveStudentExam(examNo, time.Now().UTC())
+	sess, ex, state, rerr := s.studentExamSession(examNo, sessionID, time.Now().UTC())
+	if errors.Is(rerr, ErrStudentSessionInvalid) {
+		return nil, rerr
+	}
 	if rerr != nil || sess == nil || ex == nil {
 		return res, nil
 	}
@@ -324,6 +362,32 @@ func (s *Service) StudentGetExam(examNo string) (*StudentExam, error) {
 		res.Status = "ready"
 	}
 	return res, nil
+}
+
+// studentExamSession 在指定场次（登录令牌所属场次）内解析答卷；sessionID 为空时保持旧的“当前场次”语义。
+func (s *Service) studentExamSession(examNo, sessionID string, now time.Time) (*Session, *Exam, string, error) {
+	if sessionID == "" {
+		return s.resolveStudentExam(examNo, now)
+	}
+	var valid int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM exam_session_students ss
+		JOIN students st ON st.exam_no=ss.exam_no
+		WHERE ss.session_id=? AND ss.exam_no=? AND st.status='active' AND st.deleted_at=''`,
+		sessionID, examNo).Scan(&valid); err != nil {
+		return nil, nil, "no_exam", err
+	}
+	if valid == 0 {
+		return nil, nil, "no_exam", ErrStudentSessionInvalid
+	}
+	sess, err := s.loadSession(sessionID, false)
+	if err != nil {
+		return nil, nil, "no_exam", ErrStudentSessionInvalid
+	}
+	exam, err := s.loadExam(sess.ExamID)
+	if err != nil {
+		return nil, nil, "no_exam", err
+	}
+	return sess, exam, sess.Status, nil
 }
 
 // StudentSaveDraft 保存草稿（整卷覆盖）。已提交后不允许再修改答案。
@@ -480,10 +544,22 @@ type StudentStatus struct {
 }
 
 func (s *Service) StudentStatus(examNo string) (*StudentStatus, error) {
+	return s.studentStatus(examNo, "")
+}
+
+// StudentStatusForSession 返回登录令牌所属场次的状态，不自动切换到下一场。
+func (s *Service) StudentStatusForSession(examNo, sessionID string) (*StudentStatus, error) {
+	return s.studentStatus(examNo, sessionID)
+}
+
+func (s *Service) studentStatus(examNo, sessionID string) (*StudentStatus, error) {
 	out := &StudentStatus{ExamStatus: "no_exam", ServerTime: nowStr()}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sess, ex, state, rerr := s.resolveStudentExam(examNo, time.Now().UTC())
+	sess, ex, state, rerr := s.studentExamSession(examNo, sessionID, time.Now().UTC())
+	if errors.Is(rerr, ErrStudentSessionInvalid) {
+		return nil, rerr
+	}
 	if rerr == nil && sess != nil && ex != nil {
 		out.SessionID = sess.ID
 		switch state {

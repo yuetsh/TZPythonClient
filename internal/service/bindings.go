@@ -168,6 +168,69 @@ func (s *Service) StartRoomBinding(school, roomName, roomID, remark, actor strin
 }
 
 
+// ReleaseRoomBinding 在退出登录或删除所有数据前，凭本机当前绑定凭据向数据中心解除机房绑定，
+// 并清空本机的绑定令牌/申请记录，避免数据中心残留已绑定状态。
+// 数据中心不可达时返回错误且保留本机凭据，便于后续重试或重新登录后继续使用。
+func (s *Service) ReleaseRoomBinding(actor string) error {
+	cfg := s.GetReportConfig()
+	var rec RoomBindingRecord
+	hasRec := s.getJSON(settingBinding, &rec)
+	payload := map[string]string{}
+	action := ""
+	if strings.TrimSpace(cfg.Token) != "" && strings.TrimSpace(cfg.RoomID) != "" {
+		payload["room_id"] = strings.TrimSpace(cfg.RoomID)
+		payload["token"] = strings.TrimSpace(cfg.Token)
+		action = cfg.RoomID
+	} else if hasRec && rec.LastStatus == "pending" && rec.ClaimID != "" {
+		payload["claim_id"] = rec.ClaimID
+		payload["poll_token"] = rec.PollToken
+		action = rec.School + "/" + rec.RoomName
+	} else {
+		return nil
+	}
+	if err := s.centerPostJSON("/api/rooms/unbind", payload, nil, 15*time.Second); err != nil {
+		// 中心侧已不存在该机房或凭据已失效时视为已解除；网络错误等保留本机凭据
+		var ce *centerCallError
+		if !errors.As(err, &ce) || (ce.Status != http.StatusNotFound && ce.Status != http.StatusUnauthorized && ce.Status != http.StatusBadRequest) {
+			return err
+		}
+	}
+	if strings.TrimSpace(cfg.Token) != "" || strings.TrimSpace(cfg.RoomID) != "" {
+		cfg.Token = ""
+		cfg.RoomID = ""
+		if err := s.setJSON(settingReport, cfg); err != nil {
+			return err
+		}
+	}
+	if hasRec {
+		_, _ = s.db.Exec(`DELETE FROM settings WHERE key=?`, settingBinding)
+	}
+	s.Audit(actor, "room_bind_release", action)
+	return nil
+}
+
+// ClearLocalRoomBinding 清空本机绑定令牌与申请记录（不调用数据中心），
+// 用于上报地址切换到另一个数据中心后清理原数据中心凭据。
+func (s *Service) ClearLocalRoomBinding(actor string) error {
+	cfg := s.GetReportConfig()
+	changed := false
+	if strings.TrimSpace(cfg.Token) != "" || strings.TrimSpace(cfg.RoomID) != "" {
+		cfg.Token = ""
+		cfg.RoomID = ""
+		if err := s.setJSON(settingReport, cfg); err != nil {
+			return err
+		}
+		changed = true
+	}
+	if _, err := s.db.Exec(`DELETE FROM settings WHERE key=?`, settingBinding); err != nil {
+		return err
+	}
+	if changed {
+		s.Audit(actor, "room_bind_clear", cfg.School+"/"+cfg.RoomName)
+	}
+	return nil
+}
+
 // syncGeneralSettingsFromBinding 在机房绑定生效后，把本机学校/机房同步为数据中心确认的绑定机房，
 // 避免在「数据中心上报」页更换机房后，本机设置（顶栏显示、班级/机房按学校过滤等）仍停留在旧机房。
 func (s *Service) syncGeneralSettingsFromBinding(school, roomName string) error {

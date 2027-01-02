@@ -93,6 +93,68 @@ func TestRoomBindingFlow(t *testing.T) {
 	}
 }
 
+func TestReleaseRoomBinding(t *testing.T) {
+	fail := false
+	var got map[string]string
+	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/rooms/unbind" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		if fail {
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 50000, "message": "boom"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "message": "ok"})
+	}))
+	defer center.Close()
+
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.Migrate(db, tzpython.MigrationsFS); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(db, dir, "test", nil)
+	if err := svc.SaveReportConfig(ReportConfig{
+		URL: center.URL + "/api/report", Token: "tok-1", RoomID: "room-1", School: "测试学校", RoomName: "1号机房",
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.setJSON(settingBinding, RoomBindingRecord{
+		ClaimID: "c1", PollToken: "p1", School: "测试学校", RoomName: "1号机房", LastStatus: "approved",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 数据中心不可达时失败并保留本机凭据
+	fail = true
+	if err := svc.ReleaseRoomBinding("admin"); err == nil {
+		t.Fatalf("expected release error")
+	}
+	if cfg := svc.GetReportConfig(); cfg.Token != "tok-1" || cfg.RoomID != "room-1" {
+		t.Fatalf("local binding should be kept on failure: %+v", cfg)
+	}
+	fail = false
+	if err := svc.ReleaseRoomBinding("admin"); err != nil {
+		t.Fatal(err)
+	}
+	if got["room_id"] != "room-1" || got["token"] != "tok-1" {
+		t.Fatalf("unbind payload unexpected: %v", got)
+	}
+	cfg := svc.GetReportConfig()
+	if cfg.Token != "" || cfg.RoomID != "" || cfg.School != "测试学校" || cfg.RoomName != "1号机房" {
+		t.Fatalf("local binding should be cleared: %+v", cfg)
+	}
+	if st, err := svc.RoomBindingStatus("admin"); err != nil || st.Status != "unbound" {
+		t.Fatalf("binding state after release = %+v err=%v", st, err)
+	}
+}
+
 func TestRoomBindingRebindSendsPrevious(t *testing.T) {
 	var got map[string]string
 	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

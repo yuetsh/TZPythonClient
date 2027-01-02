@@ -222,6 +222,12 @@ async function saveReportUrl() {
     })
     reportUrl.value = c.url || defaultReportURL
     reportMsg.value = '上报地址已保存'
+    // 切换到其他数据中心时原绑定已解除，刷新绑定状态与顶栏徽标
+    try {
+      await refreshBinding()
+    } catch {
+      /* ignore */
+    }
   } catch (e: any) {
     fb.error(e.message || '保存失败')
   } finally {

@@ -121,7 +121,7 @@ func (s *Service) StartRoomBinding(school, roomName, roomID, actor string) (Room
 		return RoomBindingState{}, errors.New("请选择学校和机房")
 	}
 	if cfg := s.GetReportConfig(); strings.TrimSpace(cfg.Token) != "" || strings.TrimSpace(cfg.RoomID) != "" {
-		return RoomBindingState{}, errors.New("本机已完成机房绑定，不能重新绑定；如绑定错误请在系统设置中删除所有数据后重新开始")
+		return RoomBindingState{}, errors.New("本机已完成机房绑定，不能重新绑定；如需重新绑定，请退出登录")
 	}
 	clientName, _ := os.Hostname()
 	payload := map[string]string{

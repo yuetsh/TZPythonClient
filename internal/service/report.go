@@ -162,6 +162,12 @@ func (s *Service) reportRoomID(cfg ReportConfig) string {
 
 var pushMu sync.Mutex
 
+const (
+	// 数据中心单批最多 5000 条、请求体最多 32 MB；留出余量后按此拆分。
+	defaultReportBatchRecords = 5000
+	defaultReportBatchBytes   = 30 << 20
+)
+
 // buildReportRecords 生成某场考试（可选指定考试场次）的提交记录。
 // onlyUnsynced=true 时只取指定场次中未上报且符合上报时机的记录（用于推送）；false 取全部已提交记录（用于导出）。
 func (s *Service) buildReportRecords(examID, sessionID string, cfg ReportConfig, onlyUnsynced bool) ([]ReportRecord, []int64, error) {
@@ -306,6 +312,76 @@ func verifyReceipt(body []byte, batch ReportBatch) error {
 	return nil
 }
 
+type reportChunk struct {
+	records []ReportRecord
+	ids     []int64
+}
+
+// splitReportBatch 按条数和序列化后的请求体大小拆分批次；返回每批的记录和对应提交 ID。
+func splitReportBatch(batch ReportBatch, ids []int64, maxRecords, maxBytes int) ([]reportChunk, error) {
+	if len(batch.Records) != len(ids) {
+		return nil, errors.New("上报记录与提交 ID 数量不一致")
+	}
+	if len(batch.Records) == 0 {
+		return nil, nil
+	}
+	if maxRecords <= 0 {
+		maxRecords = defaultReportBatchRecords
+	}
+	if maxBytes <= 0 {
+		maxBytes = defaultReportBatchBytes
+	}
+	base := batch
+	base.Records = []ReportRecord{}
+	baseJSON, err := json.Marshal(base)
+	if err != nil {
+		return nil, err
+	}
+	overhead := len(baseJSON)
+	if overhead > maxBytes {
+		return nil, fmt.Errorf("上报批次元数据超过单批大小上限（%d 字节）", overhead)
+	}
+
+	var chunks []reportChunk
+	var records []ReportRecord
+	var chunkIDs []int64
+	bytesUsed := overhead
+	flush := func() {
+		if len(records) == 0 {
+			return
+		}
+		chunks = append(chunks, reportChunk{records: records, ids: chunkIDs})
+		records = nil
+		chunkIDs = nil
+		bytesUsed = overhead
+	}
+	for i, rec := range batch.Records {
+		recJSON, err := json.Marshal(rec)
+		if err != nil {
+			return nil, err
+		}
+		add := len(recJSON)
+		if len(records) > 0 {
+			add++ // 逗号
+		}
+		if len(records) >= maxRecords || bytesUsed+add > maxBytes {
+			if len(records) == 0 {
+				return nil, fmt.Errorf("第 %d 条上报记录超过单批大小上限", i+1)
+			}
+			flush()
+			add = len(recJSON)
+			if overhead+add > maxBytes {
+				return nil, fmt.Errorf("第 %d 条上报记录超过单批大小上限", i+1)
+			}
+		}
+		records = append(records, rec)
+		chunkIDs = append(chunkIDs, ids[i])
+		bytesUsed += add
+	}
+	flush()
+	return chunks, nil
+}
+
 // PushNow 把符合条件且未上报的提交推送到外部中心。返回推送条数。
 func (s *Service) PushNow() (int, error) {
 	if !pushMu.TryLock() {
@@ -358,66 +434,83 @@ func (s *Service) PushNow() (int, error) {
 		if len(ids) == 0 {
 			break
 		}
-		records := batch.Records
-		body, err := json.Marshal(batch)
+		chunks, err := splitReportBatch(batch, ids, s.reportBatchMaxRecords, s.reportBatchMaxBytes)
 		if err != nil {
 			return total, err
 		}
-		req, err := http.NewRequest(http.MethodPost, cfg.URL, bytes.NewReader(body))
-		if err != nil {
-			return total, err
-		}
-		req.Header.Set("Content-Type", "application/json")
-		if cfg.Token != "" {
-			req.Header.Set("Authorization", "Bearer "+cfg.Token)
-			mac := hmac.New(sha256.New, []byte(cfg.Token))
-			mac.Write(body)
-			req.Header.Set("X-Signature", hex.EncodeToString(mac.Sum(nil)))
-		}
-		req.Header.Set("X-Room-Id", batch.RoomID)
-
-		client := &http.Client{Timeout: 30 * time.Second}
-		var failMsg string
-		resp, derr := client.Do(req)
-		if derr != nil {
-			failMsg = derr.Error()
-		} else {
-			respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-			resp.Body.Close()
-			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-				failMsg = fmt.Sprintf("中心返回 %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
-			} else if err := verifyReceipt(respBody, batch); err != nil {
-				failMsg = err.Error()
-			}
-		}
-		now := nowStr()
-		if failMsg != "" {
-			if len(failMsg) > 500 {
-				failMsg = failMsg[:500]
-			}
-			for i, id := range ids {
-				_, _ = s.db.Exec(`UPDATE submissions SET sync_error=? WHERE id=? AND revision=? AND score_version=? AND client_uuid=?`,
-					failMsg, id, records[i].Revision, records[i].ScoreVersion, records[i].ClientUUID)
-			}
-			_, _ = s.db.Exec(`INSERT INTO report_logs(kind, payload_id, count, status, error, created_at) VALUES('submissions',?,?,'failed',?,?)`,
-				batch.BatchID, len(ids), failMsg, now)
-			return total, errors.New("上报失败：" + failMsg)
-		}
-		for i, id := range ids {
-			res, err := s.db.Exec(`UPDATE submissions SET synced=1, synced_version=score_version, sync_error='' WHERE id=? AND revision=? AND score_version=? AND client_uuid=?`,
-				id, records[i].Revision, records[i].ScoreVersion, records[i].ClientUUID)
+		for _, chunk := range chunks {
+			chunkBatch := batch
+			chunkBatch.BatchID = auth.NewUUID()
+			chunkBatch.Records = chunk.records
+			pushed, err := s.pushReportBatch(chunkBatch, chunk.ids, cfg)
 			if err != nil {
 				return total, err
 			}
-			if n, err := res.RowsAffected(); err != nil || n == 0 {
-				return total, errors.New("上报期间成绩已更新，请在判分完成后重新上报")
-			}
+			total += pushed
 		}
-		_, _ = s.db.Exec(`INSERT INTO report_logs(kind, payload_id, count, status, error, created_at) VALUES('submissions',?,?,'ok','',?)`,
-			batch.BatchID, len(ids), now)
-		total += len(ids)
 	}
 	return total, nil
+}
+
+func (s *Service) pushReportBatch(batch ReportBatch, ids []int64, cfg ReportConfig) (int, error) {
+	records := batch.Records
+	body, err := json.Marshal(batch)
+	if err != nil {
+		return 0, err
+	}
+	req, err := http.NewRequest(http.MethodPost, cfg.URL, bytes.NewReader(body))
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if cfg.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+cfg.Token)
+		mac := hmac.New(sha256.New, []byte(cfg.Token))
+		mac.Write(body)
+		req.Header.Set("X-Signature", hex.EncodeToString(mac.Sum(nil)))
+	}
+	req.Header.Set("X-Room-Id", batch.RoomID)
+
+	client := &http.Client{Timeout: 30 * time.Second}
+	var failMsg string
+	resp, derr := client.Do(req)
+	if derr != nil {
+		failMsg = derr.Error()
+	} else {
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			failMsg = fmt.Sprintf("中心返回 %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+		} else if err := verifyReceipt(respBody, batch); err != nil {
+			failMsg = err.Error()
+		}
+	}
+	now := nowStr()
+	if failMsg != "" {
+		if len(failMsg) > 500 {
+			failMsg = failMsg[:500]
+		}
+		for i, id := range ids {
+			_, _ = s.db.Exec(`UPDATE submissions SET sync_error=? WHERE id=? AND revision=? AND score_version=? AND client_uuid=?`,
+				failMsg, id, records[i].Revision, records[i].ScoreVersion, records[i].ClientUUID)
+		}
+		_, _ = s.db.Exec(`INSERT INTO report_logs(kind, payload_id, count, status, error, created_at) VALUES('submissions',?,?,'failed',?,?)`,
+			batch.BatchID, len(ids), failMsg, now)
+		return 0, errors.New("上报失败：" + failMsg)
+	}
+	for i, id := range ids {
+		res, err := s.db.Exec(`UPDATE submissions SET synced=1, synced_version=score_version, sync_error='' WHERE id=? AND revision=? AND score_version=? AND client_uuid=?`,
+			id, records[i].Revision, records[i].ScoreVersion, records[i].ClientUUID)
+		if err != nil {
+			return 0, err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return 0, errors.New("上报期间成绩已更新，请在判分完成后重新上报")
+		}
+	}
+	_, _ = s.db.Exec(`INSERT INTO report_logs(kind, payload_id, count, status, error, created_at) VALUES('submissions',?,?,'ok','',?)`,
+		batch.BatchID, len(ids), now)
+	return len(ids), nil
 }
 
 // DefaultReportURL 是数据中心默认上报地址。

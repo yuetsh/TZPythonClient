@@ -58,6 +58,9 @@ type Service struct {
 	runClaims  map[string]bool
 	runBackoff map[string]time.Time
 
+	reportBatchMaxRecords int
+	reportBatchMaxBytes   int
+
 	pyMu    sync.RWMutex
 	pyReady chan struct{} // Start 中创建，初始化结束（含失败）时关闭
 	pyPath  string
@@ -69,15 +72,17 @@ func New(db *sql.DB, dataDir, version string, logf func(string, ...any)) *Servic
 		logf = log.Printf
 	}
 	return &Service{
-		db:         db,
-		dataDir:    dataDir,
-		version:    version,
-		logf:       logf,
-		runWake:    make(chan struct{}, gradingWorkerCount),
-		runSem:     make(chan struct{}, 8),
-		stopCh:     make(chan struct{}),
-		runClaims:  map[string]bool{},
-		runBackoff: map[string]time.Time{},
+		db:                    db,
+		dataDir:               dataDir,
+		version:               version,
+		logf:                  logf,
+		runWake:               make(chan struct{}, gradingWorkerCount),
+		runSem:                make(chan struct{}, 8),
+		stopCh:                make(chan struct{}),
+		runClaims:             map[string]bool{},
+		runBackoff:            map[string]time.Time{},
+		reportBatchMaxRecords: defaultReportBatchRecords,
+		reportBatchMaxBytes:   defaultReportBatchBytes,
 	}
 }
 

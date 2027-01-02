@@ -72,6 +72,8 @@
 
 ## 3. 管理端接口
 
+当前管理台不再提供本地新建试卷、本地名单文件导入、班级/机房写接口和图片上传接口；学生、教师名单与试卷均从数据中心拉取后确认导入。本机仍提供学生编辑/软删除、班级只读列表和本机设置只读查询。
+
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/admin/setup` | 公开：`{needs_setup, local}` |
@@ -86,26 +88,19 @@
 | DELETE | `/api/admin/admins/{username}` | 删除教师账号（不能删除自己或最后一个管理员，删除后其会话失效） |
 | POST | `/api/admin/admins/reset-password` | `{username, password?}` 重置其他教师账号密码（留空自动生成 `TA`+4 位数字，密码校验不区分大小写），返回 `{username, password}`，其原有会话失效 |
 | GET | `/api/admin/info` | 服务概览（地址、统计、当前考试）。Python 预热时 `python_initializing=true`，成功后 `python_ok=true`，失败原因见 `python_error` |
-| GET/POST | `/api/admin/settings` | `{school, room_id, room_name?, python_path}`；`room_id` 为空且填了 `room_name` 时按名称查找或自动创建机房；机房绑定后不可修改学校与机房（返回 400） |
+| GET | `/api/admin/settings` | 只读本机设置 `{school, room_id, python_path}` |
 | POST | `/api/admin/settings/backup` | `{"path"}` |
 | GET | `/api/admin/machine/options` | 本机学校机房选项（来自学生名单与机房字典）及当前设置：`{schools, rooms:[{school, room_name}], school, room_id, room_name}`；机房所属学校优先取本机设置，否则按机房学生最多的学校推断 |
 | POST | `/api/admin/clear-data` | `{"confirm":"DELETE_ALL"}` 删除本机全部数据（班级/机房/学生/试卷/场次及名单/提交/成绩/运行记录/上报日志/审计日志/上传图片及其磁盘文件/数据库备份文件/全部会话与登录失败记录/管理员账号与密码/全部设置包括本机学校机房、上报配置与绑定、Python 路径），并清除管理员登录 Cookie，恢复到首次使用前的全新状态（需重新初始化管理员）；确认文本不符则返回 400 |
 | POST | `/api/admin/clear-students` | `{"confirm":"CLEAR_STUDENTS"}` 清空学生名单（学生/班级/除本机当前机房外的其他机房/全部场次考生名单/学生会话及学生会话登录失败记录），保留本机机房、试卷、场次、提交成绩、上传图片、上报日志、管理员账号与本机/上报设置；确认文本不符则返回 400 |
-| GET/POST | `/api/admin/classes` | 列表 / `{"name"}` 新增 |
-| PUT/DELETE | `/api/admin/classes/{id}` | `{"name"}` 重命名 / 删除（有学生引用时拒绝） |
-| GET/POST | `/api/admin/rooms` | 列表 / `{"name","note"}` 新增 |
-| PUT/DELETE | `/api/admin/rooms/{id}` | `{"name","note"}` 重命名 / 删除（有学生引用时拒绝） |
+| GET | `/api/admin/classes` | 班级列表（只读） |
 | GET | `/api/admin/students?q=&class_id=&room_id=[&deleted=1]` | 名单列表（默认不含已删除学生；`deleted=1` 返回已删除学生） |
 | POST | `/api/admin/students` | `{exam_no, school, name, class_id, room_id, status}`（更改姓名、学校、禁用或删除账号会注销该学生的会话） |
 | DELETE | `/api/admin/students/{examNo}` | 删除学生（软删除：不再显示且不能登录，注销其会话，保留场次名单与历史数据，可恢复） |
 | POST | `/api/admin/students/{examNo}/restore` | 恢复已删除学生 |
-| GET | `/api/admin/students/center?kind=student\|teacher` | 从数据中心拉取本校名单库列表（`GET {中心}/api/rosters?kind=...[&school=<本机学校>]`，需已绑定机房并携带机房令牌），返回 `[{id, school, kind, title, filename, size, updated_at, created_at}]` |
-| POST | `/api/admin/students/import-center` | `{"id", "kind"?, "replace"?}`：从数据中心下载该名单（`GET {中心}/api/rosters/{id}/download`，`.csv` / `.json` / `.xlsx`）并走本机名单导入流程（`kind=teacher` 时未填班级归入「教师」；非本机学校的行跳过），返回 `{imported, errors, filename}` |
 | GET | `/api/admin/students/center/candidates` | 从数据中心拉取本校学生/教师名单并解析为结构化候选：`{classes:[{name, student_count}], students:[{exam_no, school, name, class_name}], teachers:[{exam_no, school, name}]}`（需已绑定机房；教师名单未填准考证号时按学校+姓名生成 `TA`+4 位稳定考号） |
 | POST | `/api/admin/students/center/confirm` | `{"students":[...], "teachers":[...], "replace"?}`：把勾选的学生与任课老师导入为本机房本场考试考生（学生保留班级、任课老师归入「教师」班级，统一归入本机设置的机房；未填准考证号的教师按学校+姓名生成稳定考号 `TA`+4 位数字），返回 `{imported, errors}` |
-| POST | `/api/admin/uploads` | multipart：`file`（png/jpg/gif/webp，≤5 MB）→ `{"url":"/files/<32hex>.<ext>"}` |
 | GET | `/api/admin/exams` | 考试/试卷列表 |
-| POST | `/api/admin/exams` | 新建/保存试卷 `{id?, title, duration_min, room_id, paper}` |
 | GET | `/api/admin/exams/center` | 从数据中心拉取试卷库列表（`GET {中心}/api/papers`，中心地址由上报配置的 URL 推导），返回 `[{id, title, filename, size, updated_at, created_at}]`；中心不支持或不可达返回 400 |
 | POST | `/api/admin/exams/import-center` | `{"id"}`：从数据中心下载该试卷（`GET {中心}/api/papers/{id}/download`，`.json` 或 `.zip`）并走本机导入流程，返回新建的试卷；找不到（404）或下载/导入失败返回 400 |
 | GET/DELETE | `/api/admin/exams/{id}` | 详情 / 删除（已有提交时拒绝） |

@@ -41,7 +41,7 @@
 2. 同一准考证号只允许一处在线：再次登录踢掉前一个会话，被踢请求返回 401/40101。
 3. 每人每场只有一条提交记录、只能提交一次：提交前二次确认；提交后答案锁定。
 4. 考试通过「场次」组织：一份试卷可按机房/时间/名单安排多场；同机房或同一考生时间不可重叠。
-5. 试卷可来自本地新建或数据中心拉取：中心来源试卷在教师机只读、无答案，机房绑定后考后凭机房令牌从数据中心取回答案再判分。
+5. 试卷从数据中心拉取：中心来源试卷在教师机只读、无答案，机房绑定后考后凭机房令牌从数据中心取回答案再判分。
 6. 程序题使用 OJ 测试用例自动判分。
 7. 上报为**手动触发**（管理台「数据中心上报 → 立即上报」），不再有后台定时自动上报。
 
@@ -283,12 +283,10 @@ PRAGMA busy_timeout=5000;
   - 班级/机房按名称匹配，不存在自动创建；`kind=teacher` 未填班级归入「教师」班级
   - `replace=1`：先把现有学生标记软删除再导入（旧学生可恢复，不删场次名单）；同考号 upsert
 - **从数据中心拉取**：
-  - `GET /api/admin/students/center?kind=student|teacher` 列出中心名单（须已绑定机房并携带机房令牌）
-  - 推荐流程：`GET /api/admin/students/center/candidates` 获取学生/教师候选 → 前端按班级多选、取消请假学生、勾选任课老师并预览 → `POST /api/admin/students/center/confirm` 导入为本机房考生：
+  - 流程：`GET /api/admin/students/center/candidates` 获取学生/教师候选 → 前端按班级多选、取消请假学生、勾选任课老师并预览 → `POST /api/admin/students/center/confirm` 导入为本机房考生：
     - 学生保留班级，空班级归一为「未分班」，统一归入本机机房
     - 任课老师归入「教师」班级；教师名单未填准考证号时按 `sha1(school+"\x00"+name)` 生成稳定考号 `TA+4位数字`（与数据中心规则一致，拉取候选时即返回该考号）
     - 名单去重，至少选一人
-  - 也可走 `import-center` 按名单文件整份导入（非本校行跳过）
 
 ### 6.4 试卷模型、校验与导入
 
@@ -314,7 +312,7 @@ PRAGMA busy_timeout=5000;
   - `GET /api/admin/exams/center` 列出中心已发布且 `public=1` 的试卷
   - `POST /api/admin/exams/import-center` 下载 `.json/.zip` 并走导入流程，标记 `source=center`、`center_paper_id`、`answers_ready=0`
   - 列表、下载和取答案都要求有效机房令牌。
-- **只读**：本地保存/编辑接口对 `source=center` 试卷返回“数据中心拉取的试卷不能修改”；不能用不同来源覆盖
+- **只读**：教师机不再提供本地试卷保存/编辑接口；中心来源试卷只读，重复拉取复用已有记录
 - **去重**：同一中心试卷重复拉取直接复用本机记录，不覆盖已有场次和成绩。
 - **取回答案**：
   - 接口 `POST /api/admin/exams/{id}/fetch-answers`；自动触发：场次结束时若试卷为 `source=center`、`answers_ready=0` 且所有场次已结束，后台尝试调用一次
@@ -431,9 +429,9 @@ PRAGMA busy_timeout=5000;
   - 保留本机机房（顶部学校/机房设置不丢）、试卷、场次、提交成绩、上传图片、上报日志、管理员与本机/上报配置
 - **数据库备份** `POST /api/admin/settings/backup`：`VACUUM INTO` 到指定路径
 
-### 6.11 图片上传
+### 6.11 图片
 
-- 图片上传 `POST /api/admin/uploads`：png/jpg/gif/webp ≤5 MB，返回 `/files/<32hex>.<ext>`；`/files/*` 只按 `uploads` 表记录查找返回，防路径穿越
+- 题干图片仅随数据中心试卷导入写入 `uploads/`；本地不再提供图片上传接口。`/files/*` 只按 `uploads` 表记录查找返回，防路径穿越
 
 ---
 
@@ -457,8 +455,8 @@ PRAGMA busy_timeout=5000;
 - 管理端 `/api/admin/*`：
   - 认证：`setup`、`recover`、`login`、`logout`、`me`、`password`、`admins*`
   - 基础：`info`、`settings`、`settings/backup`、`machine/options`、`clear-data`、`clear-students`
-  - 名单：`classes*`、`rooms*`、`students*`、`students/center*`
-  - 试卷与场次：`exams*`、`exams/center`、`exams/import-center`、`exams/{id}/fetch-answers`、`exams/{id}/submitted-exam-nos`、`sessions*`
+  - 名单：`classes`（只读列表）、`students*`、`students/center/candidates`、`students/center/confirm`
+  - 试卷与场次：`exams`（列表/详情/删除）、`exams/center`、`exams/import-center`、`exams/{id}/fetch-answers`、`exams/{id}/submitted-exam-nos`、`sessions*`
   - 成绩与导出使用 `submissions*`、`submissions/{id}/retry`、`export/submissions.csv|json`
   - 上报与数据：`report/config`、`report/binding`、`report/push`、`report/logs`、`report/directory`
 - 静态资源：`/` 学生端、`/admin` 管理台、`/files/*` 题干图片

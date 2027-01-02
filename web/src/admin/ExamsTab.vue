@@ -119,15 +119,14 @@
 
       <div class="table-wrap">
         <table>
-          <thead><tr><th style="width: 56px">序号</th><th>标题</th><th>文件名</th><th>大小</th><th>更新时间</th><th style="width: 100px">操作</th></tr></thead>
+          <thead><tr><th style="width: 56px">序号</th><th>标题</th><th>大小</th><th>更新时间</th><th style="width: 110px">操作</th></tr></thead>
           <tbody>
             <tr v-for="(p, idx) in centerModal.papers" :key="p.id">
               <td class="muted">{{ idx + 1 }}</td>
-              <td><strong>{{ p.title }}</strong>
+              <td class="wrap-cell"><strong>{{ p.title }}</strong>
                 <div class="muted">{{ p.answers_released ? '答案已发布' : '答案未发布' }}</div>
                 <div v-if="p.full_credit_count || p.void_count" class="muted">全员给分 {{ p.full_credit_count || 0 }} 题 · 作废 {{ p.void_count || 0 }} 题</div>
               </td>
-              <td class="muted break">{{ p.filename }}</td>
               <td class="muted" style="white-space: nowrap">{{ fmtSize(p.size) }}</td>
               <td class="muted" style="font-size: 12px; white-space: nowrap">{{ fmtDateTime(p.updated_at) }}</td>
               <td style="white-space: nowrap">
@@ -144,9 +143,9 @@
                 <n-button v-else size="small" type="primary" :loading="centerModal.pullingId === p.id" :disabled="!!centerModal.pullingId" @click="pullCenterPaper(p)">拉取</n-button>
               </td>
             </tr>
-            <tr v-if="centerModal.loading"><td colspan="6" class="empty">正在拉取数据中心试卷列表…</td></tr>
-            <tr v-else-if="centerModal.netState === 'failed'"><td colspan="6" class="empty">连接数据中心失败，可点击“刷新”重试</td></tr>
-            <tr v-else-if="centerModal.papers.length === 0"><td colspan="6" class="empty">数据中心试卷库暂无试卷</td></tr>
+            <tr v-if="centerModal.loading"><td colspan="5" class="empty">正在拉取数据中心试卷列表…</td></tr>
+            <tr v-else-if="centerModal.netState === 'failed'"><td colspan="5" class="empty">连接数据中心失败，可点击“刷新”重试</td></tr>
+            <tr v-else-if="centerModal.papers.length === 0"><td colspan="5" class="empty">数据中心试卷库暂无试卷</td></tr>
           </tbody>
         </table>
       </div>

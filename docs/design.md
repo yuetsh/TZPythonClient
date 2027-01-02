@@ -408,7 +408,7 @@ PRAGMA busy_timeout=5000;
 - 配置 `report_config`：`{url, token, mode, room_id, school, room_name}`；`mode` 固定 `after_grading`（保留兼容旧配置）
 - 管理台「数据中心上报」页可配置：
   - 上报地址（默认 `https://tzpython.xuyue.cc/api/report`，本地调试可改为 `http://127.0.0.1:9000/api/report`）
-  - 机房绑定：教师机在「数据中心上报」页（或首次/修改本机学校机房时自动）向中心提交绑定申请；机房未被其他教师机绑定时中心自动通过，已绑定其他教师机（冲突）时需中心管理员在「学校与机房」裁决；通过后教师机自动取得机房令牌并写入 `report_config`（token、room_id、school、room_name），同时把本机学校/机房设置（`school`、`room_id`）同步为绑定的学校/机房，无需人工填写或分发上报码
+  - 机房绑定：教师机在「数据中心上报」页（或首次/修改本机学校机房时自动）向中心提交绑定申请；机房未被其他教师机绑定时中心自动通过，已绑定其他教师机（冲突）时需中心管理员在「学校与机房」裁决；通过后教师机自动取得机房令牌并写入 `report_config`（token、room_id、school、room_name），同时把本机学校/机房设置（`school`、`room_id`）同步为绑定的学校/机房；换绑时请求携带旧绑定凭据（旧机房令牌或旧待裁决申请凭据），新绑定生效后数据中心自动释放旧机房绑定，无需人工填写或分发上报码
   - 绑定接口：`POST /api/rooms/bind`（公开，提交申请，可带申请人/备注 `remark` 供中心管理员确认，返回 claim_id/poll_token；请求带 `User-Agent: tzpythonclient/<版本> (<系统>)`）与 `POST /api/rooms/bind/status`（轮询状态，确认后返回机房令牌）；中心管理端提供待确认列表、通过、拒绝、解除绑定（轮换令牌使原教师机失效）
   - 学校名称、机房名称、机房 ID 由绑定结果自动写入；URL 若填写须为 http/https 完整地址
 - 鉴权（必须使用机房令牌）：

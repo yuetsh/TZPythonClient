@@ -75,7 +75,7 @@
           <n-input v-model:value="pickRemark" maxlength="100" placeholder="选填，如：张老师（便于数据中心管理员确认）" />
         </div>
       </div>
-      <div class="form-hint">机房未被其他教师机绑定时，提交即自动完成绑定；若该机房已绑定其他教师机（冲突），需数据中心管理员在「学校与机房」中裁决。绑定生效后本机学校/机房会自动更新为所选机房。</div>
+      <div class="form-hint">机房未被其他教师机绑定时，提交即自动完成绑定，并自动释放本机原机房绑定；若目标机房已绑定其他教师机（冲突），需数据中心管理员在「学校与机房」中裁决。绑定生效后本机学校/机房会自动更新为所选机房。</div>
       <template #footer>
         <div style="display: flex; justify-content: flex-end; gap: 10px">
           <n-button :disabled="bindSubmitting" @click="showBind = false">取消</n-button>

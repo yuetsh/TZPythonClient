@@ -93,6 +93,54 @@ func TestRoomBindingFlow(t *testing.T) {
 	}
 }
 
+func TestRoomBindingRebindSendsPrevious(t *testing.T) {
+	var got map[string]string
+	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/rooms/bind":
+			_ = json.NewDecoder(r.Body).Decode(&got)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0, "message": "ok",
+				"data": map[string]any{"claim_id": "claim-3", "poll_token": "poll-3", "status": "approved"},
+			})
+		case "/api/rooms/bind/status":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0, "message": "ok",
+				"data": map[string]any{"status": "approved", "school": "测试学校", "room_name": "2号机房", "room_id": "room-2", "token": "token-2"},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer center.Close()
+
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.Migrate(db, tzpython.MigrationsFS); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(db, dir, "test", nil)
+	if err := svc.SaveReportConfig(ReportConfig{
+		URL: center.URL + "/api/report", Token: "token-1", RoomID: "room-1", School: "测试学校", RoomName: "1号机房",
+	}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	st, err := svc.StartRoomBinding("测试学校", "2号机房", "room-2", "", "admin")
+	if err != nil || st.Status != "approved" {
+		t.Fatalf("rebind = %+v err=%v", st, err)
+	}
+	if got["previous_room_id"] != "room-1" || got["previous_token"] != "token-1" {
+		t.Fatalf("rebind should carry previous binding: %v", got)
+	}
+	if cfg := svc.GetReportConfig(); cfg.Token != "token-2" || cfg.RoomID != "room-2" {
+		t.Fatalf("report config after rebind = %+v", cfg)
+	}
+}
+
 func TestRoomBindingAutoApproved(t *testing.T) {
 	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

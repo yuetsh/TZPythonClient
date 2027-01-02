@@ -130,10 +130,21 @@ func (s *Service) StartRoomBinding(school, roomName, roomID, remark, actor strin
 		return RoomBindingState{}, errors.New("请选择学校和机房")
 	}
 	clientName, _ := os.Hostname()
-	var ticket centerBindTicket
-	if err := s.centerPostJSON("/api/rooms/bind", map[string]string{
+	payload := map[string]string{
 		"school": school, "room_name": roomName, "room_id": roomID, "client_name": clientName, "remark": remark,
-	}, &ticket, 15*time.Second); err != nil {
+	}
+	// 换绑时带上本机旧绑定凭据：新绑定生效后数据中心据此自动释放旧机房绑定
+	if cfg := s.GetReportConfig(); strings.TrimSpace(cfg.Token) != "" && strings.TrimSpace(cfg.RoomID) != "" {
+		payload["previous_room_id"] = strings.TrimSpace(cfg.RoomID)
+		payload["previous_token"] = strings.TrimSpace(cfg.Token)
+	}
+	var prevRec RoomBindingRecord
+	if s.getJSON(settingBinding, &prevRec) && prevRec.LastStatus == "pending" && prevRec.ClaimID != "" {
+		payload["previous_claim_id"] = prevRec.ClaimID
+		payload["previous_poll_token"] = prevRec.PollToken
+	}
+	var ticket centerBindTicket
+	if err := s.centerPostJSON("/api/rooms/bind", payload, &ticket, 15*time.Second); err != nil {
 		return RoomBindingState{}, err
 	}
 	rec := RoomBindingRecord{

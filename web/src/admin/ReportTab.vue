@@ -16,7 +16,6 @@
           <span class="badge" :class="bindBadgeClass">{{ bindBadgeText }}</span>
           <span v-if="bindState" class="bind-room">
             {{ bindState.school || '—' }} / {{ bindState.room_name || '—' }}
-            <span v-if="bindState.room_id" class="mono muted" style="font-size: 11px">{{ bindState.room_id }}</span>
           </span>
           <n-button size="small" :loading="bindLoading" @click="openBindModal">
             {{ bindButtonText }}

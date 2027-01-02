@@ -159,7 +159,7 @@
         </header>
         <div class="a-content">
           <router-view v-slot="{ Component }">
-            <component :is="Component" :key="viewKey" :initial-exam-id="gradingExamId" @navigate="switchTab" @goto-grading="gotoGrading" :me="me" @password-changed="fetchMe" @machine-changed="loadMachine" />
+            <component :is="Component" :key="viewKey" :initial-exam-id="gradingExamId" @navigate="switchTab" @goto-grading="gotoGrading" :me="me" @password-changed="fetchMe" />
           </router-view>
         </div>
       </div>

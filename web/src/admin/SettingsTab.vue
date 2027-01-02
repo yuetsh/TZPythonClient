@@ -32,24 +32,6 @@
     </div>
 
     <div class="panel">
-      <h3>数据迁移（换机继续判分）</h3>
-      <n-alert type="info" :bordered="false" style="margin-bottom: 12px">
-        在本机导出全部数据，到另一台电脑安装程序并完成首次设置后导入数据包。自动判分完成后，可在“数据中心上报”中上报成绩。
-        <br />数据包包含全部学生、班级、机房、试卷、场次、提交与成绩、题干图片，以及本机学校机房、机房绑定与上报配置，请妥善保管。
-      </n-alert>
-      <div class="row">
-        <n-button type="primary" :loading="exportBusy" :disabled="transferBusy" @click="exportData">
-          {{ exportBusy ? '正在打包导出…' : '导出全部数据' }}
-        </n-button>
-        <n-button type="error" secondary :disabled="transferBusy" @click="triggerImport">导入数据</n-button>
-        <input ref="transferInput" type="file" accept=".zip,application/zip" style="display: none" @change="onTransferFile" />
-      </div>
-      <div class="form-hint" style="margin-top: 10px">
-        导入会覆盖本机现有的学生、试卷、提交与成绩、图片及上报配置（管理员账号保留），请谨慎操作。
-      </div>
-    </div>
-
-    <div class="panel">
       <h3>修改管理员密码</h3>
       <div class="form-row">
         <label>原密码</label>
@@ -131,26 +113,6 @@
       </template>
     </n-modal>
 
-    <n-modal v-model:show="showImport" preset="card" title="导入数据（覆盖本机）" style="max-width: 520px; width: calc(100% - 32px)">
-      <n-alert type="warning" :bordered="false" style="margin-bottom: 12px">
-        导入将覆盖本机现有的学生、班级、机房、试卷、场次、提交与成绩、题干图片，以及上报配置和本机学校机房设置，且<strong>不可撤销</strong>。管理员账号保持不变。
-      </n-alert>
-      <div class="form-hint" style="margin-bottom: 8px">
-        数据包：<strong>{{ importFile?.name }}</strong>
-        <template v-if="importFile">（{{ (importFile.size / 1024 / 1024).toFixed(2) }} MB）</template>
-      </div>
-      <div class="form-hint" style="margin-bottom: 8px">请输入「导入数据」以确认：</div>
-      <n-input v-model:value="importConfirm" placeholder="导入数据" autocomplete="off" />
-      <template #footer>
-        <div class="modal-foot">
-          <n-button :disabled="importBusy" @click="showImport = false">取消</n-button>
-          <n-button type="error" :loading="importBusy" :disabled="importBusy || importConfirm.trim() !== '导入数据'" @click="doImportData">
-            {{ importBusy ? '导入中…' : '确认导入数据' }}
-          </n-button>
-        </div>
-      </template>
-    </n-modal>
-
     <div class="panel" v-if="info">
       <h3>服务器信息</h3>
       <table>
@@ -166,7 +128,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, h, reactive, ref, onMounted, watch } from 'vue'
+import { h, reactive, ref, onMounted, watch } from 'vue'
 import { NInput, NInputNumber } from 'naive-ui'
 import { adminApi } from '../shared/api'
 import { useFeedback } from '../shared/feedback'
@@ -174,15 +136,8 @@ import { useFeedback } from '../shared/feedback'
 const fb = useFeedback()
 
 defineProps<{ me: any }>()
-const emit = defineEmits<{ (e: 'password-changed'): void; (e: 'machine-changed'): void }>()
+const emit = defineEmits<{ (e: 'password-changed'): void }>()
 
-const transferInput = ref<HTMLInputElement | null>(null)
-const exportBusy = ref(false)
-const showImport = ref(false)
-const importBusy = ref(false)
-const importFile = ref<File | null>(null)
-const importConfirm = ref('')
-const transferBusy = computed(() => exportBusy.value || importBusy.value)
 const info = ref<any>(null)
 // 预热期间只刷新运行状态，避免重新加载表单覆盖尚未保存的设置。
 watch(() => info.value?.python_initializing, (initializing, _, onCleanup) => {
@@ -265,85 +220,6 @@ async function backup() {
     fb.error(e.message || '备份失败')
   } finally {
     busy.value = false
-  }
-}
-
-async function exportData() {
-  if (transferBusy.value) return
-  exportBusy.value = true
-  try {
-    const resp = await fetch('/api/admin/data/export', { credentials: 'same-origin' })
-    if (!resp.ok) {
-      let msg = `导出失败（HTTP ${resp.status}）`
-      try {
-        const j = await resp.json()
-        if (j && j.message) msg = j.message
-      } catch (e) {
-        /* ignore */
-      }
-      throw new Error(msg)
-    }
-    const blob = await resp.blob()
-    const cd = resp.headers.get('Content-Disposition') || ''
-    const m = /filename="?([^";]+)"?/i.exec(cd)
-    const filename = m ? m[1] : 'tzpython-data.zip'
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = filename
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-    fb.dialog.success({ title: '导出成功', content: `已下载数据包：${filename}`, positiveText: '知道了' })
-  } catch (e: any) {
-    fb.error(e.message || '导出失败')
-  } finally {
-    exportBusy.value = false
-  }
-}
-
-function triggerImport() {
-  if (transferBusy.value) return
-  if (transferInput.value) transferInput.value.value = ''
-  transferInput.value?.click()
-}
-
-function onTransferFile(ev: Event) {
-  const input = ev.target as HTMLInputElement
-  const f = input.files && input.files[0]
-  if (!f) return
-  if (!/\.zip$/i.test(f.name)) {
-    fb.error('请选择本程序导出的 .zip 数据包')
-    return
-  }
-  importFile.value = f
-  importConfirm.value = ''
-  showImport.value = true
-}
-
-async function doImportData() {
-  if (importBusy.value || importConfirm.value.trim() !== '导入数据' || !importFile.value) return
-  importBusy.value = true
-  try {
-    const fd = new FormData()
-    fd.append('file', importFile.value)
-    fd.append('confirm', '导入数据')
-    const res = await adminApi<any>('POST', '/api/admin/data/import', fd)
-    showImport.value = false
-    importFile.value = null
-    importConfirm.value = ''
-    await load()
-    emit('machine-changed')
-    fb.dialog.success({
-      title: '导入成功',
-      content: `已导入：班级 ${res.classes}、机房 ${res.rooms}、学生 ${res.students}、试卷 ${res.exams}、场次 ${res.sessions}、提交 ${res.submissions}、图片 ${res.uploads}。`,
-      positiveText: '知道了',
-    })
-  } catch (e: any) {
-    fb.error(e.message || '导入失败')
-  } finally {
-    importBusy.value = false
   }
 }
 

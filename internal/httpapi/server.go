@@ -131,8 +131,6 @@ func (s *Server) routes() {
 
 			r.Get("/export/submissions.csv", s.adminExportCSV)
 			r.Get("/export/submissions.json", s.adminExportJSON)
-			r.Get("/data/export", s.adminExportData)
-			r.Post("/data/import", s.adminImportData)
 
 			r.Get("/report/config", s.adminGetReportConfig)
 			r.Get("/report/binding", s.adminGetReportBinding)

@@ -4,11 +4,20 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
 	"tzpython/internal/auth"
 	"tzpython/internal/model"
+)
+
+// studentLoginLeadTime 开考前允许学生登录的时间窗口。
+const studentLoginLeadTime = 30 * time.Minute
+
+var (
+	errLoginBoundOtherIP = errors.New("该考生已在其他机位登录，如需换机请联系监考老师")
+	errLoginIPOccupied   = errors.New("该机位已绑定其他考生，不能登录其他账号")
 )
 
 type StudentQuestion struct {
@@ -57,16 +66,18 @@ type StudentLoginOption struct {
 func (s *Service) StudentLoginOptions() ([]StudentLoginOption, error) {
 	// 优先列出进行中的场次，否则取下一开考时间的场次。无场次时不公开全校名单。
 	now := nowStr()
+	// 与学生名单接口保持一致，按准考证号排序。
 	rows, err := s.db.Query(`WITH upcoming AS (
 		SELECT id, start_at FROM exam_sessions WHERE status<>'ended' AND end_at>?
 	)
-	SELECT DISTINCT COALESCE(c.name,''), st.name FROM upcoming e
+	SELECT COALESCE(c.name,''), st.name FROM upcoming e
 	JOIN exam_session_students ss ON ss.session_id=e.id
 	JOIN students st ON st.exam_no=ss.exam_no
 	LEFT JOIN classes c ON c.id=st.class_id
 	WHERE st.status='active' AND st.deleted_at=''
 		AND (e.start_at<=? OR e.start_at=(SELECT MIN(start_at) FROM upcoming))
-	ORDER BY 1, 2`, now, now)
+	GROUP BY 1, 2
+	ORDER BY MIN(st.exam_no)`, now, now)
 	if err != nil {
 		return nil, err
 	}
@@ -84,8 +95,16 @@ func (s *Service) StudentLoginOptions() ([]StudentLoginOption, error) {
 
 // StudentLogin 校验姓名与准考证号，同账号新登录替换旧会话。
 func (s *Service) StudentLogin(examNo, name, ip string) (token, studentName string, err error) {
+	return s.StudentLoginWithUA(examNo, name, ip, "")
+}
+
+// StudentLoginWithUA 同 StudentLogin，并记录登录审计中的 User-Agent。
+// 登录还要求考生在当前场次名单内且在登录时间窗口内，并绑定到场次内的来源 IP：
+// 同一场次一个考号只绑定一个 IP，一个 IP 只绑定一个考号（换机需监考解除绑定）。
+func (s *Service) StudentLoginWithUA(examNo, name, ip, ua string) (token, studentName string, err error) {
 	examNo = strings.TrimSpace(examNo)
 	name = strings.TrimSpace(name)
+	ua = strings.TrimSpace(ua)
 	if examNo == "" || name == "" {
 		return "", "", errors.New("请选择姓名并输入准考证号")
 	}
@@ -94,13 +113,25 @@ func (s *Service) StudentLogin(examNo, name, ip string) (token, studentName stri
 	uKey := "su:" + examNo
 	iKey := "si:" + ip
 	if s.isLocked(uKey) || s.isLocked(iKey) {
+		s.logStudentLoginEvent(s.lookupLoginSessionID(examNo, time.Now().UTC()), examNo, ip, ua, "reject", "登录尝试次数过多")
 		return "", "", errors.New("登录尝试次数过多，请 5 分钟后再试")
 	}
 	st, _, gerr := s.getStudent(examNo)
 	if gerr != nil || st.Status != "active" || strings.TrimSpace(st.Name) != name {
 		s.recordFail(uKey)
 		s.recordFail(iKey)
+		s.logStudentLoginEvent(s.lookupLoginSessionID(examNo, time.Now().UTC()), examNo, ip, ua, "reject", "姓名或准考证号错误")
 		return "", "", errors.New("姓名或准考证号错误")
+	}
+	now := time.Now().UTC()
+	sess, serr := s.resolveLoginSession(examNo, now)
+	if serr != nil {
+		s.logStudentLoginEvent("", examNo, ip, ua, "reject", serr.Error())
+		return "", "", serr
+	}
+	if berr := s.bindStudentLoginIP(sess.ID, examNo, ip); berr != nil {
+		s.logStudentLoginEvent(sess.ID, examNo, ip, ua, "reject", berr.Error())
+		return "", "", berr
 	}
 	s.clearFails(uKey)
 	s.clearFails(iKey)
@@ -108,7 +139,112 @@ func (s *Service) StudentLogin(examNo, name, ip string) (token, studentName stri
 	if err != nil {
 		return "", "", err
 	}
+	s.logStudentLoginEvent(sess.ID, examNo, ip, ua, "ok", "登录成功")
 	return token, st.Name, nil
+}
+
+// lookupLoginSessionID 尝试解析登录场次 ID，仅用于记审计日志。
+func (s *Service) lookupLoginSessionID(examNo string, now time.Time) string {
+	if sess, err := s.resolveLoginSession(examNo, now); err == nil {
+		return sess.ID
+	}
+	return ""
+}
+
+// resolveLoginSession 确定考生此刻可登录的场次：
+// 进行中（含收卷宽限期）优先；否则取开考前 studentLoginLeadTime 内的下一场。
+func (s *Service) resolveLoginSession(examNo string, now time.Time) (*Session, error) {
+	nowS := fmtTime(now)
+	graceCutoff := fmtTime(now.Add(-graceSeconds * time.Second))
+	var id string
+	err := s.db.QueryRow(`SELECT es.id FROM exam_sessions es
+		JOIN exam_session_students ss ON ss.session_id = es.id
+		WHERE ss.exam_no=? AND es.status<>'ended' AND es.start_at <= ? AND es.end_at > ?
+		ORDER BY es.start_at DESC, es.id DESC LIMIT 1`, examNo, nowS, graceCutoff).Scan(&id)
+	if err == nil {
+		ss, lerr := s.loadSession(id, false)
+		if lerr != nil {
+			return nil, lerr
+		}
+		return ss, nil
+	}
+	if err != sql.ErrNoRows {
+		return nil, err
+	}
+	var startAt string
+	err = s.db.QueryRow(`SELECT es.id, es.start_at FROM exam_sessions es
+		JOIN exam_session_students ss ON ss.session_id = es.id
+		WHERE ss.exam_no=? AND es.status<>'ended' AND es.start_at > ?
+		ORDER BY es.start_at ASC, es.id ASC LIMIT 1`, examNo, nowS).Scan(&id, &startAt)
+	if err == nil {
+		start, ok := parseTime(startAt)
+		if !ok || start.After(now.Add(studentLoginLeadTime)) {
+			return nil, fmt.Errorf("尚未到登录时间，开考前 %d 分钟才能登录", int(studentLoginLeadTime/time.Minute))
+		}
+		ss, lerr := s.loadSession(id, false)
+		if lerr != nil {
+			return nil, lerr
+		}
+		return ss, nil
+	}
+	if err != sql.ErrNoRows {
+		return nil, err
+	}
+	var endedID string
+	err = s.db.QueryRow(`SELECT es.id FROM exam_sessions es
+		JOIN exam_session_students ss ON ss.session_id = es.id
+		WHERE ss.exam_no=? ORDER BY es.end_at DESC, es.id DESC LIMIT 1`, examNo).Scan(&endedID)
+	if err == nil {
+		return nil, errors.New("考试已结束，不能登录")
+	}
+	if err != sql.ErrNoRows {
+		return nil, err
+	}
+	return nil, errors.New("你不在当前考试场次的考生名单中")
+}
+
+// bindStudentLoginIP 校验并建立场次内的机位绑定。调用方需持有 s.loginMu。
+func (s *Service) bindStudentLoginIP(sessionID, examNo, ip string) error {
+	if ip == "" {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var boundIP string
+	err = tx.QueryRow(`SELECT ip FROM student_login_bindings WHERE session_id=? AND exam_no=?`, sessionID, examNo).Scan(&boundIP)
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	if err == nil && boundIP != ip {
+		return errLoginBoundOtherIP
+	}
+	var otherExamNo string
+	err2 := tx.QueryRow(`SELECT exam_no FROM student_login_bindings WHERE session_id=? AND ip=?`, sessionID, ip).Scan(&otherExamNo)
+	if err2 != nil && err2 != sql.ErrNoRows {
+		return err2
+	}
+	if err2 == nil && otherExamNo != examNo {
+		return errLoginIPOccupied
+	}
+	if err == sql.ErrNoRows {
+		if _, err := tx.Exec(`INSERT INTO student_login_bindings(session_id, exam_no, ip, bound_at) VALUES(?,?,?,?)`,
+			sessionID, examNo, ip, nowStr()); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// logStudentLoginEvent 记录一次学生登录尝试。
+func (s *Service) logStudentLoginEvent(sessionID, examNo, ip, ua, result, reason string) {
+	if len(ua) > 300 {
+		ua = ua[:300]
+	}
+	_, _ = s.db.Exec(`INSERT INTO student_login_events(session_id, exam_no, ip, ua, result, reason, created_at) VALUES(?,?,?,?,?,?,?)`,
+		sessionID, examNo, ip, ua, result, reason, nowStr())
 }
 
 func studentQuestions(p *model.Paper) []StudentQuestion {

@@ -26,7 +26,7 @@ func (s *Server) studentLogin(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
-	token, name, err := s.svc.StudentLogin(in.ExamNo, in.Name, clientIP(r))
+	token, name, err := s.svc.StudentLoginWithUA(in.ExamNo, in.Name, clientIP(r), r.UserAgent())
 	if err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return

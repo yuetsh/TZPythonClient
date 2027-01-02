@@ -61,6 +61,8 @@ func (s *Service) ClearAllData() (ClearResult, error) {
 		{&res.Runs, `DELETE FROM program_runs`},
 		{&res.Submissions, `DELETE FROM submissions`},
 		{&ignored, `DELETE FROM exam_session_students`},
+		{&ignored, `DELETE FROM student_login_bindings`},
+		{&ignored, `DELETE FROM student_login_events`},
 		{&res.Sessions, `DELETE FROM exam_sessions`},
 		{&res.Exams, `DELETE FROM exams`},
 		{&res.Students, `DELETE FROM students`},
@@ -144,6 +146,8 @@ func (s *Service) ClearStudentData() (ClearStudentDataResult, error) {
 		query string
 	}{
 		{&rosterDeleted, `DELETE FROM exam_session_students`},
+		{&rosterDeleted, `DELETE FROM student_login_bindings`},
+		{&rosterDeleted, `DELETE FROM student_login_events`},
 		{&res.Students, `DELETE FROM students`},
 		{&res.Classes, `DELETE FROM classes`},
 		{&res.StudentSess, `DELETE FROM sessions WHERE kind='student'`},

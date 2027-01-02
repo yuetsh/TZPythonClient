@@ -3,6 +3,7 @@ package service
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"tzpython"
 	"tzpython/internal/store"
@@ -30,6 +31,18 @@ func TestRoomlessStudentCanLogin(t *testing.T) {
 	for _, q := range stmts {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatalf("setup: %v", err)
+		}
+	}
+	// 登录要求考生在当前场次名单内，创建一个包含 S002/S003 的进行中场次
+	start := fmtTime(time.Now().UTC().Add(-time.Minute))
+	end := fmtTime(time.Now().UTC().Add(time.Hour))
+	for _, q := range []string{
+		`INSERT INTO exams(id,title,duration_min,paper_json,status,updated_at) VALUES('e1','机房测试',30,'{"questions":[]}','draft','` + now + `')`,
+		`INSERT INTO exam_sessions(id,exam_id,name,start_at,end_at,status,created_at,updated_at) VALUES('s1','e1','场次',` + `'` + start + `','` + end + `','scheduled','` + now + `','` + now + `')`,
+		`INSERT INTO exam_session_students(session_id,exam_no) VALUES('s1','S002'),('s1','S003')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("session setup: %v", err)
 		}
 	}
 	if err := svc.UpdateGeneralSettings("r1", "椒江二职", ""); err != nil {

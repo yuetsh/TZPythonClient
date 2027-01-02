@@ -206,6 +206,8 @@ PRAGMA busy_timeout=5000;
   - `status/start_at/end_at/room_id` 仅兼容旧单考试模型；当前考试通过 `exam_sessions` 安排
 - `exam_sessions(id, exam_id, room_id, name, start_at, end_at, status, created_at, updated_at)`：场次，`status` 存储为 `scheduled` / `ended`，running 与 closing 由时间动态计算
 - `exam_session_students(session_id, exam_no)`：场次考生名单
+- `student_login_bindings(session_id, exam_no, ip, bound_at)`：场次内学生登录机位绑定，主键 `(session_id, exam_no)`，唯一索引 `(session_id, ip)`（`ip<>''` 时唯一）；同一场次一个考号只绑定一个 IP、一个 IP 只绑定一个考号，下一场次重新绑定
+- `student_login_events(id, session_id, exam_no, ip, ua, result, reason, created_at)`：学生登录审计（成功与拒绝），供监考查看
 - `submissions(id, session_id, exam_id, exam_no, answers_json, status, grading_status, total_score, objective_score, program_score, revision, score_version, synced_version, client_uuid, started_at, submitted_at, ip, ua, synced, sync_error, created_at, updated_at)`：
   - 唯一键 `(session_id, exam_no)`；`status` 为 `draft` / `submitted`
   - `grading_status` 支持 `none`、`waiting_answers`（等待中心答案）、`grading`（判分中）、`judge_error`（异常）、`graded`（已完成）
@@ -240,6 +242,7 @@ PRAGMA busy_timeout=5000;
 - 0014 `students.login_code_center`（已停用）
 - 0015 `submissions.draft_seq` 保存每份草稿最新序号。
 - 0016 删除 `students.login_code`、`students.login_code_center`
+- 0017 场次学生登录机位绑定 `student_login_bindings` 与登录审计 `student_login_events`
 - 0009 `exams.center_updated_at`
 
 ---
@@ -348,7 +351,8 @@ PRAGMA busy_timeout=5000;
 
 ### 6.7 学生端
 
-- 登录：姓名和准考证号去除首尾空白后与本机名单精确比对；学生必须启用未删除；失败按考号与 IP 限速；新登录踢掉旧会话
+- 登录：姓名和准考证号去除首尾空白后与本机名单精确比对；学生必须启用未删除；失败按考号与 IP 限速；仅允许当前场次名单内、开考前 30 分钟至场次结束（含 30 秒收卷宽限）之间登录；同一场次内来源 IP 与考号一一绑定（首次登录建立绑定，换 IP 或该 IP 已绑定其他考号则拒绝，需监考在管理端解除绑定），下一场次独立重新绑定；同一考号同一机位重登踢掉旧会话
+- 监考视图：`GET /api/admin/sessions/{id}/monitor` 返回本场考生机位绑定、在线/提交状态和最近登录审计；`DELETE /api/admin/sessions/{id}/bindings/{examNo}` 解除绑定并使其当前登录下线
 - 场次选择优先级：进行中 > 最近下一场未开始 > 最近已结束 > 无考试
   - scheduled：显示未开始/ready，不返回题目
   - running：返回清洗后的题目正文（不含答案/accept/reference）、`remaining_seconds`、本人草稿、`paper_version`
@@ -448,7 +452,7 @@ PRAGMA busy_timeout=5000;
 - 首次初始化/找回管理员密码仅限本机请求（回环或本机网卡 IP）
 - 密码 bcrypt 哈希；管理员/教师用户名与密码校验不区分大小写；登录失败限速 5 次/5 分钟锁定 5 分钟
 - Cookie 会话 + CSRF Token（管理端非 GET）；同一账号唯一会话，重登踢旧会话
-- 学生登录校验姓名与准考证号。登录页不下发准考证号。管理端接口需要管理员会话。
+- 学生登录校验姓名与准考证号，并限定在本人场次名单与登录时间窗口内；同一场次来源 IP 与考号绑定，防止用他人考号换机登录。登录页不下发准考证号。管理端接口需要管理员会话。
 - 题干 HTML 白名单清洗；图片仅本机 `/files/...`；上传文件按表记录读取
 - 代码执行的权限边界由 WASI 提供。正则检查只用于提前拒绝题目不允许的调用。
 - 上报中心按机房令牌鉴权并校验 HMAC 签名；中心答案接口需要有效 Bearer 机房令牌，令牌由机房绑定确认后下发

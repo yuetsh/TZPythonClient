@@ -10,7 +10,7 @@
 
 ## 1. 认证
 
-- 学生登录后下发 Cookie `sid_student`（Path `/api/student`，8 小时）；同一准考证号再次登录会使旧会话失效（旧请求返回 401/40101）。
+- 学生登录后下发 Cookie `sid_student`（Path `/api/student`，8 小时）；同一场次内来源 IP 与考号绑定（一个机位一个考号、一个考号一个机位），同一考号同一机位再次登录会使旧会话失效（旧请求返回 401/40101），换机需管理员解除绑定。登录还要求考生在当前场次名单内且处于开考前 30 分钟至场次结束的登录窗口。
 - 管理员登录后下发 Cookie `sid_admin`（Path `/api/admin`，12 小时）。除 `/login` 外，管理端非 GET 请求必须带 `X-CSRF-Token` 请求头（登录或 `/api/admin/me` 返回 `csrf_token`）。
 - 首次启动且没有任何管理员账号时，需要在教师机本机（回环地址或本机网卡地址）调用 `GET /api/admin/setup` 查看状态、`POST /api/admin/setup` 设置第一个管理员账号 `{username, password}`（成功即下发会话 Cookie 并返回 `csrf_token`）；非本机请求返回 403/40302，已有管理员时返回 400/40001。
 - 忘记管理员密码时，在教师机本机调用 `POST /api/admin/recover` `{password}`：把 `admin` 重置为指定新密码（不存在则重建）并自动登录，返回 `{csrf_token, username:"admin"}`；非本机请求返回 403/40302。其他教师账号不受影响。
@@ -22,7 +22,7 @@
 | 方法 | 路径 | 请求体 | data |
 |---|---|---|---|
 | GET | `/api/student/students` | - | `[{"class_name":"一班","name":"张三"}]`，仅列出进行中场次或下一开考时间的启用考生，同班同名合并，无场次时返回空数组 |
-| POST | `/api/student/login` | `{"name":"张三","exam_no":"00123"}`，去除首尾空白后按姓名和准考证号校验 | `{"name":"张三"}` |
+| POST | `/api/student/login` | `{"name":"张三","exam_no":"00123"}`，去除首尾空白后按姓名和准考证号校验；须在本人场次名单内且开考前 30 分钟至场次结束之间；同一场次来源 IP 与考号绑定，换机或该机位已绑定其他考号时返回 400 | `{"name":"张三"}` |
 | POST | `/api/student/logout` | - | - |
 | GET | `/api/student/exam` | - | 考试状态、题目、本人草稿（见下） |
 | PUT | `/api/student/answers` | `{"session_id":"s_xxxx", "draft_seq": 1, "answers": {题号: 作答}}` | -（整卷覆盖，按场次和学生递增 draft_seq，已使用序号时拒绝旧序号和重复序号） |
@@ -113,6 +113,8 @@
 | GET/PUT/DELETE | `/api/admin/sessions/{id}` | 场次详情 / 修改 / 删除（有提交时拒绝）；场次进行中时 PUT 仅允许调整考生名单：可新增考生，不能移除已登录或已有提交/草稿记录的考生，场次名称与时间不变；已结束场次不能修改 |
 | POST | `/api/admin/sessions/{id}/end` | 结束场次（自动提交有草稿的未交卷学生） |
 | POST | `/api/admin/sessions/{id}/extend` | `{"minutes"}` 延时 |
+| GET | `/api/admin/sessions/{id}/monitor` | 场次监考视图：`{session_id, status, start_at, end_at, login_opens_at, student_count, bound_count, online_count, submitted_count, students:[{exam_no, name, class_name, ip, bound_at, online, last_seen_at, submitted, status}], events:[{id, exam_no, name, ip, ua, result, reason, created_at}]}`（最近 200 条登录审计，`result` 为 `ok`/`reject`） |
+| DELETE | `/api/admin/sessions/{id}/bindings/{examNo}` | 解除该考生在当前场次的机位绑定（同时使其当前登录下线），返回 -；解除后可从新机位重新登录 |
 | GET | `/api/admin/submissions?exam_id=&session_id=&status=&q=` | 提交列表；`status` 可为 `pending`（所有未完成判分的提交）、`grading`（判分中）、`waiting_answers`（等待答案）、`judge_error`（判题异常）、`graded`、`unsubmitted`（未提交的名单学生）、`all`（全部考生，含已提交/作答中/已退出但有草稿/缺考/已禁用/已删除/已登录未作答/未登录未作答状态）；`session_id` 可按场次筛选。`unsubmitted`/`all` 汇总该考试所有场次的考生名单并返回 `session_name`，未传 `exam_id` 时返回空列表。在线状态按学生端内网心跳判定：学生页每 5 秒轮询已登录接口即刷新心跳，超过 90 秒无请求即视为离线 |
 | GET | `/api/admin/submissions/{id}` | 提交详情：答案、`paper`、`scores`、`runs` |
 | POST | `/api/admin/submissions/{id}/retry` | 重试指定答卷中判题异常的程序题及代码填空题。无需请求参数，使用已保存的作答，返回提交详情。无可重试题目时返回 400。 |

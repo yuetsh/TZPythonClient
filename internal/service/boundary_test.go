@@ -125,7 +125,7 @@ func TestCenterSelectionUsesLocalNameWithoutCodeService(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer server.Close()
-	s, _ := newSessionTestService(t)
+	s, room := newSessionTestService(t)
 	if err := s.UpdateGeneralSettings("", "A", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -135,6 +135,11 @@ func TestCenterSelectionUsesLocalNameWithoutCodeService(t *testing.T) {
 	sel := CenterSelection{Students: []CenterStudentOption{{ExamNo: "S001", Name: "张三"}}}
 	if n, _, err := s.ConfirmCenterSelection(sel); err != nil || n != 1 {
 		t.Fatal(n, err)
+	}
+	exam := newTestExam(t, s, "改名测试")
+	nowT := time.Now().UTC()
+	if _, err := s.CreateExamSession(SessionInput{ExamID: exam.ID, RoomID: room("303"), StartAt: fmtTime(nowT.Add(-time.Minute)), EndAt: fmtTime(nowT.Add(30 * time.Minute)), StudentExamNos: []string{"S001"}}, "admin"); err != nil {
+		t.Fatal(err)
 	}
 	token, _, err := s.StudentLogin("S001", "张三", "ip")
 	if err != nil {

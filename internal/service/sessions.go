@@ -414,6 +414,9 @@ func (s *Service) UpdateExamSession(id string, in SessionInput, actor string) (*
 	if _, err := tx.Exec(`DELETE FROM exam_session_students WHERE session_id=?`, id); err != nil {
 		return nil, err
 	}
+	if _, err := tx.Exec(`DELETE FROM student_login_bindings WHERE session_id=?`, id); err != nil {
+		return nil, err
+	}
 	for _, no := range roster {
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO exam_session_students(session_id, exam_no) VALUES(?,?)`, id, no); err != nil {
 			return nil, err
@@ -552,6 +555,9 @@ func (s *Service) updateRunningSessionRoster(id string, cur *Session, in Session
 	defer tx.Rollback()
 	for _, no := range removed {
 		if _, err := tx.Exec(`DELETE FROM exam_session_students WHERE session_id=? AND exam_no=?`, id, no); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(`DELETE FROM student_login_bindings WHERE session_id=? AND exam_no=?`, id, no); err != nil {
 			return nil, err
 		}
 	}
@@ -713,6 +719,12 @@ func (s *Service) DeleteExamSession(id, actor string) error {
 	}
 	defer tx.Rollback()
 	if _, err := tx.Exec(`DELETE FROM exam_session_students WHERE session_id=?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM student_login_bindings WHERE session_id=?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM student_login_events WHERE session_id=?`, id); err != nil {
 		return err
 	}
 	res, err := tx.Exec(`DELETE FROM exam_sessions WHERE id=?`, id)

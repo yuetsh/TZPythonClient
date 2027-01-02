@@ -482,6 +482,12 @@ func (s *Service) ImportAllData(zipData []byte, actor string) (TransferImportRes
 	if _, err := tx.Exec(`DELETE FROM login_attempts`); err != nil {
 		return TransferImportResult{}, err
 	}
+	if _, err := tx.Exec(`DELETE FROM student_login_bindings`); err != nil {
+		return TransferImportResult{}, err
+	}
+	if _, err := tx.Exec(`DELETE FROM student_login_events`); err != nil {
+		return TransferImportResult{}, err
+	}
 
 	res := TransferImportResult{AppVersion: pkg.AppVersion, ExportedAt: pkg.ExportedAt}
 	for _, dt := range decoded {

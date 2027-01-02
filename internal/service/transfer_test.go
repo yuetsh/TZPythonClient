@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestExportImportAllData(t *testing.T) {
@@ -161,6 +162,15 @@ func TestExportImportAllData(t *testing.T) {
 		t.Fatalf("student sessions should be cleared: %d", stuSess)
 	}
 
+	// 迁移后新开一场进行中的考试，验证学生可以登录
+	nowT := time.Now().UTC()
+	if _, err := dst.CreateExamSession(SessionInput{
+		ExamID: "e1", RoomID: "r1", Name: "迁移后开考",
+		StartAt: fmtTime(nowT.Add(-time.Minute)), EndAt: fmtTime(nowT.Add(30 * time.Minute)),
+		StudentExamNos: []string{"S001"},
+	}, "admin"); err != nil {
+		t.Fatalf("create session after transfer: %v", err)
+	}
 	if _, _, err := dst.StudentLogin("S001", "张三", "ip"); err != nil {
 		t.Fatalf("cannot log in after transfer: %v", err)
 	}

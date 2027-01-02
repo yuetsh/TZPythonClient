@@ -121,6 +121,8 @@ func (s *Server) routes() {
 			r.Delete("/sessions/{id}", s.adminDeleteSession)
 			r.Post("/sessions/{id}/end", s.adminEndSession)
 			r.Post("/sessions/{id}/extend", s.adminExtendSession)
+			r.Get("/sessions/{id}/monitor", s.adminGetSessionMonitor)
+			r.Delete("/sessions/{id}/bindings/{examNo}", s.adminUnbindSessionStudent)
 
 			r.Get("/submissions", s.adminListSubmissions)
 			r.Get("/submissions/{id}", s.adminGetSubmission)

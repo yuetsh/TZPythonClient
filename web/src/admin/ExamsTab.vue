@@ -80,6 +80,7 @@
                   <div class="actions" style="flex-wrap: nowrap">
                     <n-button v-if="ss.status === 'scheduled'" size="small" @click="openSessionSettings(ss)">编辑场次</n-button>
                     <n-button v-if="ss.status === 'scheduled' || ss.status === 'running'" size="small" @click="openSessionStudents(ss)">考生名单</n-button>
+                    <n-button v-if="ss.status === 'scheduled' || ss.status === 'closing' || ss.status === 'running'" size="small" @click="openProctor(ss)">监考</n-button>
                     <n-button v-if="ss.status === 'scheduled' || ss.status === 'running'" size="small" :disabled="!!printing" @click="printSlips(ss)">打印凭条</n-button>
                     <n-button v-if="ss.status === 'running'" size="small" @click="extendSession(ss)">延时</n-button>
                     <n-button v-if="ss.status === 'scheduled' || ss.status === 'running'" size="small" type="error" secondary @click="endSession(ss)">结束</n-button>
@@ -327,12 +328,18 @@
 
 <script setup lang="ts">
 import { nextTick, defineAsyncComponent, h, reactive, ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { useRouter } from 'vue-router'
 import { NInputNumber } from 'naive-ui'
 import { adminApi, fmtDateTime } from '../shared/api'
 import { useFeedback } from '../shared/feedback'
 const PaperPreview = defineAsyncComponent(() => import('./PaperPreview.vue'))
 
 const fb = useFeedback()
+const router = useRouter()
+
+function openProctor(session: any) {
+  router.push({ name: 'proctor', query: { session_id: session.id } })
+}
 
 const emit = defineEmits<{ (e: 'goto-grading', examID: string): void }>()
 

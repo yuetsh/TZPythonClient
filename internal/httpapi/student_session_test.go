@@ -96,6 +96,7 @@ func TestStudentLoginByNameAndScopedOptions(t *testing.T) {
 		{ExamNo: "002", Name: "张三", ClassName: "一班"},
 		{ExamNo: "003", Name: "王五", ClassName: "二班"},
 		{ExamNo: "004", Name: "李四", ClassName: "二班"},
+		{ExamNo: "005", Name: "安明", ClassName: "一班"},
 	}
 	if n, _, err := svc.ImportStudents(rows, false); err != nil || n != len(rows) {
 		t.Fatal(n, err)
@@ -131,19 +132,26 @@ func TestStudentLoginByNameAndScopedOptions(t *testing.T) {
 	}
 	create(now.Add(time.Hour), "003")
 	options(`[{"class_name":"二班","name":"王五"}]`)
-	running := create(now.Add(-time.Minute), "001", "002", "004")
+	running := create(now.Add(-time.Minute), "001", "002", "004", "005")
 	if _, err := db.Exec("UPDATE students SET status='disabled' WHERE exam_no='004'"); err != nil {
 		t.Fatal(err)
 	}
-	options(`[{"class_name":"一班","name":"张三"}]`)
+	// 按准考证号排序（001 张三在 005 安明之前），与后台学生名单一致
+	options(`[{"class_name":"一班","name":"张三"},{"class_name":"一班","name":"安明"}]`)
 	for _, in := range []struct{ body, wantNo string }{
 		{`{"exam_no":"001","login_code":"1234abcd"}`, ""},
 		{`{"name":"王五","exam_no":"001"}`, ""},
 		{`{"name":"张三","exam_no":"001"}`, "001"},
 		{`{"name":"张三","exam_no":"002"}`, "002"},
 	} {
+		req := httptest.NewRequest("POST", "/api/student/login", strings.NewReader(in.body))
+		if in.wantNo == "001" {
+			req.RemoteAddr = "10.0.0.1:1234"
+		} else if in.wantNo == "002" {
+			req.RemoteAddr = "10.0.0.2:1234"
+		}
 		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, httptest.NewRequest("POST", "/api/student/login", strings.NewReader(in.body)))
+		handler.ServeHTTP(rec, req)
 		cookies := rec.Result().Cookies()
 		if in.wantNo == "" {
 			if rec.Code != 400 || len(cookies) != 0 {

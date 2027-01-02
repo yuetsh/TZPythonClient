@@ -205,8 +205,8 @@ func TestListExamStudentsStatusMatrix(t *testing.T) {
 	if len(unsub) != 3 {
 		t.Fatalf("unsubmitted view should include offline draft, got %+v", unsub)
 	}
-	// 重新登录后恢复作答中
-	if _, _, err := svc.StudentLogin("S001", "张三", "10.0.0.2"); err != nil {
+	// 重新登录后恢复作答中（同一场次内只能回原机位）
+	if _, _, err := svc.StudentLogin("S001", "张三", "10.0.0.1"); err != nil {
 		t.Fatal(err)
 	}
 	if st := statusOf(); st["S001"] != "draft" {

@@ -8,12 +8,39 @@ import (
 	"tzpython/internal/auth"
 )
 
-// isLocalRequest 判断请求是否来自运行本程序的机器本身（回环地址或本机网卡地址）。
-// 首次初始化管理员账号只允许本机操作，防止局域网内其他人抢先设置。
+// isLocalRequest 判断请求是否来自由本机发起的本机访问：来源 IP 必须是回环或本机网卡地址，
+// 且 Host 必须是 localhost、回环或本机网卡地址。仅检查来源 IP 会被 DNS rebinding 绕过
+// （攻击者域名解析到 127.0.0.1 时，浏览器发出的 Host 仍是攻击者域名），所以两处都必须校验。
 func isLocalRequest(r *http.Request) bool {
+	if !isLocalHost(r.Host) {
+		return false
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = strings.Trim(r.RemoteAddr, "[]")
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	return isLocalIP(ip)
+}
+
+// isLocalHost 判断请求 Host（可带端口）是否指向本机可访问地址。
+// 允许 localhost 与回环/本机网卡 IP，不允许解析到本机的任意外部域名。
+func isLocalHost(raw string) bool {
+	host := strings.TrimSpace(raw)
+	if host == "" {
+		return false
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	} else {
+		host = strings.Trim(host, "[]")
+	}
+	host = strings.TrimSuffix(host, ".")
+	if strings.EqualFold(host, "localhost") {
+		return true
 	}
 	ip := net.ParseIP(host)
 	if ip == nil {

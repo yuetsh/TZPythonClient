@@ -403,7 +403,7 @@ PRAGMA busy_timeout=5000;
 - 配置 `report_config`：`{url, token, mode, room_id, school, room_name}`；`mode` 固定为 `after_grading`
 - 数据中心上报页展示与绑定流程：
   - 上报地址默认 `https://tzpython.xuyue.cc/api/report`，页面只读显示；绑定后不能再修改上报地址
-  - 机房绑定（一次性）：首次初始化管理员（用户名为教师真实姓名）后必须立即完成绑定，不能跳过；从数据中心拉取的学校/机房列表中选择（不能手填），向中心 `POST /api/rooms/bind` 提交 `{school, room_name, room_id, client_name, remark=管理员姓名}`。中心机房空闲时直接绑定并返回 `{status:"approved", school, room_name, room_id, token}`；机房已被其他教师机绑定时返回 409 拒绝，需中心管理员先解除绑定。教师机把机房令牌写入 `report_config`（token、room_id、school、room_name），绑定记录写入 `report_binding`，并把本机学校/机房设置（`school`、`room_id`）同步为绑定结果。绑定后不能更改学校/机房或重新绑定；绑错只能在「系统设置」删除所有数据后重新初始化并绑定
+  - 机房绑定（一次性）：首次初始化管理员（用户名为教师真实姓名）后必须立即完成绑定，不能跳过；从数据中心拉取的学校/机房列表中选择（不能手填），向中心 `POST /api/rooms/bind` 提交 `{school, room_name, room_id, client_name, remark=管理员姓名}`。中心机房空闲时直接绑定并返回 `{status:"approved", school, room_name, room_id, token}`；机房已被其他教师机绑定时返回 409 拒绝，需中心管理员先解除绑定。教师机把机房令牌写入 `report_config`（token、room_id、school、room_name），绑定记录写入 `report_binding`，并把本机学校/机房设置（`school`、`room_id`）同步为绑定结果。绑定后不能更改学校/机房或重新绑定；如需重新绑定，请退出登录，系统会自动解除当前绑定
   - 绑定接口：`POST /api/rooms/bind`（公开，请求带 `User-Agent: tzpythonclient/<版本> (<系统>)`，`remark` 为当前管理员姓名）；中心管理端「学校与机房」展示已绑定教师、机器与 IP，并提供解除绑定（轮换令牌使原教师机失效）
   - 自动解除绑定：教师退出登录、删除所有数据时，教师机凭当前机房令牌调用中心 `POST /api/rooms/unbind` `{room_id, token}` 解除绑定，并清空本机令牌与绑定记录。退出登录时若数据中心不可达会保留本机凭据，便于再次解除；删除所有数据会尽力解除绑定后清空本机数据，中心不可达时可能需由中心管理员手动解除
   - 学校名称、机房名称、机房 ID 由绑定结果自动写入

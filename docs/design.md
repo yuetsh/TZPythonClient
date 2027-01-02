@@ -399,7 +399,7 @@ PRAGMA busy_timeout=5000;
 
 ### 6.9 上报与数据中心对接
 
-- 配置 `report_config`：`{url, token, mode, room_id, school, room_name}`；`mode` 固定为 `after_grading`
+- 配置 `report_config`：`{url, token, room_id, school, room_name}`
 - 数据中心上报页展示与绑定流程：
   - 上报地址默认 `https://tzpython.xuyue.cc/api/report`，页面只读显示；绑定后不能再修改上报地址
   - 机房绑定（一次性）：首次初始化管理员（用户名为教师真实姓名）后必须立即完成绑定，不能跳过；从数据中心拉取的学校/机房列表中选择（不能手填），向中心 `POST /api/rooms/bind` 提交 `{school, room_name, room_id, client_name, remark=管理员姓名}`。中心机房空闲时直接绑定并返回 `{status:"approved", school, room_name, room_id, token}`；机房已被其他教师机绑定时返回 409 拒绝，需中心管理员先解除绑定。教师机把机房令牌写入 `report_config`（token、room_id、school、room_name），绑定记录写入 `report_binding`，并把本机学校/机房设置（`school`、`room_id`）同步为绑定结果。绑定长期有效，退出登录不解绑；不能更改学校/机房或重新绑定，如需更换或修复绑定，只能删除所有数据后重新开始

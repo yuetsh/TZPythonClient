@@ -50,8 +50,7 @@ type CenterRoster struct {
 }
 
 // PullCenterRosters 从数据中心拉取本校可用的名单列表（公开只读接口）。
-// kind 为 student 或 teacher；数据中心旧版本返回的名单无 kind 字段，按学生名单处理。
-// 教师机必须在「系统设置」中设置本机学校，只能拉取本校名单。
+// kind 为 student 或 teacher；教师机必须在「系统设置」中设置本机学校，只能拉取本校名单。
 func (s *Service) PullCenterRosters(kind string) ([]CenterRoster, error) {
 	kind, err := NormalizeRosterKind(kind)
 	if err != nil {
@@ -109,15 +108,13 @@ func (s *Service) PullCenterRosters(kind string) ([]CenterRoster, error) {
 		if r.ID == "" {
 			continue
 		}
-		// 兼容旧版数据中心（不返回 school）：带了其他学校字段则跳过，只保留本校或未标注的
-		if r.School != "" && r.School != school {
+		if r.Kind != kind {
 			continue
 		}
-		// 兼容旧版数据中心（不返回 kind，全部按学生名单处理）
-		if r.Kind == "" {
-			r.Kind = RosterKindStudent
+		if kind == RosterKindStudent && r.School != school {
+			continue
 		}
-		if r.Kind != kind {
+		if kind == RosterKindTeacher && r.School != "" {
 			continue
 		}
 		if r.Kind != RosterKindStudent && r.Kind != RosterKindTeacher {

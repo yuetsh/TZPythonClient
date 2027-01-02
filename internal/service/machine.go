@@ -83,16 +83,6 @@ func (s *Service) PullReportDirectory() (ReportDirectory, error) {
 			out.Schools = append(out.Schools, school)
 		}
 	}
-	// 兼容只返回 schools 列表的数据中心
-	if len(out.Rooms) == 0 {
-		for _, sc := range wrap.Data.Schools {
-			sc = strings.TrimSpace(sc)
-			if sc != "" && !seenSchool[sc] {
-				seenSchool[sc] = true
-				out.Schools = append(out.Schools, sc)
-			}
-		}
-	}
 	sort.Strings(out.Schools)
 	sort.Slice(out.Rooms, func(i, j int) bool {
 		if out.Rooms[i].School != out.Rooms[j].School {

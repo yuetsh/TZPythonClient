@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/url"
 	"strings"
 	"time"
@@ -191,47 +190,30 @@ func (s *Service) listExamStudents(examID, sessionID, q string, includeSubmitted
 
 	var sqlStr string
 	var args []any
-	if sessionCount == 0 && sessionID != "" {
+	if sessionCount == 0 {
 		return []SubmissionListItem{}, nil
 	}
-	if sessionCount > 0 {
-		sqlStr = `SELECT ss.session_id, COALESCE(es.name,''), COALESCE(es.start_at,''), COALESCE(es.end_at,''), COALESCE(es.status,''),
-			st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,''), st.status, st.deleted_at,
-			s.id, s.status, s.grading_status, s.total_score, s.objective_score, s.program_score, s.revision, s.submitted_at, s.updated_at, s.synced, s.sync_error
-			FROM exam_session_students ss
-			JOIN exam_sessions es ON es.id=ss.session_id
-			JOIN students st ON st.exam_no=ss.exam_no
-			LEFT JOIN classes c ON c.id=st.class_id
-			LEFT JOIN rooms r ON r.id=st.room_id
-			LEFT JOIN submissions s ON s.exam_no=st.exam_no AND s.session_id=ss.session_id
-			WHERE es.exam_id=?`
-		args = append(args, examID)
-		if sessionID != "" {
-			sqlStr += ` AND ss.session_id=?`
-			args = append(args, sessionID)
-		}
-	} else {
-		// 兼容未安排场次的旧数据：直接按学生名单列出
-		sqlStr = `SELECT '', '', '', '', '',
-			st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,''), st.status, st.deleted_at,
-			s.id, s.status, s.grading_status, s.total_score, s.objective_score, s.program_score, s.revision, s.submitted_at, s.updated_at, s.synced, s.sync_error
-			FROM students st
-			LEFT JOIN classes c ON c.id=st.class_id
-			LEFT JOIN rooms r ON r.id=st.room_id
-			LEFT JOIN submissions s ON s.exam_no=st.exam_no AND s.exam_id=?
-			WHERE 1=1`
-		args = append(args, examID)
+	sqlStr = `SELECT ss.session_id, COALESCE(es.name,''), COALESCE(es.start_at,''), COALESCE(es.end_at,''), COALESCE(es.status,''),
+		st.exam_no, st.name, COALESCE(c.name,''), COALESCE(r.name,''), st.status, st.deleted_at,
+		s.id, s.status, s.grading_status, s.total_score, s.objective_score, s.program_score, s.revision, s.submitted_at, s.updated_at, s.synced, s.sync_error
+		FROM exam_session_students ss
+		JOIN exam_sessions es ON es.id=ss.session_id
+		JOIN students st ON st.exam_no=ss.exam_no
+		LEFT JOIN classes c ON c.id=st.class_id
+		LEFT JOIN rooms r ON r.id=st.room_id
+		LEFT JOIN submissions s ON s.exam_no=st.exam_no AND s.session_id=ss.session_id
+		WHERE es.exam_id=?`
+	args = append(args, examID)
+	if sessionID != "" {
+		sqlStr += ` AND ss.session_id=?`
+		args = append(args, sessionID)
 	}
 	if q = strings.TrimSpace(q); q != "" {
 		sqlStr += ` AND (st.exam_no LIKE ? OR st.name LIKE ?)`
 		like := "%" + q + "%"
 		args = append(args, like, like)
 	}
-	if sessionCount > 0 {
-		sqlStr += ` ORDER BY st.exam_no, es.start_at, es.id`
-	} else {
-		sqlStr += ` ORDER BY st.exam_no`
-	}
+	sqlStr += ` ORDER BY st.exam_no, es.start_at, es.id`
 	sqlStr += ` LIMIT 20000`
 	rows, err := s.db.Query(sqlStr, args...)
 	if err != nil {
@@ -449,7 +431,6 @@ func (s *Service) GetSubmissionDetail(id int64) (*SubmissionDetail, error) {
 type ReportConfig struct {
 	URL      string `json:"url"`
 	Token    string `json:"token"`
-	Mode     string `json:"mode"` // 固定为 after_grading（判分后上报），保留字段兼容旧配置
 	RoomID   string `json:"room_id"`
 	School   string `json:"school"`
 	RoomName string `json:"room_name"`
@@ -460,7 +441,6 @@ func (s *Service) GetReportConfig() ReportConfig {
 	if !s.getJSON(settingReport, &c) {
 		c = ReportConfig{}
 	}
-	c.Mode = "after_grading"
 	return c
 }
 
@@ -528,11 +508,10 @@ func (s *Service) SaveReportConfig(c ReportConfig, actor string) error {
 			return errors.New("上报地址必须是 http:// 或 https:// 开头的完整 URL")
 		}
 	}
-	c.Mode = "after_grading"
 	if err := s.setJSON(settingReport, c); err != nil {
 		return err
 	}
-	s.Audit(actor, "report_config_save", fmt.Sprintf("mode=%s url=%s", c.Mode, c.URL))
+	s.Audit(actor, "report_config_save", "url="+c.URL)
 	return nil
 }
 

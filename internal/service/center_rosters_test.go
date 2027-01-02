@@ -28,7 +28,7 @@ func TestPullAndDownloadCenterRosters(t *testing.T) {
 			kind := r.URL.Query().Get("kind")
 			all := []map[string]any{
 				{"id": "r1", "school": "椒江二职", "kind": "student", "title": "全校学生名单", "filename": "全校学生名单.csv", "size": len(csvData), "updated_at": "2026-12-31T00:00:00Z"},
-				{"id": "r2", "school": "椒江二职", "kind": "teacher", "title": "任课教师名单", "filename": "任课教师名单.csv", "size": len(teacherCSV), "updated_at": "2026-12-31T00:00:00Z"},
+				{"id": "r2", "school": "", "kind": "teacher", "title": "任课教师名单", "filename": "任课教师名单.csv", "size": len(teacherCSV), "updated_at": "2026-12-31T00:00:00Z"},
 				{"id": "r3", "school": "临海职校", "kind": "student", "title": "外校学生名单", "filename": "外校学生名单.csv", "size": len(csvData), "updated_at": "2026-12-31T00:00:00Z"},
 			}
 			var list []map[string]any
@@ -152,7 +152,7 @@ func TestPullCenterCandidatesAndConfirm(t *testing.T) {
 			kind := r.URL.Query().Get("kind")
 			var list []map[string]any
 			if kind == "teacher" {
-				list = []map[string]any{{"id": "t1", "school": "椒江二职", "kind": "teacher", "title": "教师名单", "filename": "教师名单.csv", "size": len(teacherCSV)}}
+				list = []map[string]any{{"id": "t1", "school": "", "kind": "teacher", "title": "教师名单", "filename": "教师名单.csv", "size": len(teacherCSV)}}
 			} else {
 				list = []map[string]any{{"id": "s1", "school": "椒江二职", "kind": "student", "title": "学生名单", "filename": "学生名单.csv", "size": len(studentCSV)}}
 			}

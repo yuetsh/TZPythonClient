@@ -111,15 +111,6 @@ func TestResolveRoomAssignsSchoolOnFirstSetup(t *testing.T) {
 		t.Fatalf("rooms after first setup = %+v err=%v", rooms, err)
 	}
 
-	// 历史遗留的 school 为空机房应归入当前本机学校并可见
-	now := nowStr()
-	if _, err := db.Exec(`INSERT INTO rooms(id,name,school,created_at,updated_at) VALUES('r_legacy','旧机房','','` + now + `','` + now + `')`); err != nil {
-		t.Fatal(err)
-	}
-	rooms, err = svc.ListRooms()
-	if err != nil || len(rooms) != 2 {
-		t.Fatalf("rooms with legacy orphan = %+v err=%v", rooms, err)
-	}
 }
 
 func TestDeleteConfiguredMachineRoomRejected(t *testing.T) {

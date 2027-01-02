@@ -3,8 +3,6 @@ package auth
 import (
 	"regexp"
 	"testing"
-
-	"golang.org/x/crypto/bcrypt"
 )
 
 func TestRandomTeacherPassword(t *testing.T) {
@@ -29,16 +27,5 @@ func TestPasswordCaseInsensitive(t *testing.T) {
 	}
 	if CheckPassword(hash, "TA1235") {
 		t.Fatal("wrong password should not match")
-	}
-}
-
-func TestPasswordLegacyHashStillWorks(t *testing.T) {
-	b, err := bcrypt.GenerateFromPassword([]byte("LegacyAb12"), passwordCost)
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacy := string(b)
-	if !CheckPassword(legacy, "LegacyAb12") {
-		t.Fatal("exact legacy password should still match")
 	}
 }

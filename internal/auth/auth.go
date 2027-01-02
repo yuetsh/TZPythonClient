@@ -27,11 +27,7 @@ func HashPassword(pw string) (string, error) {
 }
 
 func CheckPassword(hash, pw string) bool {
-	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(normalizePassword(pw))) == nil {
-		return true
-	}
-	// 兼容历史按原始大小写保存的密码哈希。
-	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(pw)) == nil
+	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(normalizePassword(pw))) == nil
 }
 
 func RandomToken(nBytes int) string {

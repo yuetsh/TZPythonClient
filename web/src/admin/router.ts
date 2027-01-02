@@ -26,7 +26,6 @@ export const router = createRouter({
     { path: '/proctor', name: 'proctor', component: ProctorTab, meta: { tab: 'proctor' } },
     { path: '/grading', name: 'grading', component: SubmissionsTab, meta: { tab: 'grading' } },
     { path: '/report', name: 'report', component: ReportTab, meta: { tab: 'report' } },
-    { path: '/ai', redirect: '/report' },
     { path: '/settings', name: 'settings', component: SettingsTab, meta: { tab: 'settings' } },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],

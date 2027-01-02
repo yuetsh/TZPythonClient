@@ -130,10 +130,6 @@ func (s *Service) DeleteClass(id string) error {
 
 func (s *Service) ListRooms(school ...string) ([]OrgItem, error) {
 	sch := s.orgSchoolFilter(school)
-	if sch != "" {
-		// 兼容历史上在保存本机学校前自动创建的机房（school 为空），归入当前本机学校
-		_, _ = s.db.Exec(`UPDATE rooms SET school=?, updated_at=? WHERE school=''`, sch, nowStr())
-	}
 	sqlStr := `SELECT r.id, r.school, r.name, r.note, r.sort_order, r.created_at, r.updated_at,
 		(SELECT COUNT(*) FROM students st WHERE st.room_id = r.id AND st.deleted_at='')
 		FROM rooms r`
@@ -268,15 +264,6 @@ func (s *Service) resolveRoomByNameOrID(v, sch string) (id string, err error) {
 	}
 	if err == nil {
 		return id, nil
-	}
-	// 兼容历史上在保存本机学校前自动创建、school 为空的机房：按名称接管并归入当前学校
-	if sch != "" {
-		var orphanID string
-		if e := s.db.QueryRow(`SELECT id FROM rooms WHERE name=? AND school='' LIMIT 1`, v).Scan(&orphanID); e == nil {
-			if _, e2 := s.db.Exec(`UPDATE rooms SET school=?, updated_at=? WHERE id=?`, sch, nowStr(), orphanID); e2 == nil {
-				return orphanID, nil
-			}
-		}
 	}
 	it, err := s.createRoom(sch, v, "")
 	if err != nil {

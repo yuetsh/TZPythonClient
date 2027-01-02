@@ -27,26 +27,30 @@ export function namePinyin(name: string): NamePinyin {
   return result
 }
 
-/** 统一查询串：忽略大小写与空白，ü 按 v 处理。 */
-export function normalizeSearchQuery(query: string): string {
+/** 将查询串按空白拆分为多个关键词：忽略大小写，ü 按 v 处理。 */
+export function splitSearchTerms(query: string): string[] {
   return String(query || '')
-    .trim()
     .toLowerCase()
-    .replace(/[\s\u3000]+/g, '')
     .replace(/ü/g, 'v')
+    .split(/[\s\u3000]+/)
+    .filter(Boolean)
+}
+
+function matchTerm(nameLower: string, examNo: string, py: NamePinyin, term: string): boolean {
+  return nameLower.includes(term) || examNo.includes(term) || py.full.includes(term) || py.initials.includes(term)
 }
 
 /**
  * 判断姓名/准考证号是否匹配搜索词：
  * 支持姓名原文、准考证号、完整拼音（hanke）和拼音缩写（hk）。
+ * 多个关键词以空格分隔，需全部匹配（AND）。
  */
 export function matchesPersonSearch(person: { name?: string; exam_no?: string }, query: string): boolean {
-  const q = normalizeSearchQuery(query)
-  if (!q) return true
+  const terms = splitSearchTerms(query)
+  if (!terms.length) return true
   const name = String(person.name || '')
-  if (name.toLowerCase().includes(q)) return true
-  const examNo = String(person.exam_no || '').toLowerCase()
-  if (examNo.replace(/\s+/g, '').includes(q)) return true
+  const nameLower = name.toLowerCase()
+  const examNo = String(person.exam_no || '').toLowerCase().replace(/\s+/g, '')
   const py = namePinyin(name)
-  return py.full.includes(q) || py.initials.includes(q)
+  return terms.every((term) => matchTerm(nameLower, examNo, py, term))
 }

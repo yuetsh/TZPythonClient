@@ -93,7 +93,7 @@
           v-model:value="centerModal.studentQuery"
           size="small"
           clearable
-          placeholder="搜索姓名（支持拼音、拼音缩写）或准考证号"
+          placeholder="搜索姓名（支持拼音、拼音缩写，空格分隔多个关键词）或准考证号"
         />
         <span v-if="centerModal.studentQuery.trim()" class="muted pick-search-count">匹配 {{ centerFilteredStudents.length }} 人</span>
       </div>

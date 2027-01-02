@@ -15,7 +15,7 @@
 - 学生点选班级与姓名，再输入准考证号登录，在线答题并提交
 - 每场考试时长一般在一小时以内，机房内几十名考生
 - 试卷、名单由数据中心（`tzpythoncenter`，独立仓库）统一维护；教师机负责拉取名单/试卷、组织场次、本地判分、把成绩上报数据中心
-- 外部使用流程：数据中心上传试卷（开启「允许拉取」）与名单 → 教师机首次设置本机学校/机房 → 拉取名单并确认本机房考生 → 拉取试卷、安排场次 → 学生答题 → 场次结束 →（中心来源试卷）考后取回答案重算客观题 → 手动上报成绩 → 数据中心查询/导出/统计
+- 外部使用流程：数据中心登记学校机房、上传并发布试卷与名单 → 教师机首次初始化管理员后从数据中心拉取学校/机房完成一次性绑定 → 拉取名单并确认本机房考生 → 拉取试卷、安排场次 → 学生答题 → 场次结束 →（中心来源试卷）考后取回答案重算客观题 → 手动上报成绩 → 数据中心查询/导出/统计
 
 ### 1.2 题型与判分
 
@@ -85,7 +85,7 @@
   - `wasm-cache/`（wazero 编译缓存，读写失败时回退到内存编译）
   - `logs\app.log`
   - `uploads\`（题干图片与上传记录）
-  - `config.json`（可选，覆盖默认配置）
+  - `runtime_port.txt`（单实例复用当前监听端口）
 - 启动后自动打开本机管理台页面；日志与界面显示学生访问地址 `http://<教师机IP>:<端口>`
 - Windows 下以 GUI 子系统构建（`-H=windowsgui`），双击不显示命令行黑框：
   - 系统托盘常驻图标，右键菜单“打开管理台 / 退出”；退出时优雅停止 HTTP 服务与后台 worker
@@ -122,7 +122,7 @@
 ## 4. 代码结构
 
 ```
-tzpython/
+tzpythonclient/
 ├── go.mod                      # go 1.20
 ├── README.md
 ├── docs/
@@ -143,7 +143,7 @@ tzpython/
 │   │   ├── org_students.go     # 班级/机房（按学校）、学生名单与导入
 │   │   ├── roster_parse.go / xlsx.go # CSV/JSON/XLSX 名单解析
 │   │   ├── center_rosters.go   # 数据中心名单拉取、候选解析、确认导入
-│   │   ├── exams.go            # 试卷 CRUD/校验/清洗、旧开考接口兼容
+│   │   ├── exams.go            # 试卷 CRUD/校验/清洗
 │   │   ├── paper_import.go     # JSON/ZIP 试卷导入与图片入库
 │   │   ├── center_papers.go    # 数据中心试卷列表/下载
 │   │   ├── paper_answers.go    # 考后从数据中心取回答案并重算
@@ -152,9 +152,10 @@ tzpython/
 │   │   ├── student_run.go      # 学生试运行（并发限制）
 │   │   ├── grading.go          # 客观题/填空判分、异常重试、总分汇总
 │   │   ├── blank_run.go        # 代码填空运行判分工具
-│   │   ├── worker.go           # 程序题/填空运行队列（单 worker）
+│   │   ├── worker.go           # 程序题/填空运行队列（4 个 worker）
 │   │   ├── submissions.go      # 提交列表/详情、上报配置、上报日志
 │   │   ├── report.go           # HTTP 上报（机房令牌 + HMAC）、手动推送
+│   │   ├── bindings.go         # 机房绑定/解除绑定与绑定记录
 │   │   ├── machine.go          # 本机学校机房设置、上报目录、默认值
 │   │   ├── export.go           # CSV / JSON 导出、数据库备份
 │   │   ├── uploads.go          # 题干图片上传与读取
@@ -162,11 +163,11 @@ tzpython/
 │   │   ├── clear.go            # 清空全部数据 / 清空学生名单
 │   │   └── info.go             # 服务概览（局域网地址、Python 状态等）
 │   └── httpapi/                # 路由、中间件、学生/管理 handler、导入解析
-├── migrations/                 # 0001–0009 SQL 迁移
+├── migrations/                 # 0001–0018 SQL 迁移
 ├── web/
 │   ├── src/shared/             # api 封装、公共样式
 │   ├── src/student/            # 学生端入口与答题页
-│   ├── src/admin/              # 管理台（Overview/Students/Exams/Submissions/Report/Settings）
+│   ├── src/admin/              # 管理台（身份设置/概览/名单/考试/监考/成绩/上报/设置）
 │   └── dist/                   # 构建产物（不纳入版本库）
 └── build.sh                    # 前端构建 + 交叉编译
 ```
@@ -201,7 +202,7 @@ PRAGMA busy_timeout=5000;
   - `source`：空为本地试卷，`center` 为数据中心拉取试卷（只读）
   - `center_paper_id`：对应中心试卷 ID，用于去重
   - `answers_ready`：中心试卷是否已取回答案（0/1）
-  - `status/start_at/end_at/room_id` 仅兼容旧单考试模型；当前考试通过 `exam_sessions` 安排
+  - `status/start_at/end_at/room_id` 为历史字段；当前考试通过 `exam_sessions` 安排
 - `exam_sessions(id, exam_id, room_id, name, start_at, end_at, status, created_at, updated_at)`：场次，`status` 存储为 `scheduled` / `ended`，running 与 closing 由时间动态计算
 - `exam_session_students(session_id, exam_no)`：场次考生名单
 - `student_login_bindings(session_id, exam_no, ip, bound_at)`：场次内学生登录机位绑定，主键 `(session_id, exam_no)`，唯一索引 `(session_id, ip)`（`ip<>''` 时唯一）；同一场次一个考号只绑定一个 IP、一个 IP 只绑定一个考号，下一场次重新绑定
@@ -221,24 +222,23 @@ PRAGMA busy_timeout=5000;
 - `report_logs(id, kind, payload_id, count, status, error, created_at)`：上报日志
 - `audit_logs(id, actor, action, detail, created_at)`：审计日志
 
-### 5.3 迁移要点（0001–0012）
+### 5.3 迁移要点（0001–0018）
 
 - 0001 初始表结构
 - 0002 `students.school`
-- 0003 学生登录改为姓名 + 考号，清空历史密码哈希
-- 0004 场次化：新建 `exam_sessions`、`exam_session_students`；重建 `submissions` 唯一键改为 `(session_id, exam_no)`，旧数据生成默认场次
+- 0003 学生登录改为姓名 + 考号，清空旧密码哈希
+- 0004 场次化：新建 `exam_sessions`、`exam_session_students`；重建 `submissions` 唯一键改为 `(session_id, exam_no)`
 - 0005 `classes`/`rooms` 增加 `school` 并按校唯一
 - 0006 `exams` 增加 `source`、`center_paper_id`、`answers_ready`
 - 0007 `students.deleted_at`
 - 0008 `sessions.last_seen_at`
 - 0010 `submissions.score_version`、`synced_version`
-- 0012 `students.login_code`（已停用）
 - 0013 待判队列部分索引
-- 0014 `students.login_code_center`（已停用）
-- 0015 `submissions.draft_seq` 保存每份草稿最新序号。
-- 0016 删除 `students.login_code`、`students.login_code_center`
+- 0015 `submissions.draft_seq` 保存每份草稿最新序号
 - 0017 场次学生登录机位绑定 `student_login_bindings` 与登录审计 `student_login_events`
-- 0018 移除 `exams.center_updated_at`、`exams.center_paper_version`
+- 0018 移除数据中心试卷的更新时间与内容版本字段；0009、0011、0012、0014、0016 为已移除功能的字段增删迁移，当前 schema 以 5.2 为准
+
+项目不保留旧数据兼容：迁移只需按当前 schema 顺序执行，不提供历史数据回填或旧字段兼容。
 
 ---
 
@@ -254,15 +254,15 @@ PRAGMA busy_timeout=5000;
   - 管理员 Cookie `sid_admin`（Path `/api/admin`，12 小时）；学生 Cookie `sid_student`（Path `/api/student`，8 小时）
   - 同一账号再次登录会使旧会话失效；管理员登出调用 `DeleteSession` 删除服务端会话
   - 管理端非 GET 请求需带 `X-CSRF-Token`（`/login`、`/setup`、`/recover` 除外）
-  - 登录失败限速：5 次/5 分钟锁定 5 分钟（学生按考号与 IP 分别计数，管理端按账号与 IP）
+  - 登录失败限速：5 次/5 分钟锁定 5 分钟（学生按考号与 IP 分别计数，管理员按用户名）
   - 后台每 30 秒清理过期会话
 
-### 6.2 本机学校与机房
+### 6.2 机房绑定与本机学校/机房
 
-- 首次进入管理台弹出「设置本机学校与机房」：从数据中心 `/api/directory` 拉取已登记学校机房供选择
-- 设置项 `school`（本机学校）与 `room_id`（本机房）：首次设置/保存时 `room_name` 可按名称查找或自动创建机房并归属本机学校
+- 首次初始化管理员后必须完成机房绑定：从数据中心 `/api/directory` 拉取已登记学校机房，选择后调用 `POST /api/rooms/bind` 一次性绑定并取得机房令牌
+- 绑定结果写入 `report_config`（token、room_id、school、room_name）并同步本机设置 `school` / `room_id`；绑定后学校、机房与上报地址均不可修改
 - 作用：
-  - 拉取数据中心名单/候选必须已设置本机学校；导入时只保留本校行
+  - 拉取数据中心名单/候选与试卷必须已绑定机房（使用机房令牌）；导入时只保留本校行
   - 上报配置未填学校/机房名称时用于补齐默认值
   - 管理台班级/机房列表按本机学校过滤与归属
   - 删除已设置为本机机房的机房会被拒绝
@@ -281,7 +281,7 @@ PRAGMA busy_timeout=5000;
   - 班级/机房按名称匹配，不存在自动创建；`kind=teacher` 未填班级归入「教师」班级
   - `replace=1`：先把现有学生标记软删除再导入（旧学生可恢复，不删场次名单）；同考号 upsert
 - **从数据中心拉取**：
-  - `GET /api/admin/students/center?kind=student|teacher` 列出中心名单（须已设置本机学校）
+  - `GET /api/admin/students/center?kind=student|teacher` 列出中心名单（须已绑定机房并携带机房令牌）
   - 推荐流程：`GET /api/admin/students/center/candidates` 获取学生/教师候选 → 前端按班级多选、取消请假学生、勾选任课老师并预览 → `POST /api/admin/students/center/confirm` 导入为本机房考生：
     - 学生保留班级，空班级归一为「未分班」，统一归入本机机房
     - 任课老师归入「教师」班级；教师名单未填准考证号时按 `sha1(school+"\x00"+name)` 生成稳定考号 `TA+4位数字`（与数据中心规则一致，拉取候选时即返回该考号）
@@ -309,7 +309,7 @@ PRAGMA busy_timeout=5000;
 
 - **地址推导**：上报配置 `report.url` 推导中心根地址（如 `https://tzpython.xuyue.cc/api/report` → `https://tzpython.xuyue.cc`）；未配置时使用 `DefaultReportURL`；完成机房绑定（`report.token` 非空）时请求携带 `Authorization: Bearer <token>`
 - **拉取**：
-  - `GET /api/admin/exams/center` 列出中心 `public=1` 试卷
+  - `GET /api/admin/exams/center` 列出中心已发布且 `public=1` 的试卷
   - `POST /api/admin/exams/import-center` 下载 `.json/.zip` 并走导入流程，标记 `source=center`、`center_paper_id`、`answers_ready=0`
   - 列表、下载和取答案都要求有效机房令牌。
 - **只读**：本地保存/编辑接口对 `source=center` 试卷返回“数据中心拉取的试卷不能修改”；不能用不同来源覆盖
@@ -340,7 +340,6 @@ PRAGMA busy_timeout=5000;
 - **结束**：`POST /sessions/{id}/end` 或后台每 2 秒扫描 `end_at + 30 秒宽限 <= now` 自动结束；非空草稿提交成功后写 `status=ended`，自动收卷保留原 `end_at`；把该场 `status=draft` 且 `answers_json` 非空的记录自动提交（空草稿不自动提交，显示缺考）；结束后若满足条件触发取答案
 - **延时**：`POST /sessions/{id}/extend` 仅进行中，1–600 分钟；更新 `end_at` 前再次检查冲突
 - **删除**：进行中不能删；有任何提交记录（含草稿）不能删；删除时同时删除场次名单
-- **旧接口兼容**：`POST /api/admin/exams/{id}/start` 会按试卷默认机房与全部启用未删除学生创建一场立即开始的场次
 - **判分/复习**：场次列表/详情返回考生、提交数/已提交数、剩余秒数
 
 ### 6.7 学生端
@@ -398,23 +397,23 @@ PRAGMA busy_timeout=5000;
 
 ### 6.9 上报与数据中心对接
 
-- 配置 `report_config`：`{url, token, mode, room_id, school, room_name}`；`mode` 固定 `after_grading`（保留兼容旧配置）
-- 管理台「数据中心上报」页可配置：
-  - 上报地址（默认 `https://tzpython.xuyue.cc/api/report`，本地调试可通过已有配置使用 `http://127.0.0.1:9000/api/report`）；绑定后界面只读，不能再修改上报地址
+- 配置 `report_config`：`{url, token, mode, room_id, school, room_name}`；`mode` 固定为 `after_grading`
+- 数据中心上报页展示与绑定流程：
+  - 上报地址默认 `https://tzpython.xuyue.cc/api/report`，页面只读显示；绑定后不能再修改上报地址
   - 机房绑定（一次性）：首次初始化管理员（用户名为教师真实姓名）后必须立即完成绑定，不能跳过；从数据中心拉取的学校/机房列表中选择（不能手填），向中心 `POST /api/rooms/bind` 提交 `{school, room_name, room_id, client_name, remark=管理员姓名}`。中心机房空闲时直接绑定并返回 `{status:"approved", school, room_name, room_id, token}`；机房已被其他教师机绑定时返回 409 拒绝，需中心管理员先解除绑定。教师机把机房令牌写入 `report_config`（token、room_id、school、room_name），绑定记录写入 `report_binding`，并把本机学校/机房设置（`school`、`room_id`）同步为绑定结果。绑定后不能更改学校/机房或重新绑定；绑错只能在「系统设置」删除所有数据后重新初始化并绑定
   - 绑定接口：`POST /api/rooms/bind`（公开，请求带 `User-Agent: tzpythonclient/<版本> (<系统>)`，`remark` 为当前管理员姓名）；中心管理端「学校与机房」展示已绑定教师、机器与 IP，并提供解除绑定（轮换令牌使原教师机失效）
-  - 自动解除绑定：教师退出登录、删除所有数据时，教师机凭当前机房令牌调用中心 `POST /api/rooms/unbind` `{room_id, token}` 解除绑定，并清空本机令牌与绑定记录。数据中心不可达时保留本机凭据不丢，避免产生无法解除的残留绑定
+  - 自动解除绑定：教师退出登录、删除所有数据时，教师机凭当前机房令牌调用中心 `POST /api/rooms/unbind` `{room_id, token}` 解除绑定，并清空本机令牌与绑定记录。退出登录时若数据中心不可达会保留本机凭据，便于再次解除；删除所有数据会尽力解除绑定后清空本机数据，中心不可达时可能需由中心管理员手动解除
   - 学校名称、机房名称、机房 ID 由绑定结果自动写入
 - 鉴权（必须使用机房令牌）：
   - `Authorization: Bearer <token>`；上报批次另带 `X-Signature: hex(HMAC-SHA256(token, 原始请求体))`
-  - 中心不再支持免令牌按学校+机房名称上报，答案接口同样校验机房令牌
+  - 中心按机房令牌识别学校与机房；试卷、名单与答案接口同样校验机房令牌
   - 均带 `X-Room-Id`
 - 推送范围与流程（`PushNow`）：
   - 仅 `status=submitted`、`grading_status='graded'`、`synced=0`，且（试卷非 center 或 `answers_ready=1`）的记录
   - 按 `(exam_id, session_id)` 分组，每次取一个组（`MAX(id) DESC`）拼批次 POST；校验中心回执的批次号、接收数量、写入数量和重复记录数后，按 `client_uuid`、`revision` 和 `score_version` 确认同步，循环直到没有待推送组
   - 非 2xx/网络错误：写 `sync_error` 与失败日志，提交保持未同步
   - 并发保护：`pushMu.TryLock`，重复触发返回“正在上报中，请稍候”
-  - **只有手动触发**（管理台按钮或 `POST /api/admin/report/push`），不受任何 `enabled` 开关影响（字段已不存在）
+  - **只有手动触发**（管理台按钮或 `POST /api/admin/report/push`）
 - 上报记录结构见 [api.md](api.md) §4
 - 成绩导出：`GET /api/admin/export/submissions.csv|json`（可按 `exam_id`、`session_id`）
 
@@ -465,21 +464,12 @@ PRAGMA busy_timeout=5000;
   - 名单：`classes*`、`rooms*`、`students*`、`students/center*`
   - 试卷与场次：`exams*`、`exams/center`、`exams/import-center`、`exams/{id}/fetch-answers`、`exams/{id}/submitted-exam-nos`、`sessions*`
   - 成绩与导出使用 `submissions*`、`submissions/{id}/retry`、`export/submissions.csv|json`
-  - 上报与数据：`report/config`、`report/push`、`report/logs`、`report/directory`、`data/export`、`data/import`
+  - 上报与数据：`report/config`、`report/binding`、`report/push`、`report/logs`、`report/directory`、`data/export`、`data/import`
 - 静态资源：`/` 学生端、`/admin` 管理台、`/files/*` 题干图片
 
 ---
 
-## 9. 历史兼容与已移除功能
-
-- **AI 阅卷已移除**：原 `internal/grader`（DeepSeek 客户端）、`internal/service/ai.go`、AI 配置/测试接口、`adopt-ai` 接口与前端 AI 面板均已删除；程序题统一由 OJ 测试用例判分
-- 教师机不提供人工评分接口；试卷在线编辑、版本归档与按版本取答案、考中勘误、争议题改分/作废与学生试题更新提示均已移除，已安排场次固定使用原卷。
-- 原 `/admin/ai` 前端路由重定向到 `/admin/report`（「数据中心上报」）
-- 原 `teacher_name` 上报字段已从教师机配置移除；中心仍兼容接收旧版本教师机上报的 `teacher_name`
-
----
-
-## 10. 构建与兼容
+## 9. 构建与运行环境
 
 ```bash
 # 依赖：Bun（构建前端）、Go（支持 GOTOOLCHAIN 自动下载 go1.20.14）
@@ -493,7 +483,7 @@ PRAGMA busy_timeout=5000;
 
 ---
 
-## 11. 已知边界与注意事项
+## 10. 已知边界与注意事项
 
 1. 截止前最后 30 秒每次修改立即保存，递增的 `draft_seq` 防止旧请求覆盖新答案。截止后的 30 秒只能按原场次确认已保存的草稿，不接受新作答。
 2. 中心卷的客观题在取回答案前处于等待状态，整卷成绩留空。上报要求 `answers_ready=1`，未完成机房绑定无法取答案和上报。

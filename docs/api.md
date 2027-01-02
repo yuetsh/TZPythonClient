@@ -6,7 +6,7 @@
 { "code": 0, "message": "ok", "data": {} }
 ```
 
-常见错误码：`40001` 参数/业务错误（HTTP 400）、`40100` 未登录（401）、`40101` 会话失效/被踢（401）、`40301` CSRF 校验失败（403）、`40302` 首次初始化非本机请求（403）、`40901` 需先修改初始密码（403）、`40401` 不存在（404）、`50000` 服务器内部错误（500）。
+常见错误码：`40001` 参数/业务错误（HTTP 400）、`40100` 未登录（401）、`40101` 会话失效/被踢（401）、`40300` 跨站请求被拒绝（403）、`40301` CSRF 校验失败（403）、`40302` 首次初始化/找回密码非本机请求（403）、`40400` 接口不存在（404）、`40401` 资源不存在（404）、`40901` 需先修改初始密码（403）、`50000` 服务器内部错误（500）。
 
 ## 1. 认证
 
@@ -15,7 +15,7 @@
 - 首次启动且没有任何管理员账号时，需要在教师机本机（回环地址或本机网卡地址）调用 `GET /api/admin/setup` 查看状态、`POST /api/admin/setup` 设置第一个管理员账号 `{username, password}`（成功即下发会话 Cookie 并返回 `csrf_token`）；`username` 为必填的教师真实姓名（2-32 位中文、字母、数字、`_ . -`）；非本机请求返回 403/40302，已有管理员时返回 400/40001。
 - 忘记管理员密码时，在教师机本机调用 `POST /api/admin/recover` `{password}`：把管理员主账号（首个管理员）重置为指定新密码并自动登录，返回 `{csrf_token, username}`；非本机请求返回 403/40302。其他教师账号不受影响。
 - 经 `--reset-admin` 重置的密码首次登录后必须先调用 `POST /api/admin/password` 修改密码，否则除 `/me`、`/password`、`/logout` 外均返回 403/40901。
-- 登录失败限速：同一准考证号或 IP 5 次/5 分钟失败后锁定 5 分钟。
+- 登录失败限速：5 次/5 分钟失败后锁定 5 分钟（学生按准考证号与 IP 分别计数，管理员按用户名）。
 
 ## 2. 学生端接口
 
@@ -97,9 +97,9 @@
 | POST | `/api/admin/students` | `{exam_no, school, name, class_id, room_id, status}`（更改姓名、学校、禁用或删除账号会注销该学生的会话） |
 | DELETE | `/api/admin/students/{examNo}` | 删除学生（软删除：不再显示且不能登录，注销其会话，保留场次名单与历史数据，可恢复） |
 | POST | `/api/admin/students/{examNo}/restore` | 恢复已删除学生 |
-| GET | `/api/admin/students/center?kind=student\|teacher` | 从数据中心拉取本校名单库列表（`GET {中心}/api/rosters?school=<本机学校>[&kind=teacher]`，本机学校未设置时返回错误），返回 `[{id, school, kind, title, filename, size, updated_at, created_at}]` |
+| GET | `/api/admin/students/center?kind=student\|teacher` | 从数据中心拉取本校名单库列表（`GET {中心}/api/rosters?kind=...[&school=<本机学校>]`，需已绑定机房并携带机房令牌），返回 `[{id, school, kind, title, filename, size, updated_at, created_at}]` |
 | POST | `/api/admin/students/import-center` | `{"id", "kind"?, "replace"?}`：从数据中心下载该名单（`GET {中心}/api/rosters/{id}/download`，`.csv` / `.json` / `.xlsx`）并走本机名单导入流程（`kind=teacher` 时未填班级归入「教师」；非本机学校的行跳过），返回 `{imported, errors, filename}` |
-| GET | `/api/admin/students/center/candidates` | 从数据中心拉取本校学生/教师名单并解析为结构化候选：`{classes:[{name, student_count}], students:[{exam_no, school, name, class_name}], teachers:[{exam_no, school, name}]}`（需已设置本机学校；教师名单未填准考证号时按学校+姓名生成 `TA`+4 位稳定考号） |
+| GET | `/api/admin/students/center/candidates` | 从数据中心拉取本校学生/教师名单并解析为结构化候选：`{classes:[{name, student_count}], students:[{exam_no, school, name, class_name}], teachers:[{exam_no, school, name}]}`（需已绑定机房；教师名单未填准考证号时按学校+姓名生成 `TA`+4 位稳定考号） |
 | POST | `/api/admin/students/center/confirm` | `{"students":[...], "teachers":[...], "replace"?}`：把勾选的学生与任课老师导入为本机房本场考试考生（学生保留班级、任课老师归入「教师」班级，统一归入本机设置的机房；未填准考证号的教师按学校+姓名生成稳定考号 `TA`+4 位数字），返回 `{imported, errors}` |
 | POST | `/api/admin/uploads` | multipart：`file`（png/jpg/gif/webp，≤5 MB）→ `{"url":"/files/<32hex>.<ext>"}` |
 | GET | `/api/admin/exams` | 考试/试卷列表 |
@@ -125,7 +125,7 @@
 | GET | `/api/admin/report/config` | 查询 `{url, token, mode, room_id, school, room_name}`；`token`/`room_id`/`school`/`room_name` 由机房绑定流程自动写入，上报地址绑定后不可修改。`url` 为空时使用默认数据中心 `https://tzpython.xuyue.cc` |
 | GET | `/api/admin/report/binding` | 查询本机机房绑定状态：`{status, school, room_name, room_id, claimed_at?, message?}`，`status` 为 `unbound`（未绑定）或 `approved`（已绑定），仅读取本机记录不访问数据中心 |
 | POST | `/api/admin/report/binding` | `{school, room_name, room_id?}`：向数据中心绑定机房（`POST {中心}/api/rooms/bind`，申请人自动取当前管理员姓名）。机房空闲时直接绑定成功并返回 `{status:"approved", school, room_name, room_id, ...}`；机房已被其他教师机绑定时返回 400 错误；本机已绑定后不能重新绑定 |
-| GET | `/api/admin/report/directory` | 从数据中心拉取公开的学校机房目录（`GET {中心}/api/directory`），返回 `{schools, rooms:[{school, room_name}]}`，用于首次登录选择本机学校机房；中心不可达返回 400 |
+| GET | `/api/admin/report/directory` | 从数据中心拉取公开的学校机房目录（`GET {中心}/api/directory`），返回 `{schools, rooms:[{room_id, school, room_name}]}`，用于首次绑定选择本机学校机房；中心不可达返回 400 |
 | POST | `/api/admin/report/push` | 立即上报未同步记录，返回 `{count, message}` |
 | GET | `/api/admin/report/logs` | 最近 50 条上报日志 |
 
@@ -186,7 +186,7 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 
 手动点击「数据中心上报 → 立即上报」（`POST /api/admin/report/push`）推送未同步的成绩。地址留空时使用默认中心。中心卷未取回答案时跳过该卷。其余待上报答卷如有未完成判分的记录，会拒绝本次上报。后台没有定时上报。重判后原提交的 `revision` 递增，需再次手动上报；成绩或判分状态变化时还会递增 `score_version` 并重置 `synced=0`（即使原记录已上报也会重新进入待上报），回执核对 `revision`、`score_version` 与 `client_uuid`。未出分时 JSON 导出的 `total_score` 为 `null`。
 
-按场次逐批上报：每次取出尚未同步数据中的一个场次（同一试卷的不同场次分开成批，兼容旧数据无场次时以 `exam_id` 作为场次键），合成一批 POST JSON，直到没有未同步记录：
+按场次逐批上报：每次取出尚未同步数据中的一个场次（同一试卷的不同场次分开成批），合成一批 POST JSON，直到没有未同步记录：
 
 ```json
 {
@@ -235,13 +235,13 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 }
 ```
 
-`multiple_partial` 与 `questions` 是随批次上报的试卷题目快照（仅用于数据中心提交详情展示，不参与判分）：题干转为纯文本，不含图片本体与程序题测试用例。旧版教师机不传这两个字段时仍可正常上报，中心提交详情退回显示各题得分与原始作答。
+`multiple_partial` 与 `questions` 是随批次上报的试卷题目快照（仅用于数据中心提交详情展示，不参与判分）：题干转为纯文本，不含图片本体与程序题测试用例。
 
 请求头：
 
 - `Content-Type: application/json`
 - `X-Room-Id: <room_id>`（优先 `report.room_id`，其次系统设置的本机房 ID，最后 `"room"`）
-- **机房绑定与令牌（必须）**：上报、拉取试卷/名单与考后取答案统一使用机房绑定得到的令牌，请求携带 `Authorization: Bearer <token>`；上报批次另带 `X-Signature: hex(HMAC-SHA256(token, 原始请求体))`。中心按令牌绑定的机房（学校、机房名称、`room_id`）识别，不再支持免令牌按学校机房名称上报，也不再需要人工分发上报码。
+- **机房绑定与令牌（必须）**：上报、拉取试卷/名单与考后取答案统一使用机房绑定得到的令牌，请求携带 `Authorization: Bearer <token>`；上报批次另带 `X-Signature: hex(HMAC-SHA256(token, 原始请求体))`。中心按令牌绑定的机房（学校、机房名称、`room_id`）识别身份。
 - **绑定流程（一次性）**：中心管理台先在「学校与机房」登记学校与机房；教师机首次初始化管理员（真实姓名）后必须立即从数据中心拉取的学校/机房列表中选择并调用 `POST {中心}/api/rooms/bind`（带上学校、机房名称、`room_id`、计算机名与管理员姓名），中心机房空闲时直接绑定成功、轮换令牌并在响应中返回机房令牌，教师机保存到上报配置；绑定不能跳过，完成后不能更改上报地址或重新绑定，绑错只能在「系统设置」删除所有数据后重新初始化并绑定。机房已被其他教师机绑定时中心返回 409 拒绝，需管理员在「学校与机房」解除绑定。教师退出登录或删除所有数据时调用 `POST {中心}/api/rooms/unbind` 解除绑定；解除后原教师机令牌立即失效。
 - 考后从数据中心取回答案（`POST /api/admin/exams/{id}/fetch-answers`）使用同一机房令牌，各机房只在自己场次结束后才取答案，互不影响。
 
@@ -250,7 +250,7 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 - 教师机仅在收卷完成后推送。中心需返回 2xx、`code=0` 和匹配的 `data.batch_id`。`received` 必须等于批次数量且等于 `inserted + updated + ignored`。`duplicates` 必须存在且等于 `ignored`。
 - 只有内容和版本相同的重复记录可确认同步。回执缺失或含冲突时保留待上报状态。写回 `synced=1` 前还会校验 `client_uuid`、`revision` 和 `score_version` 未变。
 - 非 2xx 或网络错误：记录 `sync_error` 与失败日志，提交保持未同步，待下次手动“立即上报”重试（同一时间只允许一个上报任务，重复触发返回“正在上报中，请稍候”）。
-- 中心端按 `(room_id, session_id, exam_no)` 做 upsert，`client_uuid` 用于幂等去重；`session_id` 缺省时回退为 `exam_id`。
+- 中心端按 `(room_id, session_id, exam_no)` 做 upsert，`client_uuid` 用于幂等去重。
 - 失败时不会丢失本地数据；也可随时用“导出成绩 JSON/CSV”导出成绩。
 - **换机判分**：考试结束后来不及判分时，可在“系统设置 → 数据迁移”下载整机数据包，到另一台电脑安装程序并完成首次设置后导入该数据包，继续判分，判分完成后按上述上报配置推送到数据中心（数据包内已包含本机学校机房、上报配置与机房绑定，导入后可直接使用）。数据包内含机房令牌，请妥善保管。
 

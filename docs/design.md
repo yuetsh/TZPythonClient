@@ -141,7 +141,6 @@ tzpythonclient/
 │   │   ├── service.go          # 会话、限速、设置、审计、后台循环（运行队列 + 超时检查）
 │   │   ├── admin.go / admins.go# 管理员初始化、找回、登录、改密、教师账号管理
 │   │   ├── org_students.go     # 班级/机房（按学校）、学生名单与导入
-│   │   ├── roster_parse.go / xlsx.go # CSV/JSON/XLSX 名单解析
 │   │   ├── center_rosters.go   # 数据中心名单拉取、候选解析、确认导入
 │   │   ├── exams.go            # 试卷 CRUD/校验/清洗
 │   │   ├── paper_import.go     # JSON/ZIP 试卷导入与图片入库
@@ -157,9 +156,9 @@ tzpythonclient/
 │   │   ├── report.go           # HTTP 上报（机房令牌 + HMAC）、手动推送
 │   │   ├── bindings.go         # 机房绑定/解除绑定与绑定记录
 │   │   ├── machine.go          # 本机学校机房设置、上报目录、默认值
-│   │   ├── export.go           # CSV / JSON 导出、数据库备份
+│   │   ├── export.go           # CSV 导出、数据库备份
 │   │   ├── uploads.go          # 题干图片上传与读取
-│   │   ├── clear.go            # 清空全部数据 / 清空学生名单
+│   │   ├── clear.go            # 清空全部数据
 │   │   └── info.go             # 服务概览（局域网地址、Python 状态等）
 │   └── httpapi/                # 路由、中间件、学生/管理 handler、导入解析
 ├── migrations/                 # 0001–0020 SQL 迁移
@@ -253,6 +252,7 @@ PRAGMA busy_timeout=5000;
 - **`--reset-admin`**：重置管理员主账号密码，`must_change=1`；首次登录后必须先改密，否则除 `/me`、`/password`、`/logout` 外返回 403/40901。
 - **会话**：
   - 管理员 Cookie `sid_admin`（Path `/api/admin`，12 小时）；学生 Cookie `sid_student`（Path `/api/student`，8 小时）
+  - 管理员会话从登录起固定 12 小时，操作不续期。登录后管理接口或成绩下载返回 401 时，管理台关闭弹窗并返回登录页，提示「登录已过期，请重新登录」。不额外轮询，不解除绑定。
   - 同一账号再次登录会使旧会话失效；管理员登出调用 `DeleteSession` 删除服务端会话
   - 管理端非 GET 请求需带 `X-CSRF-Token`（`/login`、`/setup`、`/recover` 除外）
   - 登录失败限速：5 次/5 分钟锁定 5 分钟（学生按考号与 IP 分别计数，管理员按用户名）
@@ -276,12 +276,8 @@ PRAGMA busy_timeout=5000;
 - 学生所属机房不影响登录；参加哪场考试由场次考生名单决定
 - 登录页仅返回进行中场次的班级与姓名，没有进行中场次时取下一开考时间的名单。无场次返回空列表。同班同名合并，准考证号由学生输入。
 - 登录成功后的学生会话绑定场次和来源 IP；此后读取考试/状态、保存、提交、试运行都只作用于 token 所属场次，不会自动切换到下一场。进入下一场需要退出并重新登录；场次改期、将该考生移出名单、解除机位绑定或删除场次/试卷后原 token 立即失效（401/40101）。
-- **名单解析与导入规则**（`ParseRosterFile`，数据中心名单导入共用）：
-  - 支持 CSV / JSON / XLSX（第一个工作表；数值单元格按原始文本读取）
-  - CSV 支持 UTF-8（带/不带 BOM）或 GBK，可带表头自动映射（`学校/班级/姓名/准考证号/机房` 及英文列名），无表头按旧顺序 `exam_no,name,class_name,room_id,password`（密码忽略）
-  - JSON 为对象数组，`exam_no`、`name` 必填，`school`、`class_name`、`room_id` 可选
-  - 学校未填取本机学校；本机已设置学校时其他学校行跳过并计入 `errors`
-  - 班级/机房按名称匹配，不存在自动创建；`kind=teacher` 未填班级归入「教师」班级
+- **名单导入规则**
+  - 数据中心从 CSV 录入名单。教师机通过 `GET /api/roster-entries` 读取本校学生和教师条目，按考号去重。
   - `replace=1`：先把现有学生标记软删除再导入（旧学生可恢复，不删场次名单）；同考号 upsert
 - **从数据中心拉取**：
   - 流程：`GET /api/admin/students/center/candidates` 获取学生/教师候选 → 前端按班级多选、取消请假学生、勾选任课老师并预览 → `POST /api/admin/students/center/confirm` 导入为本机房考生：
@@ -419,17 +415,14 @@ PRAGMA busy_timeout=5000;
   - 并发保护：`pushMu.TryLock`，重复触发返回“正在上报中，请稍候”
   - **只有手动触发**（管理台按钮或 `POST /api/admin/report/push`）
 - 上报记录结构见 [api.md](api.md) §4
-- 成绩导出：`GET /api/admin/export/submissions.csv|json`（可按 `exam_id`、`session_id`）
+- 成绩导出使用 `GET /api/admin/export/submissions.csv?exam_id=`，导出该考试全部已提交成绩。
 
 ### 6.10 清空与备份
 
 - **清空全部数据** `POST /api/admin/clear-data`（`confirm=DELETE_ALL`）：
   - 删除前先凭当前令牌调用中心 `POST /api/rooms/unbind` 解除机房绑定；随后删除班级、机房、学生、试卷、场次及名单、提交/得分/运行、上传图片（记录 + 磁盘文件）、上报日志、审计日志、全部会话（学生与管理员）与登录失败记录、管理员账号（含密码）、全部设置（`school`/`room_id`/`report_config`/`report_binding`/`python_path`），并删除数据目录下的数据库备份文件与 `initial_admin_password.txt`
   - 清除管理员登录 Cookie；清空后 `needs_setup=true`，恢复到首次使用前的全新状态，需重新在教师机本机初始化管理员账号
-- 清空全部数据会递增判题数据代次，使清空前已排队或正在执行的任务结果被丢弃；清空学生名单保留提交与判题数据，不改变代次
-- **清空学生名单** `POST /api/admin/clear-students`（`confirm=CLEAR_STUDENTS`）：
-  - 删除学生、班级、除本机当前机房外的其他机房、全部场次考生名单、学生会话与学生登录失败记录
-  - 保留本机机房（顶部学校/机房设置不丢）、试卷、场次、提交成绩、上传图片、上报日志、管理员与本机/上报配置
+- 清空全部数据会递增判题数据代次，使清空前已排队或正在执行的任务结果被丢弃
 - **数据库备份** `POST /api/admin/settings/backup`：`VACUUM INTO` 到指定路径
 
 ### 6.11 图片
@@ -457,10 +450,10 @@ PRAGMA busy_timeout=5000;
 - 学生端 `/api/student/*`：`students`、`login`、`logout`、`exam`、`answers`、`submit`、`status`、`run-code`
 - 管理端 `/api/admin/*`：
   - 认证：`setup`、`recover`、`login`、`logout`、`me`、`password`、`admins*`
-  - 基础：`info`、`settings`、`settings/backup`、`machine/options`、`clear-data`、`clear-students`
+  - 基础：`info`、`settings`、`settings/backup`、`machine/options`、`clear-data`
   - 名单：`classes`（只读列表）、`students*`、`students/center/candidates`、`students/center/confirm`
   - 试卷与场次：`exams`（列表/详情/删除）、`exams/center`、`exams/import-center`、`exams/{id}/fetch-answers`、`exams/{id}/submitted-exam-nos`、`sessions*`
-  - 成绩与导出使用 `submissions*`、`submissions/{id}/retry`、`export/submissions.csv|json`
+  - 成绩与导出使用 `submissions*`、`submissions/{id}/retry`、`export/submissions.csv`
   - 上报与数据：`report/config`、`report/binding`、`report/push`、`report/logs`、`report/directory`
 - 静态资源：`/` 学生端、`/admin` 管理台、`/files/*` 题干图片
 
@@ -486,5 +479,4 @@ PRAGMA busy_timeout=5000;
 2. 中心卷的客观题在取回答案前处于等待状态，整卷成绩留空。上报要求 `answers_ready=1`，未完成机房绑定无法取答案和上报。
 3. 中心试卷发布后内容不可修改；需要调整时请新建试卷。
 4. 代码检查使用正则，注释或字符串也可能命中。原生扩展不可用。
-5. `clear-students` 会删除其他机房并清空全部场次考生名单，但保留场次本身与提交成绩。
-6. 上报仅手动触发；`PushNow` 不受开关限制，只检查上报地址是否配置。
+5. 上报仅手动触发；`PushNow` 不受开关限制，只检查上报地址是否配置。

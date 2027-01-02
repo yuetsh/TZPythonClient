@@ -33,20 +33,6 @@ func (s *Service) resolveExportExamID(examID string) (string, error) {
 	return "", errors.New("暂无可导出的考试")
 }
 
-// ExportJSON 导出某场考试全部已提交记录（格式同 8.2 上报 records 数组）。
-func (s *Service) ExportJSON(examID string) ([]byte, error) {
-	id, err := s.resolveExportExamID(examID)
-	if err != nil {
-		return nil, err
-	}
-	cfg := s.GetReportConfig()
-	records, _, err := s.buildReportRecords(id, "", cfg, false)
-	if err != nil {
-		return nil, err
-	}
-	return json.MarshalIndent(records, "", "  ")
-}
-
 func formatAnswer(q model.Question, raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
@@ -127,6 +113,9 @@ func (s *Service) ExportCSV(examID string) ([]byte, error) {
 		list = append(list, r)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 
 	var buf bytes.Buffer
 	buf.WriteString("\xef\xbb\xbf")
@@ -137,7 +126,7 @@ func (s *Service) ExportCSV(examID string) ([]byte, error) {
 			header = append(header, q.ID+"_得分", q.ID+"_作答")
 		}
 	}
-	_ = w.Write(header)
+	_ = w.Write(csvTextRow(header))
 	fmtScore := func(p *float64) string {
 		if p == nil {
 			return ""
@@ -167,7 +156,7 @@ func (s *Service) ExportCSV(examID string) ([]byte, error) {
 				rec = append(rec, value, formatAnswer(q, answers[q.ID]))
 			}
 		}
-		_ = w.Write(rec)
+		_ = w.Write(csvTextRow(rec))
 	}
 	w.Flush()
 	if err := w.Error(); err != nil {
@@ -188,4 +177,15 @@ func (s *Service) Backup() (string, error) {
 		return "", err
 	}
 	return path, nil
+}
+
+// csvTextRow 避免表格软件把姓名、题号或作答等文本解释为公式。只处理导出副本。
+func csvTextRow(row []string) []string {
+	for i, v := range row {
+		text := strings.TrimSpace(v)
+		if len(text) > 0 && strings.ContainsAny(text[:1], "=+-@") {
+			row[i] = "'" + v
+		}
+	}
+	return row
 }

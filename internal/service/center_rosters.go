@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"net/http"
 	"net/url"
 	"sort"
@@ -15,171 +14,7 @@ import (
 	"time"
 )
 
-const maxRosterImportSize = 10 << 20 // 名单导入大小上限
-
-// 名单类型：学生名单 / 教师名单（各学校任课老师也参加考试，班级为「教师」）。
-const (
-	RosterKindStudent = "student"
-	RosterKindTeacher = "teacher"
-	TeacherClassName  = "教师"
-)
-
-// NormalizeRosterKind 校验并规范化名单类型，空值默认为学生名单。
-func NormalizeRosterKind(kind string) (string, error) {
-	kind = strings.ToLower(strings.TrimSpace(kind))
-	switch kind {
-	case "", RosterKindStudent:
-		return RosterKindStudent, nil
-	case RosterKindTeacher:
-		return RosterKindTeacher, nil
-	default:
-		return "", errors.New("名单类型无效，仅支持学生名单或教师名单")
-	}
-}
-
-// CenterRoster 是数据中心名单库中的一份可拉取名单。
-type CenterRoster struct {
-	ID        string `json:"id"`
-	School    string `json:"school,omitempty"`
-	Kind      string `json:"kind"`
-	Title     string `json:"title"`
-	Filename  string `json:"filename"`
-	Size      int64  `json:"size"`
-	UpdatedAt string `json:"updated_at"`
-	CreatedAt string `json:"created_at"`
-}
-
-// PullCenterRosters 从数据中心拉取本校可用的名单列表（公开只读接口）。
-// kind 为 student 或 teacher；教师机必须在「系统设置」中设置本机学校，只能拉取本校名单。
-func (s *Service) PullCenterRosters(kind string) ([]CenterRoster, error) {
-	kind, err := NormalizeRosterKind(kind)
-	if err != nil {
-		return nil, err
-	}
-	school := s.localSchool()
-	if school == "" {
-		return nil, errors.New("请先在「系统设置」中设置本机学校后再拉取数据中心名单")
-	}
-	q := url.Values{}
-	if kind != RosterKindStudent {
-		q.Set("kind", kind)
-	}
-	q.Set("school", school)
-	path := "/api/rosters?" + q.Encode()
-	resp, err := s.centerRequest(http.MethodGet, path, 10*time.Second)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, errors.New("数据中心不支持拉取名单，请升级数据中心程序")
-	}
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, errors.New("数据中心拒绝访问名单，请先在「数据中心上报」页完成机房绑定，并确认本机学校与绑定学校一致")
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("数据中心返回 %d：%s", resp.StatusCode, centerRespMessage(body))
-	}
-	var wrap struct {
-		Code    int    `json:"code"`
-		Message string `json:"message"`
-		Data    struct {
-			Rosters []CenterRoster `json:"rosters"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(body, &wrap); err != nil {
-		return nil, errors.New("数据中心不支持拉取名单，请升级数据中心程序")
-	}
-	if wrap.Code != 0 {
-		msg := wrap.Message
-		if msg == "" {
-			msg = "未知错误"
-		}
-		return nil, errors.New("拉取数据中心名单列表失败：" + msg)
-	}
-	out := make([]CenterRoster, 0, len(wrap.Data.Rosters))
-	for _, r := range wrap.Data.Rosters {
-		r.ID = strings.TrimSpace(r.ID)
-		r.School = strings.TrimSpace(r.School)
-		r.Kind = strings.ToLower(strings.TrimSpace(r.Kind))
-		r.Title = strings.TrimSpace(r.Title)
-		r.Filename = strings.TrimSpace(r.Filename)
-		if r.ID == "" {
-			continue
-		}
-		if r.Kind != kind {
-			continue
-		}
-		if kind == RosterKindStudent && r.School != school {
-			continue
-		}
-		if kind == RosterKindTeacher && r.School != "" {
-			continue
-		}
-		if r.Kind != RosterKindStudent && r.Kind != RosterKindTeacher {
-			continue
-		}
-		if r.Title == "" {
-			r.Title = r.Filename
-		}
-		if r.Title == "" {
-			r.Title = r.ID
-		}
-		out = append(out, r)
-	}
-	return out, nil
-}
-
-// DownloadCenterRoster 从数据中心下载指定名单（学生/教师）的原始文件。
-func (s *Service) DownloadCenterRoster(id string) (filename string, data []byte, err error) {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return "", nil, errors.New("请选择要拉取的名单")
-	}
-	resp, err := s.centerRequest(http.MethodGet, "/api/rosters/"+url.PathEscape(id)+"/download", 30*time.Second)
-	if err != nil {
-		return "", nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return "", nil, errors.New("数据中心找不到该名单，可能已被删除")
-	}
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return "", nil, errors.New("数据中心拒绝访问名单，请先在「数据中心上报」页完成机房绑定，并确认本机学校与绑定学校一致")
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return "", nil, fmt.Errorf("数据中心返回 %d：%s", resp.StatusCode, centerRespMessage(body))
-	}
-	data, err = io.ReadAll(io.LimitReader(resp.Body, maxRosterImportSize+1))
-	if err != nil {
-		return "", nil, errors.New("下载名单失败")
-	}
-	if len(data) > maxRosterImportSize {
-		return "", nil, fmt.Errorf("名单文件不能超过 %d MB", maxRosterImportSize>>20)
-	}
-	if len(data) == 0 {
-		return "", nil, errors.New("数据中心返回的名单文件为空")
-	}
-	if cd := resp.Header.Get("Content-Disposition"); cd != "" {
-		if _, params, perr := mime.ParseMediaType(cd); perr == nil {
-			filename = strings.TrimSpace(params["filename"])
-		}
-	}
-	if filename == "" {
-		ext := ".csv"
-		trimmed := strings.TrimSpace(string(data))
-		switch {
-		case strings.HasPrefix(trimmed, "["):
-			ext = ".json"
-		case strings.HasPrefix(trimmed, "PK"):
-			ext = ".xlsx"
-		}
-		filename = "center-roster-" + id + ext
-	}
-	return filename, data, nil
-}
+const TeacherClassName = "教师"
 
 // CenterClassOption 是数据中心学生名单中的班级选项。
 type CenterClassOption struct {
@@ -196,7 +31,6 @@ type CenterStudentOption struct {
 }
 
 // CenterTeacherOption 是从数据中心教师名单中解析出的可选任课老师。
-// 旧名单可能没有准考证号，按学校与姓名生成与数据中心一致的稳定考号。
 type CenterTeacherOption struct {
 	ExamNo string `json:"exam_no"`
 	School string `json:"school"`
@@ -233,44 +67,51 @@ func (s *Service) PullCenterCandidates() (CenterCandidates, error) {
 		return out, errors.New("请先在「系统设置」中设置本机学校后再拉取数据中心名单")
 	}
 
-	studentRosters, err := s.PullCenterRosters(RosterKindStudent)
+	resp, err := s.centerRequest(http.MethodGet, "/api/roster-entries?school="+url.QueryEscape(school), 30*time.Second)
 	if err != nil {
 		return out, err
 	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return out, errors.New("数据中心拒绝访问名单，请确认机房绑定和学校设置")
+	}
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return out, fmt.Errorf("数据中心返回 %d：%s", resp.StatusCode, centerRespMessage(body))
+	}
+	var result struct {
+		Code *int `json:"code"`
+		Data struct {
+			Students []CenterStudentOption `json:"students"`
+			Teachers []CenterTeacherOption `json:"teachers"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&result); err != nil || result.Code == nil || *result.Code != 0 || result.Data.Students == nil || result.Data.Teachers == nil {
+		return out, errors.New("数据中心返回的名单格式无效")
+	}
 	seenStudents := map[string]bool{}
-	for _, r := range studentRosters {
-		filename, data, err := s.DownloadCenterRoster(r.ID)
-		if err != nil {
-			return out, err
-		}
-		rows, perr := ParseRosterFile(filename, data)
-		if perr != nil {
-			s.logf("数据中心学生名单解析失败，已跳过 [%s] %s: %v", r.Title, filename, perr)
+	for _, row := range result.Data.Students {
+		rowSchool := strings.TrimSpace(row.School)
+		if rowSchool != school {
 			continue
 		}
-		for _, row := range rows {
-			rowSchool := strings.TrimSpace(row.School)
-			if rowSchool != "" && rowSchool != school {
-				continue
-			}
-			name := strings.TrimSpace(row.Name)
-			examNo := strings.TrimSpace(row.ExamNo)
-			if name == "" || examNo == "" {
-				continue
-			}
-			className := normalizeCenterClassName(row.ClassName)
-			key := examNo
-			if seenStudents[key] {
-				continue
-			}
-			seenStudents[key] = true
-			out.Students = append(out.Students, CenterStudentOption{
-				ExamNo:    examNo,
-				School:    school,
-				Name:      name,
-				ClassName: className,
-			})
+		name := strings.TrimSpace(row.Name)
+		examNo := strings.TrimSpace(row.ExamNo)
+		if name == "" || examNo == "" {
+			continue
 		}
+		className := normalizeCenterClassName(row.ClassName)
+		key := examNo
+		if seenStudents[key] {
+			continue
+		}
+		seenStudents[key] = true
+		out.Students = append(out.Students, CenterStudentOption{
+			ExamNo:    examNo,
+			School:    school,
+			Name:      name,
+			ClassName: className,
+		})
 	}
 	sort.SliceStable(out.Students, func(i, j int) bool {
 		a, b := out.Students[i], out.Students[j]
@@ -295,44 +136,29 @@ func (s *Service) PullCenterCandidates() (CenterCandidates, error) {
 		out.Classes = append(out.Classes, CenterClassOption{Name: name, StudentCount: classCount[name]})
 	}
 
-	teacherRosters, err := s.PullCenterRosters(RosterKindTeacher)
-	if err != nil {
-		return out, err
-	}
 	seenTeachers := map[string]bool{}
-	for _, r := range teacherRosters {
-		filename, data, err := s.DownloadCenterRoster(r.ID)
-		if err != nil {
-			return out, err
-		}
-		rows, perr := ParseRosterFile(filename, data)
-		if perr != nil {
-			s.logf("数据中心教师名单解析失败，已跳过 [%s] %s: %v", r.Title, filename, perr)
+	for _, row := range result.Data.Teachers {
+		rowSchool := strings.TrimSpace(row.School)
+		if rowSchool != school {
 			continue
 		}
-		for _, row := range rows {
-			rowSchool := strings.TrimSpace(row.School)
-			if rowSchool != "" && rowSchool != school {
-				continue
-			}
-			name := strings.TrimSpace(row.Name)
-			if name == "" {
-				continue
-			}
-			examNo := strings.TrimSpace(row.ExamNo)
-			if examNo == "" {
-				examNo = CenterTeacherExamNo(school, name)
-			}
-			if seenTeachers[examNo] {
-				continue
-			}
-			seenTeachers[examNo] = true
-			out.Teachers = append(out.Teachers, CenterTeacherOption{
-				ExamNo: examNo,
-				School: school,
-				Name:   name,
-			})
+		name := strings.TrimSpace(row.Name)
+		if name == "" {
+			continue
 		}
+		examNo := strings.TrimSpace(row.ExamNo)
+		if examNo == "" {
+			examNo = CenterTeacherExamNo(school, name)
+		}
+		if seenTeachers[examNo] {
+			continue
+		}
+		seenTeachers[examNo] = true
+		out.Teachers = append(out.Teachers, CenterTeacherOption{
+			ExamNo: examNo,
+			School: school,
+			Name:   name,
+		})
 	}
 	sort.SliceStable(out.Teachers, func(i, j int) bool {
 		a, b := out.Teachers[i], out.Teachers[j]

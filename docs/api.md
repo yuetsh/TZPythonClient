@@ -92,7 +92,6 @@
 | POST | `/api/admin/settings/backup` | `{"path"}` |
 | GET | `/api/admin/machine/options` | 本机学校机房选项（来自学生名单与机房字典）及当前设置：`{schools, rooms:[{school, room_name}], school, room_id, room_name}`；机房所属学校优先取本机设置，否则按机房学生最多的学校推断 |
 | POST | `/api/admin/clear-data` | `{"confirm":"DELETE_ALL"}` 删除本机全部数据（班级/机房/学生/试卷/场次及名单/提交/成绩/运行记录/上报日志/审计日志/上传图片及其磁盘文件/数据库备份文件/全部会话与登录失败记录/管理员账号与密码/全部设置包括本机学校机房、上报配置与绑定、Python 路径），并清除管理员登录 Cookie，恢复到首次使用前的全新状态（需重新初始化管理员）；确认文本不符则返回 400 |
-| POST | `/api/admin/clear-students` | `{"confirm":"CLEAR_STUDENTS"}` 清空学生名单（学生/班级/除本机当前机房外的其他机房/全部场次考生名单/学生会话及学生会话登录失败记录），保留本机机房、试卷、场次、提交成绩、上传图片、上报日志、管理员账号与本机/上报设置；确认文本不符则返回 400 |
 | GET | `/api/admin/classes` | 班级列表（只读） |
 | GET | `/api/admin/students?q=&class_id=&room_id=[&deleted=1]` | 名单列表（默认不含已删除学生；`deleted=1` 返回已删除学生） |
 | POST | `/api/admin/students` | `{exam_no, school, name, class_id, room_id, status}`（更改姓名、学校、禁用或删除账号会注销该学生的会话） |
@@ -116,7 +115,6 @@
 | GET | `/api/admin/submissions/{id}` | 提交详情：答案、`paper`、`scores`、`runs` |
 | POST | `/api/admin/submissions/{id}/retry` | 重试指定答卷中判题异常的程序题及代码填空题。无需请求参数，使用已保存的作答，返回提交详情。无可重试题目时返回 400。 |
 | GET | `/api/admin/export/submissions.csv?exam_id=` | 导出 CSV（UTF-8 BOM） |
-| GET | `/api/admin/export/submissions.json?exam_id=` | 导出 JSON（`{"exam_id","records":[...]}`，与上报记录同构） |
 | GET | `/api/admin/report/config` | 查询 `{url, token, room_id, school, room_name}`；`token`/`room_id`/`school`/`room_name` 由机房绑定流程自动写入，上报地址绑定后不可修改。`url` 为空时使用默认数据中心 `https://tzpython.xuyue.cc` |
 | GET | `/api/admin/report/binding` | 查询本机机房绑定状态：`{status, school, room_name, room_id, claimed_at?, message?}`，`status` 为 `unbound`（未绑定）或 `approved`（已绑定），仅读取本机记录不访问数据中心 |
 | POST | `/api/admin/report/binding` | `{school, room_name, room_id?}`：向数据中心绑定机房（`POST {中心}/api/rooms/bind`，申请人自动取当前管理员姓名）。机房空闲时直接绑定成功并返回 `{status:"approved", school, room_name, room_id, ...}`；机房已被其他教师机绑定时返回 400 错误；本机已绑定后不能重新绑定 |
@@ -167,19 +165,13 @@
 
 ### 名单导入格式
 
-CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表头列名自动映射，任意顺序，可包含 `学校,班级,姓名,准考证号,机房`（英文表头也支持：`school,class_name,name,exam_no,room_id`）；至少需要准考证号、姓名。无表头时按旧顺序 `exam_no,name,class_name,room_id,password` 解析（多余的密码列会被忽略）。JSON 为对象数组，`exam_no`、`name` 必填，`school`、`class_name`、`room_id` 可选：
+数据中心只接收 CSV 名单，建议使用 UTF-8 BOM，也支持 GBK。表头支持 `学校,班级,姓名,准考证号,机房` 或 `school,class_name,name,exam_no,room_id`，可调整顺序。学生须提供姓名和准考证号，教师须提供学校和姓名。无表头时按准考证号、姓名、班级、机房读取。
 
-```json
-[{"exam_no":"S001","school":"台州市第一职业技术学校","class_name":"计算机1班","name":"张三"}]
-```
-
-`school` 直接保存学生所属学校（未填时取本机学校）；本机已设置学校时，`school` 与本校不符的行会被跳过（如全市一张覆盖多所学校的教师名单，导入时只保留本校教师）；`class_name` 按名称匹配班级，不存在自动创建；`room_id` 可填机房名称或机房 ID，不存在自动创建；不填时导入后班级、机房为空，可在学生名单中再编辑补填。教师机使用本机名单中的姓名和准考证号校验学生身份。
-
-**关于机房信息**：从数据中心拉取的名单通常**不含机房信息**，学生导入后 `room_id` 为空，不预先指定机房；学生登录与场次考生筛选均不以机房归属拦截学生（场次按机房筛选时不会排除未填写机房的学生）。学生参加哪一场考试由场次考生名单决定。
+教师机使用机房令牌请求 `GET /api/roster-entries?school=本机学校`。中心仅返回本校的 `data.students` 和 `data.teachers`，无需传输原文件。勾选后统一归入本机机房。
 
 ## 4. 数据上报契约（本程序 → 外部中心）
 
-手动点击「数据中心上报 → 立即上报」（`POST /api/admin/report/push`）推送未同步的成绩。地址留空时使用默认中心。中心卷未取回答案时跳过该卷。其余待上报答卷如有未完成判分的记录，会拒绝本次上报。后台没有定时上报。重判后原提交的 `revision` 递增，需再次手动上报；成绩或判分状态变化时还会递增 `score_version` 并重置 `synced=0`（即使原记录已上报也会重新进入待上报），回执核对 `revision`、`score_version` 与 `client_uuid`。未出分时 JSON 导出的 `total_score` 为 `null`。
+手动点击「数据中心上报 → 立即上报」（`POST /api/admin/report/push`）推送未同步的成绩。地址留空时使用默认中心。中心卷未取回答案时跳过该卷。其余待上报答卷如有未完成判分的记录，会拒绝本次上报。后台没有定时上报。重判后原提交的 `revision` 递增，需再次手动上报；成绩或判分状态变化时还会递增 `score_version` 并重置 `synced=0`（即使原记录已上报也会重新进入待上报），回执核对 `revision`、`score_version` 与 `client_uuid`。未出分时 CSV 总分列留空。
 
 按场次逐批上报：每次取出尚未同步数据中的一个场次（同一试卷的不同场次分开成批）；同一场次超过 5000 条或序列化后超过 30 MiB 时再拆成多批，每批使用新的 `batch_id` 单独 POST 和核对回执，直到没有未同步记录：
 
@@ -246,7 +238,7 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 - 只有内容和版本相同的重复记录可确认同步。回执缺失或含冲突时保留待上报状态。写回 `synced=1` 前还会校验 `client_uuid`、`revision` 和 `score_version` 未变。
 - 非 2xx 或网络错误：记录 `sync_error` 与失败日志，提交保持未同步，待下次手动“立即上报”重试（同一时间只允许一个上报任务，重复触发返回“正在上报中，请稍候”）。
 - 中心端按 `(room_id, session_id, exam_no)` 做 upsert，`client_uuid` 用于幂等去重。
-- 失败时不会丢失本地数据；也可随时用“导出成绩 JSON/CSV”导出成绩。
+- 失败时不会丢失本地数据；也可随时用“导出成绩 CSV”导出成绩。
 
 ### 答案获取
 

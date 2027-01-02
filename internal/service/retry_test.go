@@ -50,8 +50,8 @@ func TestRetryGradingOnlyFailedTasks(t *testing.T) {
 	if err != nil || d.GradingStatus != "judge_error" || d.TotalScore != nil || len(d.Scores) != 3 || d.Scores[0].Score != nil || d.Scores[1].Score != nil || d.Scores[2].Score == nil || *d.Scores[2].Score != 5 {
 		t.Fatalf("system failure should not grade as zero: %+v %v", d, err)
 	}
-	if out, err := s.ExportJSON(exam.ID); err != nil || !strings.Contains(string(out), `"total_score": null`) {
-		t.Fatalf("export: %s %v", out, err)
+	if rows := exportRows(t, s, exam.ID); len(rows) != 2 || rows[1][8] != "" {
+		t.Fatalf("ungraded total must be blank: %v", rows)
 	}
 	if list, err := s.ListSubmissions(exam.ID, "", "judge_error", ""); err != nil || len(list) != 1 {
 		t.Fatalf("filter: %v %v", list, err)

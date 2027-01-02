@@ -165,20 +165,22 @@
       </div>
     </template>
 
-    <IdentitySetup v-model:show="showIdentity" @saved="onIdentitySaved" />
+    <IdentitySetup v-if="me" v-model:show="showIdentity" @saved="onIdentitySaved" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, computed, onMounted } from 'vue'
+import { reactive, ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { adminApi, ApiError, setCsrfToken } from '../shared/api'
+import { adminApi, setAdminExpiredHandler, setCsrfToken } from '../shared/api'
+import { useDialog } from 'naive-ui'
 import { adminTabs } from './router'
 import IdentitySetup from './IdentitySetup.vue'
 import { bindingBadge, bindingState, clearBindingState, refreshBinding } from '../shared/binding'
 
 const route = useRoute()
 const router = useRouter()
+const dialog = useDialog()
 const tabs = adminTabs
 
 const booted = ref(false)
@@ -212,22 +214,38 @@ function gotoGrading(examID: string) {
   router.push({ name: 'grading', query: examID ? { exam_id: examID } : {} })
 }
 
+function clearAdminView() {
+  setCsrfToken('')
+  me.value = null
+  identityChecked = false
+  showIdentity.value = false
+  machine.school = machine.roomName = ''
+  clearBindingState()
+  loginForm.password = ''
+  pwForm.old = pwForm.n1 = pwForm.n2 = ''
+  pwError.value = ''
+  dialog.destroyAll()
+}
+
+function returnToLogin(message: string) {
+  clearAdminView()
+  loginMode.value = 'login'
+  loginError.value = message
+  void router.replace({ name: 'overview' })
+}
+
 async function fetchMe() {
+  const previous = me.value
   try {
     const data = await adminApi<any>('GET', '/api/admin/me')
     setCsrfToken(data.csrf_token || '')
     me.value = data
     if (!data.must_change) {
       await checkIdentityNeeded()
-      await loadMachine()
+      if (me.value) await loadMachine()
     }
-  } catch (e: any) {
-    setCsrfToken('')
-    me.value = null
-    identityChecked = false
-    machine.school = ''
-    machine.roomName = ''
-    clearBindingState()
+  } catch {
+    if (previous === me.value) clearAdminView()
   }
 }
 
@@ -237,9 +255,9 @@ async function checkIdentityNeeded() {
   identityChecked = true
   try {
     const st = await refreshBinding()
-    if (st?.status !== 'approved') showIdentity.value = true
+    if (me.value && st?.status !== 'approved') showIdentity.value = true
   } catch (e) {
-    showIdentity.value = true
+    if (me.value) showIdentity.value = true
   }
 }
 
@@ -263,6 +281,7 @@ async function loadMachineInfo() {
 
 async function loadMachine() {
   await loadMachineInfo()
+  if (!me.value) return
   // 顶栏同步显示机房绑定状态
   try {
     await refreshBinding()
@@ -419,19 +438,16 @@ async function doLogout() {
   } catch (e) {
     /* ignore */
   }
-  setCsrfToken('')
-  me.value = null
-  identityChecked = false
-  clearBindingState()
-  showIdentity.value = false
-  router.push({ name: 'overview' })
-  loginMode.value = 'login'
-  loginError.value = ''
+  returnToLogin('')
   booted.value = true
   await loadSetup()
 }
 
+onBeforeUnmount(() => setAdminExpiredHandler(null))
 onMounted(async () => {
+  setAdminExpiredHandler(() => {
+    if (me.value) returnToLogin('登录已过期，请重新登录')
+  })
   await fetchMe()
   await loadSetup()
   booted.value = true

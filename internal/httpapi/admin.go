@@ -87,27 +87,6 @@ func (s *Server) adminBackup(w http.ResponseWriter, r *http.Request) {
 	ok(w, map[string]string{"path": path})
 }
 
-func (s *Server) adminClearStudents(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Confirm string `json:"confirm"`
-	}
-	if err := readJSON(r, &in); err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	if in.Confirm != "CLEAR_STUDENTS" {
-		fail(w, http.StatusBadRequest, 40001, "确认文本不正确")
-		return
-	}
-	res, err := s.svc.ClearStudentData()
-	if err != nil {
-		fail(w, http.StatusInternalServerError, 50000, "清空失败："+err.Error())
-		return
-	}
-	s.svc.Audit(subjectOf(r), "clear_student_data", "CLEAR_STUDENTS")
-	ok(w, res)
-}
-
 func (s *Server) adminClearData(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Confirm string `json:"confirm"`
@@ -429,18 +408,6 @@ func (s *Server) adminExportCSV(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="submissions.csv"`)
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(data)
-}
-
-func (s *Server) adminExportJSON(w http.ResponseWriter, r *http.Request) {
-	data, err := s.svc.ExportJSON(r.URL.Query().Get("exam_id"))
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="submissions.json"`)
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(data)
 }

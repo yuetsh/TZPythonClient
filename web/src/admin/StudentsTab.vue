@@ -7,7 +7,6 @@
         <h3>学生名单 <span class="muted" style="font-weight: 400; font-size: 13px">共 {{ students.length }} 人</span></h3>
         <div class="actions">
           <n-button size="small" @click="openCenterModal">从数据中心拉取</n-button>
-          <n-button size="small" type="error" secondary @click="openClearStudents">清空学生数据</n-button>
         </div>
       </div>
 
@@ -134,22 +133,6 @@
       </div>
     </n-modal>
 
-    <n-modal v-model:show="showClearStudents" preset="card" title="清空学生数据" style="max-width: 520px; width: calc(100% - 32px)">
-      <n-alert type="error" :bordered="false" style="margin-bottom: 12px">
-        此操作不可恢复！将清空全部学生名单、班级、其他机房及学生会话（保留本机当前设置的机房）；试卷、提交成绩、上传图片、上报日志与配置会保留。
-      </n-alert>
-      <div class="form-hint" style="margin-bottom: 8px">请输入「清空学生数据」以确认：</div>
-      <n-input v-model:value="clearStudentsConfirm" placeholder="清空学生数据" autocomplete="off" />
-      <template #footer>
-        <div class="modal-foot">
-          <n-button :disabled="clearStudentsBusy" @click="showClearStudents = false">取消</n-button>
-          <n-button type="error" :loading="clearStudentsBusy" :disabled="clearStudentsBusy || clearStudentsConfirm.trim() !== '清空学生数据'" @click="doClearStudents">
-            {{ clearStudentsBusy ? '清空中…' : '确认清空学生数据' }}
-          </n-button>
-        </div>
-      </template>
-    </n-modal>
-
     <!-- 编辑学生弹窗 -->
     <n-modal
       v-model:show="showEdit"
@@ -205,10 +188,6 @@ const showDeleted = ref(false)
 const schoolList = ref<string[]>([])
 const machineSchool = ref('')
 let schoolDefaultDone = false
-
-const showClearStudents = ref(false)
-const clearStudentsConfirm = ref('')
-const clearStudentsBusy = ref(false)
 
 const centerModal = reactive({
   show: false,
@@ -352,11 +331,6 @@ async function loadAll() {
   await loadOrg()
 }
 
-function openClearStudents() {
-  clearStudentsConfirm.value = ''
-  showClearStudents.value = true
-}
-
 function openCenterModal() {
   centerModal.show = true
   centerModal.classes = []
@@ -447,28 +421,6 @@ async function confirmCenterSelection() {
     centerModal.error = '导入学生名单失败：' + (e.message || '未知错误')
   } finally {
     centerModal.confirming = false
-  }
-}
-
-async function doClearStudents() {
-  if (clearStudentsConfirm.value.trim() !== '清空学生数据') return
-  clearStudentsBusy.value = true
-  try {
-    const res = await adminApi<any>('POST', '/api/admin/clear-students', { confirm: 'CLEAR_STUDENTS' })
-    showClearStudents.value = false
-    clearStudentsConfirm.value = ''
-    q.value = ''
-    filterClass.value = ''
-    await loadAll()
-    fb.dialog.success({
-      title: '已清空学生数据',
-      content: `学生 ${res.students}、班级 ${res.classes}、机房 ${res.rooms}、学生会话 ${res.student_sessions} 已清空。`,
-      positiveText: '知道了',
-    })
-  } catch (e: any) {
-    fb.error(e.message || '清空失败')
-  } finally {
-    clearStudentsBusy.value = false
   }
 }
 

@@ -9,8 +9,7 @@
         <n-select :value="statusFilter" :options="statusOptions" style="width: 170px" @update:value="onStatusFilterChange" />
         <n-input v-model:value="q" placeholder="搜索准考证号 / 姓名" clearable style="width: 200px" @keyup.enter="onSearchEnter" />
         <span class="grow"></span>
-        <n-button size="small" @click="exportFile('csv')">导出成绩 CSV</n-button>
-        <n-button size="small" @click="exportFile('json')">导出 JSON</n-button>
+        <n-button size="small" @click="exportFile()">导出成绩 CSV</n-button>
       </div>
 
       <div class="table-wrap">
@@ -199,8 +198,8 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { adminApi, fmtDateTime } from '../shared/api'
-import { scoreText } from '../shared/csv'
+import { adminApi, adminDownload, ApiError, fmtDateTime } from '../shared/api'
+import { scoreText } from '../shared/score'
 import { highlightPython, highlightStemHtml } from '../shared/highlight'
 import { useFeedback } from '../shared/feedback'
 
@@ -487,7 +486,7 @@ function scheduleDetailRefresh() {
   clearTimeout(detailTimer)
   const scores = selected.value?.scores || []
   const pending = scores.some((s: any) => s.status === 'pending_run')
-  if (pending && selected.value) {
+  if (!disposed && pending && selected.value) {
     detailTimer = setTimeout(async () => {
       if (!selected.value) return
       try {
@@ -569,22 +568,35 @@ watch(
   },
 )
 
-function exportFile(kind: string) {
+async function exportFile() {
   const params = new URLSearchParams()
   if (examId.value) params.set('exam_id', examId.value)
-  const url = `/api/admin/export/submissions.${kind}?` + params.toString()
-  window.location.href = url
+  const url = `/api/admin/export/submissions.csv?` + params.toString()
+  try {
+    const blob = await adminDownload(url)
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(blob)
+    link.download = 'submissions.csv'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  } catch (e: any) {
+    if (!(e instanceof ApiError && e.status === 401)) fb.error(e.message || '导出失败')
+  }
 }
 
+let disposed = false
 onMounted(async () => {
   await loadExams()
+  if (disposed) return
   await loadList()
+  if (disposed) return
   listTimer = setInterval(() => {
     if (!selected.value) loadList()
   }, 5000)
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   clearInterval(listTimer)
   clearTimeout(detailTimer)
   clearTimeout(qTimer)

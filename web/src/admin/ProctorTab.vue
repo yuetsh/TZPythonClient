@@ -187,16 +187,19 @@ async function unbind(s: any) {
   }
 }
 
+let disposed = false
 onMounted(async () => {
   const qid = (route.query.session_id as string) || ''
   if (qid) sessionId.value = qid
   await loadAll()
+  if (disposed) return
   timer = window.setInterval(() => {
     if (document.hidden || loading.value) return
     loadMonitor()
   }, 5000)
 })
 onBeforeUnmount(() => {
+  disposed = true
   if (timer) window.clearInterval(timer)
 })
 </script>

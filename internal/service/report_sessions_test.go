@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/csv"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -41,29 +42,10 @@ func TestPushNowBySessionAndExport(t *testing.T) {
 	}
 
 	// 导出包含场次字段
-	exported, err := svc.ExportJSON(exam.ID)
-	if err != nil {
-		t.Fatal(err)
+	rows := exportRows(t, svc, exam.ID)
+	if len(rows) != 3 || rows[0][5] != "场次" || !strings.Contains(rows[1][5]+rows[2][5], "第一场") || !strings.Contains(rows[1][5]+rows[2][5], "第二场") {
+		t.Fatalf("unexpected sessions: %v", rows)
 	}
-	var recs []ReportRecord
-	if err := json.Unmarshal(exported, &recs); err != nil {
-		t.Fatal(err)
-	}
-	if len(recs) != 2 {
-		t.Fatalf("export records = %d", len(recs))
-	}
-	seenExport := map[string]string{}
-	for _, r := range recs {
-		seenExport[r.SessionID] = r.SessionName
-	}
-	if seenExport[s1.ID] != "第一场" || seenExport[s2.ID] != "第二场" {
-		t.Fatalf("export session fields unexpected: %+v", seenExport)
-	}
-	csvData, err := svc.ExportCSV(exam.ID)
-	if err != nil || !strings.Contains(string(csvData), "场次") || !strings.Contains(string(csvData), "第一场") {
-		t.Fatalf("csv missing session column: %v", err)
-	}
-
 	for _, ss := range []*Session{s1, s2} {
 		if err := svc.EndExamSession(ss.ID, "admin", false); err != nil {
 			t.Fatal(err)
@@ -298,4 +280,17 @@ func TestRescoreAfterReportResyncsWithScoreVersion(t *testing.T) {
 
 func writeReceipt(w http.ResponseWriter, b ReportBatch) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"batch_id": b.BatchID, "received": len(b.Records), "inserted": len(b.Records), "ignored": 0, "duplicates": 0}})
+}
+
+func exportRows(t *testing.T, svc *Service, id string) [][]string {
+	t.Helper()
+	b, err := svc.ExportCSV(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(b), "\ufeff"))).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
 }

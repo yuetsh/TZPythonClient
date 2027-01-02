@@ -84,7 +84,6 @@ func (s *Server) routes() {
 			r.Post("/settings/backup", s.adminBackup)
 			r.Get("/machine/options", s.adminMachineOptions)
 			r.Post("/clear-data", s.adminClearData)
-			r.Post("/clear-students", s.adminClearStudents)
 
 			r.Get("/classes", s.adminListClasses)
 
@@ -117,7 +116,6 @@ func (s *Server) routes() {
 			r.Post("/submissions/{id}/retry", s.adminRetryGrading)
 
 			r.Get("/export/submissions.csv", s.adminExportCSV)
-			r.Get("/export/submissions.json", s.adminExportJSON)
 
 			r.Get("/report/config", s.adminGetReportConfig)
 			r.Get("/report/binding", s.adminGetReportBinding)

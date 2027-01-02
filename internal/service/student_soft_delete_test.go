@@ -2,7 +2,6 @@ package service
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 	"time"
 )
@@ -64,16 +63,8 @@ func TestStudentSoftDeleteAndRestore(t *testing.T) {
 	if !foundName {
 		t.Fatalf("deleted student info missing in session roster: %+v", got.Students)
 	}
-	exported, err := svc.ExportJSON(exam.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var recs []ReportRecord
-	if err := json.Unmarshal(exported, &recs); err != nil {
-		t.Fatal(err)
-	}
-	if len(recs) != 1 || recs[0].Name != "张三" || recs[0].ClassName != "一班" {
-		t.Fatalf("export after delete = %+v", recs)
+	if rows := exportRows(t, svc, exam.ID); len(rows) != 2 || rows[1][2] != "张三" || rows[1][1] != "一班" {
+		t.Fatalf("export after delete: %v", rows)
 	}
 	// 上报记录同样保留姓名
 	cfg := ReportConfig{RoomID: "room-1", School: "测试学校", RoomName: "1号机房"}
@@ -151,9 +142,8 @@ func TestReplaceImportSoftDeletesMissingStudents(t *testing.T) {
 	if err != nil || got.StudentCount != 1 || got.Students[0].Name != "张三" {
 		t.Fatalf("session roster lost after replace import: %+v err=%v", got, err)
 	}
-	exported, err := svc.ExportJSON(exam.ID)
-	if err != nil || !strings.Contains(string(exported), "张三") {
-		t.Fatalf("export lost name after replace import: %s err=%v", exported, err)
+	if rows := exportRows(t, svc, exam.ID); len(rows) != 2 || rows[1][2] != "张三" {
+		t.Fatalf("export lost name: %v", rows)
 	}
 }
 

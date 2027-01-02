@@ -162,7 +162,7 @@ tzpythonclient/
 │   │   ├── clear.go            # 清空全部数据 / 清空学生名单
 │   │   └── info.go             # 服务概览（局域网地址、Python 状态等）
 │   └── httpapi/                # 路由、中间件、学生/管理 handler、导入解析
-├── migrations/                 # 0001–0019 SQL 迁移
+├── migrations/                 # 0001–0020 SQL 迁移
 ├── web/
 │   ├── src/shared/             # api 封装、公共样式
 │   ├── src/student/            # 学生端入口与答题页
@@ -221,7 +221,7 @@ PRAGMA busy_timeout=5000;
 - `report_logs(id, kind, payload_id, count, status, error, created_at)`：上报日志
 - `audit_logs(id, actor, action, detail, created_at)`：审计日志
 
-### 5.3 迁移要点（0001–0019）
+### 5.3 迁移要点（0001–0020）
 
 - 0001 初始表结构
 - 0002 `students.school`
@@ -237,6 +237,7 @@ PRAGMA busy_timeout=5000;
 - 0017 场次学生登录机位绑定 `student_login_bindings` 与登录审计 `student_login_events`
 - 0018 移除数据中心试卷的更新时间与内容版本字段；0009、0011、0012、0014、0016 为已移除功能的字段增删迁移，当前 schema 以 5.2 为准
 - 0019 `sessions.exam_id` 改名为 `exam_session_id`，明确学生会话绑定登录场次
+- 0020 中心试卷唯一索引：`exams(center_paper_id)`（仅 `source='center'`），防止并发拉取产生重复本机试卷
 
 项目不保留旧数据兼容：迁移只需按当前 schema 顺序执行，不提供历史数据回填或旧字段兼容。
 
@@ -313,7 +314,7 @@ PRAGMA busy_timeout=5000;
   - `POST /api/admin/exams/import-center` 下载 `.json/.zip` 并走导入流程，标记 `source=center`、`center_paper_id`、`answers_ready=0`
   - 列表、下载和取答案都要求有效机房令牌。
 - **只读**：教师机不再提供本地试卷保存/编辑接口；中心来源试卷只读，重复拉取复用已有记录
-- **去重**：同一中心试卷重复拉取直接复用本机记录，不覆盖已有场次和成绩。
+- **去重**：同一中心试卷重复或并发拉取直接复用本机记录，不覆盖已有场次和成绩；导入锁内再次查重，数据库唯一索引兜底。
 - **取回答案**：
   - 接口 `POST /api/admin/exams/{id}/fetch-answers`；自动触发：场次结束时若试卷为 `source=center`、`answers_ready=0` 且所有场次已结束，后台尝试调用一次
   - 前提：必须已完成机房绑定（中心 `/api/papers/{id}/answers` 需有效 Bearer 机房令牌）；至少安排过一个场次且所有场次均已结束
@@ -412,7 +413,7 @@ PRAGMA busy_timeout=5000;
   - 均带 `X-Room-Id`
 - 推送范围与流程（`PushNow`）：
   - 仅 `status=submitted`、`grading_status='graded'`、`synced=0`，且（试卷非 center 或 `answers_ready=1`）的记录
-  - 按 `(exam_id, session_id)` 分组，每次取一个组（`MAX(id) DESC`）拼批次 POST；校验中心回执的批次号、接收数量、写入数量和重复记录数后，按 `client_uuid`、`revision` 和 `score_version` 确认同步，循环直到没有待推送组
+  - 按 `(exam_id, session_id)` 分组，每次取一个组（`MAX(id) DESC`）；同一场次记录超过 5000 条或序列化后超过 30 MiB 时再拆批，每批使用新批次号单独 POST，校验中心回执的批次号、接收数量、写入数量和重复记录数后，按 `client_uuid`、`revision` 和 `score_version` 确认该批同步，循环直到没有待推送组
   - 非 2xx/网络错误：写 `sync_error` 与失败日志，提交保持未同步
   - 并发保护：`pushMu.TryLock`，重复触发返回“正在上报中，请稍候”
   - **只有手动触发**（管理台按钮或 `POST /api/admin/report/push`）

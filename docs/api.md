@@ -147,7 +147,7 @@
 
 - `stem` 入库前做白名单清洗：仅保留排版标签；图片只允许 `src` 为 `/files/<32位hex>.(png|jpg|jpeg|gif|webp)`。
 - 导入试卷支持 `.json` 或 `.zip`（仅题干 `stem` 可放图片，选项 `text` 为纯文本）。图片需为 PNG / JPG / GIF / WEBP（单张 ≤ 5 MB；zip 内图片总量 ≤ 50 MB、最多 100 张），导入时由服务端保存到本机 `uploads/` 并替换为 `/files/...` 地址，失败会自动清理已保存图片。
-- **从数据中心拉取**需有效机房令牌。教师机版不含答案、参考答案、测试用例或填空运行输入。重复拉取同一中心试卷直接复用本机记录。考后取答案使用 `GET /api/papers/{id}/answers`，写入答案、`test_cases` 和 `run_input` 后再判分。
+- **从数据中心拉取**需有效机房令牌。教师机版不含答案、参考答案、测试用例或填空运行输入。重复或并发拉取同一中心试卷直接复用本机记录。考后取答案使用 `GET /api/papers/{id}/answers`，写入答案、`test_cases` 和 `run_input` 后再判分。
 - **JSON 导入**：`stem` 的 `<img>` 可用以下写法：
   - 直接写 base64 data URI：`<img src="data:image/png;base64,iVBORw0KGgo...">`；
   - 在试卷（`paper.images` 或顶层 `images`）或题目（`q.images`）中定义名称到 data URI 的映射，题干用 `<img src="fig1">` 或 `<img src="{{image:fig1}}">` 引用（同一图片多处引用只保存一份）；
@@ -181,7 +181,7 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 
 手动点击「数据中心上报 → 立即上报」（`POST /api/admin/report/push`）推送未同步的成绩。地址留空时使用默认中心。中心卷未取回答案时跳过该卷。其余待上报答卷如有未完成判分的记录，会拒绝本次上报。后台没有定时上报。重判后原提交的 `revision` 递增，需再次手动上报；成绩或判分状态变化时还会递增 `score_version` 并重置 `synced=0`（即使原记录已上报也会重新进入待上报），回执核对 `revision`、`score_version` 与 `client_uuid`。未出分时 JSON 导出的 `total_score` 为 `null`。
 
-按场次逐批上报：每次取出尚未同步数据中的一个场次（同一试卷的不同场次分开成批），合成一批 POST JSON，直到没有未同步记录：
+按场次逐批上报：每次取出尚未同步数据中的一个场次（同一试卷的不同场次分开成批）；同一场次超过 5000 条或序列化后超过 30 MiB 时再拆成多批，每批使用新的 `batch_id` 单独 POST 和核对回执，直到没有未同步记录：
 
 ```json
 {

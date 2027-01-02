@@ -156,7 +156,7 @@ const admins = ref<any[]>([])
 const batchText = ref('')
 const created = ref<any[]>([])
 const adminErr = ref<string[]>([])
-const form = reactive({ school: '', room_id: '', room_name: '', python_path: '' })
+const form = reactive({ school: '', room_id: '', room_name: '' })
 const pw = reactive({ old: '', n1: '', n2: '' })
 const busy = ref(false)
 const pwMsg = ref('')
@@ -178,7 +178,6 @@ async function load() {
     form.school = s.school || ''
     form.room_id = s.room_id || ''
     form.room_name = (inf && inf.room_name) || (opts && opts.room_name) || ''
-    form.python_path = s.python_path || ''
   } catch (e: any) {
     fb.error(e.message || '加载失败')
   }

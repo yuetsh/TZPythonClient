@@ -13,7 +13,7 @@ func TestProgramOJTestCasesGrading(t *testing.T) {
 	svc, roomID := newSessionTestService(t)
 	svc.RefreshPython()
 	if p, err := svc.PythonPath(); err != nil || p == "" {
-		t.Skipf("Python 不可用，跳过程序题 OJ 判分测试: %v", err)
+		t.Fatalf("内置 Python 初始化失败: %v", err)
 	}
 	paper := model.Paper{Questions: []model.Question{
 		{
@@ -51,7 +51,7 @@ func TestProgramOJTestCasesGrading(t *testing.T) {
 	}
 	for _, c := range cases {
 		answers := map[string]json.RawMessage{"q1": json.RawMessage(`{"code":` + mustJSON(t, c.code) + `}`)}
-		if err := svc.StudentSaveDraft(c.examNo, sess.ID, answers); err != nil {
+		if err := svc.SaveDraftSequence(c.examNo, sess.ID, answers, 1); err != nil {
 			t.Fatal(err)
 		}
 		rev, _, err := svc.StudentSubmit(c.examNo, sess.ID, answers, "", "")

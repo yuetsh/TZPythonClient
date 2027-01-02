@@ -24,7 +24,7 @@ func TestClosingSessionBlocksAnswersAndReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	admin, _ := svc.GetExamSession(ss.ID)
-	student, _ := svc.StudentGetExam("S002")
+	student, _ := svc.StudentGetExamForSession("S002", ss.ID)
 	if admin.Status != "closing" || student.Status != "closing" || len(student.Questions) != 0 {
 		t.Errorf("admin=%s student=%s, questions=%d", admin.Status, student.Status, len(student.Questions))
 	}
@@ -119,14 +119,14 @@ func TestUnreleasedAnswerMessage(t *testing.T) {
 	}
 }
 
-func TestCenterSelectionUsesLocalNameWithoutCodeService(t *testing.T) {
+func TestConfirmCenterSelectionUsesLocalNamesOffline(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("unexpected request during roster confirmation: %s", r.URL.Path)
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer server.Close()
 	s, room := newSessionTestService(t)
-	if err := s.UpdateGeneralSettings("", "A", ""); err != nil {
+	if err := s.UpdateGeneralSettings("", "A"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SaveReportConfig(ReportConfig{URL: server.URL + "/api/report", School: "A", Token: "tok"}, "admin"); err != nil {
@@ -173,7 +173,7 @@ func TestDeadlineFreezesLatestDraft(t *testing.T) {
 	if err = s.SaveDraftSequence("S001", ss.ID, before, 1); err == nil {
 		t.Fatal("stale draft accepted")
 	}
-	if view, err := s.StudentGetExam("S001"); err != nil || view.DraftSeq != 2 {
+	if view, err := s.StudentGetExamForSession("S001", ss.ID); err != nil || view.DraftSeq != 2 {
 		t.Fatal(view, err)
 	}
 	if _, err = s.db.Exec("UPDATE exam_sessions SET end_at=? WHERE id=?", fmtTime(now.Add(-10*time.Second)), ss.ID); err != nil {

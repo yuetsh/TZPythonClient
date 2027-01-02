@@ -39,7 +39,7 @@ func TestExportCSVFilters(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := svc.StudentSaveDraft("S002", a, answer); err != nil {
+	if err := svc.SaveDraftSequence("S002", a, answer, 1); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.db.Exec("UPDATE submissions SET grading_status='waiting_answers' WHERE exam_no='S003'"); err != nil {

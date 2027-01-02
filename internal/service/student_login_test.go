@@ -8,10 +8,6 @@ import (
 func TestStudentLoginByNameAndExamNo(t *testing.T) {
 	svc, roomID := newSessionTestService(t)
 	db := svc.db
-	var hash string
-	if err := db.QueryRow(`SELECT password_hash FROM students WHERE exam_no='S001'`).Scan(&hash); err != nil || hash != "" {
-		t.Fatalf("password_hash should stay empty, got %q err=%v", hash, err)
-	}
 	exam := newTestExam(t, svc, "登录测试")
 	now := time.Now().UTC()
 	if _, err := svc.CreateExamSession(SessionInput{
@@ -22,9 +18,6 @@ func TestStudentLoginByNameAndExamNo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, err := svc.StudentLogin("S001", "abcd1234", "10.0.0.1"); err == nil {
-		t.Fatal("legacy login code accepted instead of the student's name")
-	}
 	first, name, err := svc.StudentLogin(" S001 ", " 张三 ", "10.0.0.1")
 	if err != nil || name != "张三" || first == "" {
 		t.Fatalf("correct name+exam_no should login: %v", err)
@@ -62,11 +55,4 @@ func TestStudentLoginByNameAndExamNo(t *testing.T) {
 		t.Fatal("disabled student should fail")
 	}
 
-	// 单个新增学生同样不写密码哈希
-	if err := svc.SaveStudent(StudentInput{ExamNo: "S004", Name: "王五"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.QueryRow(`SELECT password_hash FROM students WHERE exam_no='S004'`).Scan(&hash); err != nil || hash != "" {
-		t.Fatalf("saved student password_hash should be empty, got %q err=%v", hash, err)
-	}
 }

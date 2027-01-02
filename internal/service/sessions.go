@@ -818,19 +818,6 @@ func (s *Service) findStudentSessionLocked(examNo string, now time.Time) (*Sessi
 	return nil, "no_exam"
 }
 
-// resolveStudentExam 返回学生当前场次及其试卷。
-func (s *Service) resolveStudentExam(examNo string, now time.Time) (*Session, *Exam, string, error) {
-	sess, state := s.findStudentSessionLocked(examNo, now)
-	if sess == nil {
-		return nil, nil, "no_exam", errNotFound
-	}
-	exam, err := s.loadExam(sess.ExamID)
-	if err != nil {
-		return nil, nil, "no_exam", err
-	}
-	return sess, exam, state, nil
-}
-
 // 写入必须绑定请求的场次。相邻场次重叠的收卷期内，旧请求只能交回原卷。
 func (s *Service) studentWriteSession(examNo, id string, final bool) (*Session, *Exam, error) {
 	if id == "" {

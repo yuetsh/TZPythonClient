@@ -66,13 +66,6 @@ func TestStudentSoftDeleteAndRestore(t *testing.T) {
 	if rows := exportRows(t, svc, exam.ID); len(rows) != 2 || rows[1][2] != "张三" || rows[1][1] != "一班" {
 		t.Fatalf("export after delete: %v", rows)
 	}
-	// 上报记录同样保留姓名
-	cfg := ReportConfig{RoomID: "room-1", School: "测试学校", RoomName: "1号机房"}
-	reportRecs, _, err := svc.buildReportRecords(exam.ID, sess.ID, cfg, false)
-	if err != nil || len(reportRecs) != 1 || reportRecs[0].Name != "张三" || reportRecs[0].ClassName != "一班" {
-		t.Fatalf("report after delete = %+v err=%v", reportRecs, err)
-	}
-
 	// 恢复后可重新登录、重新出现在列表
 	if err := svc.RestoreStudent("S001"); err != nil {
 		t.Fatalf("restore: %v", err)
@@ -106,6 +99,17 @@ func TestStudentSoftDeleteAndRestore(t *testing.T) {
 	}
 	if _, _, err := svc.StudentLogin("S001", "张三", "10.0.0.2"); err != nil {
 		t.Fatalf("reimported student should login: %v", err)
+	}
+	// 收卷后，即使考生已被软删除，上报批次也应保留其姓名和班级。
+	if err := svc.EndExamSession(sess.ID, "admin", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteStudent("S001"); err != nil {
+		t.Fatal(err)
+	}
+	batch, _, err := svc.buildReportBatch(exam.ID, sess.ID, sess.Name, ReportConfig{RoomID: "room-1", School: "测试学校", RoomName: "1号机房"})
+	if err != nil || len(batch.Records) != 1 || batch.Records[0].Name != "张三" || batch.Records[0].ClassName != "一班" {
+		t.Fatalf("report after delete = %+v err=%v", batch.Records, err)
 	}
 }
 

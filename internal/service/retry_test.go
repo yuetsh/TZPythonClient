@@ -68,7 +68,7 @@ func TestRetryGradingOnlyFailedTasks(t *testing.T) {
 	}
 	s.RefreshPython()
 	if _, err := s.PythonPath(); err != nil {
-		t.Skip(err)
+		t.Fatalf("内置 Python 初始化失败: %v", err)
 	}
 	if err := s.RetryGrading(id, "admin"); err != nil {
 		t.Fatal(err)

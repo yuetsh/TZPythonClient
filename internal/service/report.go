@@ -168,15 +168,8 @@ const (
 	defaultReportBatchBytes   = 30 << 20
 )
 
-// buildReportRecords 生成某场考试（可选指定考试场次）的提交记录。
-// onlyUnsynced=true 时只取指定场次中未上报且符合上报时机的记录（用于推送）；false 取全部已提交记录（用于导出）。
-func (s *Service) buildReportRecords(examID, sessionID string, cfg ReportConfig, onlyUnsynced bool) ([]ReportRecord, []int64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.reportRecordsLocked(examID, sessionID, cfg, onlyUnsynced)
-}
-
-func (s *Service) reportRecordsLocked(examID, sessionID string, cfg ReportConfig, onlyUnsynced bool) ([]ReportRecord, []int64, error) {
+// reportRecordsLocked 取本场已判分且尚未同步的答卷。
+func (s *Service) reportRecordsLocked(examID, sessionID string, cfg ReportConfig) ([]ReportRecord, []int64, error) {
 	var title string
 	if err := s.db.QueryRow(`SELECT title FROM exams WHERE id=?`, examID).Scan(&title); err != nil {
 		return nil, nil, err
@@ -189,18 +182,10 @@ func (s *Service) reportRecordsLocked(examID, sessionID string, cfg ReportConfig
 		LEFT JOIN exam_sessions es ON es.id = s.session_id
 		LEFT JOIN students st ON st.exam_no = s.exam_no
 		LEFT JOIN classes c ON c.id = st.class_id
-		WHERE s.exam_id=? AND s.status='submitted'`
-	args := []any{examID}
-	if onlyUnsynced {
-		sqlStr += ` AND s.synced=0 AND COALESCE(s.session_id,'')=?`
-		args = append(args, sessionID)
-		sqlStr += ` AND s.grading_status='graded' AND EXISTS(SELECT 1 FROM exams WHERE id=s.exam_id AND (source<>'center' OR answers_ready=1))`
-	} else if sessionID != "" {
-		sqlStr += ` AND s.session_id=?`
-		args = append(args, sessionID)
-	}
-	sqlStr += ` ORDER BY s.exam_no`
-	rows, err := s.db.Query(sqlStr, args...)
+		WHERE s.exam_id=? AND s.status='submitted' AND s.synced=0 AND s.session_id=?
+		AND s.grading_status='graded' AND EXISTS(SELECT 1 FROM exams WHERE id=s.exam_id AND (source<>'center' OR answers_ready=1))
+		ORDER BY s.exam_no`
+	rows, err := s.db.Query(sqlStr, examID, sessionID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -278,7 +263,7 @@ func (s *Service) buildReportBatch(examID, sessionID, sessionName string, cfg Re
 	if open > 0 {
 		return ReportBatch{}, nil, errors.New("考试尚未结束或正在收卷，请收卷完成后再上报")
 	}
-	records, ids, err := s.reportRecordsLocked(examID, sessionID, cfg, true)
+	records, ids, err := s.reportRecordsLocked(examID, sessionID, cfg)
 	if err != nil {
 		return ReportBatch{}, nil, err
 	}

@@ -198,7 +198,7 @@ func (s *Service) syncGeneralSettingsFromBinding(school, roomName string) error 
 	if gs.School == school && gs.RoomID == roomID {
 		return nil
 	}
-	return s.UpdateGeneralSettings(roomID, school, gs.PythonPath)
+	return s.UpdateGeneralSettings(roomID, school)
 }
 
 // RoomBindingStatus 返回本机当前机房绑定状态（仅读取本机记录，不访问数据中心）。

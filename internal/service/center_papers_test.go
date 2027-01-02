@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"mime"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -30,7 +29,7 @@ func TestPullAndImportCenterPapers(t *testing.T) {
 		"paper/images/fig1.png": []byte("not-a-real-png"),
 	})
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := newTestCenter(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/papers":
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -49,8 +48,7 @@ func TestPullAndImportCenterPapers(t *testing.T) {
 		default:
 			http.NotFound(w, r)
 		}
-	}))
-	defer srv.Close()
+	})
 
 	dir := t.TempDir()
 	db, err := store.Open(filepath.Join(dir, "test.db"))
@@ -62,9 +60,7 @@ func TestPullAndImportCenterPapers(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := New(db, dir, "test", nil)
-	if err := svc.SaveReportConfig(ReportConfig{URL: srv.URL + "/api/report", School: "测试学校", RoomName: "1号机房"}, "teacher"); err != nil {
-		t.Fatal(err)
-	}
+	bindTestCenter(t, svc, srv.URL)
 
 	list, err := svc.PullCenterPapers()
 	if err != nil {
@@ -129,7 +125,7 @@ func TestImportCenterPaperConcurrentDoesNotDuplicate(t *testing.T) {
 	var mu sync.Mutex
 	downloads := 0
 	bothStarted := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := newTestCenter(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/papers/p1/download" {
 			http.NotFound(w, r)
 			return
@@ -145,13 +141,10 @@ func TestImportCenterPaperConcurrentDoesNotDuplicate(t *testing.T) {
 		case <-time.After(5 * time.Second):
 		}
 		_, _ = w.Write(paperJSON)
-	}))
-	defer srv.Close()
+	})
 
 	svc, _ := newImportTestService(t)
-	if err := svc.SaveReportConfig(ReportConfig{URL: srv.URL + "/api/report", Token: "tok"}, "teacher"); err != nil {
-		t.Fatal(err)
-	}
+	bindTestCenter(t, svc, srv.URL)
 	type importResult struct {
 		exam *Exam
 		err  error
@@ -208,7 +201,7 @@ func TestPullCenterPaperReadOnlyAndFetchAnswersAfterExam(t *testing.T) {
 	     "code_template": "print({{1}})", "blanks": [{"accept": ["42"]}]}
 	  ]}
 	}`)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := newTestCenter(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/papers":
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -220,11 +213,7 @@ func TestPullCenterPaperReadOnlyAndFetchAnswersAfterExam(t *testing.T) {
 		case "/api/papers/p1/download":
 			_, _ = w.Write(paperJSON) // 导入时清除答案
 		case "/api/papers/p1/answers":
-			if r.Header.Get("Authorization") != "Bearer tok" {
-				w.WriteHeader(http.StatusUnauthorized)
-				_ = json.NewEncoder(w).Encode(map[string]any{"code": 40100, "message": "请提供机房上报令牌"})
-				return
-			}
+
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code": 0, "message": "ok",
 				"data": map[string]any{
@@ -238,13 +227,10 @@ func TestPullCenterPaperReadOnlyAndFetchAnswersAfterExam(t *testing.T) {
 		default:
 			http.NotFound(w, r)
 		}
-	}))
-	defer srv.Close()
+	})
 
 	svc, _ := newImportTestService(t)
-	if err := svc.SaveReportConfig(ReportConfig{URL: srv.URL + "/api/report", Token: "tok", School: "测试学校", RoomName: "1号机房"}, "teacher"); err != nil {
-		t.Fatal(err)
-	}
+	bindTestCenter(t, svc, srv.URL)
 	e, err := svc.ImportCenterPaper("p1", "teacher")
 	if err != nil {
 		t.Fatal(err)

@@ -167,7 +167,7 @@ func TestStudentLoginByNameAndScopedOptions(t *testing.T) {
 	// 按准考证号排序（001 张三在 005 安明之前），与后台学生名单一致
 	options(`[{"class_name":"一班","name":"张三"},{"class_name":"一班","name":"安明"}]`)
 	for _, in := range []struct{ body, wantNo string }{
-		{`{"exam_no":"001","login_code":"1234abcd"}`, ""},
+		{`{"exam_no":"001"}`, ""},
 		{`{"name":"王五","exam_no":"001"}`, ""},
 		{`{"name":"张三","exam_no":"001"}`, "001"},
 		{`{"name":"张三","exam_no":"002"}`, "002"},

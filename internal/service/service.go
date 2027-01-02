@@ -16,11 +16,10 @@ import (
 )
 
 const (
-	settingReport     = "report_config"
-	settingBinding    = "report_binding"
-	settingRoomID     = "room_id"
-	settingSchool     = "school"
-	settingPythonPath = "python_path"
+	settingReport  = "report_config"
+	settingBinding = "report_binding"
+	settingRoomID  = "room_id"
+	settingSchool  = "school"
 )
 
 // 时间统一用 UTC RFC3339 字符串存储，便于字符串比较和跨时区显示。
@@ -92,7 +91,7 @@ func (s *Service) SetPort(p int) { s.port = p }
 
 func (s *Service) LogError(format string, args ...any) { s.logf(format, args...) }
 
-// RefreshPython 初始化内嵌沙箱。历史配置中的本机 Python 路径不再用于执行。
+// RefreshPython 初始化内嵌 Python 沙箱。
 func (s *Service) RefreshPython() {
 	started := time.Now()
 	p, err := judge.ResolvePythonWithCache(filepath.Join(s.dataDir, "wasm-cache"))
@@ -214,27 +213,22 @@ var errNotFound = errors.New("记录不存在")
 // ---------- 通用设置 ----------
 
 type GeneralSettings struct {
-	School     string `json:"school"`
-	RoomID     string `json:"room_id"`
-	PythonPath string `json:"python_path"`
+	School string `json:"school"`
+	RoomID string `json:"room_id"`
 }
 
 func (s *Service) GetGeneralSettings() GeneralSettings {
 	var g GeneralSettings
 	g.School = s.getSettingRaw(settingSchool)
 	g.RoomID = s.getSettingRaw(settingRoomID)
-	g.PythonPath = s.getSettingRaw(settingPythonPath)
 	return g
 }
 
-func (s *Service) UpdateGeneralSettings(roomID, school, pythonPath string) error {
+func (s *Service) UpdateGeneralSettings(roomID, school string) error {
 	if err := s.setSettingRaw(settingRoomID, strings.TrimSpace(roomID)); err != nil {
 		return err
 	}
-	if err := s.setSettingRaw(settingSchool, strings.TrimSpace(school)); err != nil {
-		return err
-	}
-	return s.setSettingRaw(settingPythonPath, strings.TrimSpace(pythonPath))
+	return s.setSettingRaw(settingSchool, strings.TrimSpace(school))
 }
 
 // ---------- 会话 ----------

@@ -1,1 +1,0 @@
-ALTER TABLE students ADD COLUMN login_code_center INTEGER NOT NULL DEFAULT 0;

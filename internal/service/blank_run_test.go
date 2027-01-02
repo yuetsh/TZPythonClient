@@ -12,7 +12,7 @@ func TestBlankSemanticGradingByRun(t *testing.T) {
 	svc, roomID := newSessionTestService(t)
 	svc.RefreshPython()
 	if p, err := svc.PythonPath(); err != nil || p == "" {
-		t.Skipf("Python 不可用，跳过填空题运行判分测试: %v", err)
+		t.Fatalf("内置 Python 初始化失败: %v", err)
 	}
 	paper := model.Paper{Questions: []model.Question{
 		{
@@ -53,7 +53,7 @@ func TestBlankSemanticGradingByRun(t *testing.T) {
 		// q3 文本完全匹配 → 直接满分，不进入运行队列
 		"q3": json.RawMessage(`{"blanks":["7"]}`),
 	}
-	if err := svc.StudentSaveDraft("S001", sess.ID, answers); err != nil {
+	if err := svc.SaveDraftSequence("S001", sess.ID, answers, 1); err != nil {
 		t.Fatal(err)
 	}
 	rev, _, err := svc.StudentSubmit("S001", sess.ID, answers, "", "")

@@ -2,11 +2,10 @@ package service
 
 import (
 	"encoding/json"
-	"io/fs"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	"tzpython"
@@ -34,19 +33,15 @@ func newSessionTestService(t *testing.T) (*Service, func(string) string) {
 	if imported, errs, err := svc.ImportStudents(rows, false); err != nil || imported != 3 || len(errs) != 0 {
 		t.Fatalf("import: %d %v %v", imported, errs, err)
 	}
-	rooms, err := svc.ListRooms()
-	if err != nil || len(rooms) != 2 {
-		t.Fatalf("rooms: %v %v", rooms, err)
-	}
 	return svc, func(name string) string {
+		t.Helper()
 		var id string
-		for _, r := range rooms {
-			if r.Name == name {
-				id = r.ID
-			}
+		if err := db.QueryRow("SELECT id FROM rooms WHERE name=?", name).Scan(&id); err != nil {
+			t.Fatalf("room %q: %v", name, err)
 		}
 		return id
 	}
+
 }
 
 func newTestExam(t *testing.T, svc *Service, title string) *Exam {
@@ -80,12 +75,16 @@ func TestSessionsRosterScopeAndTime(t *testing.T) {
 	}
 
 	// 不在名单的学生看不到考试
-	got, err := svc.StudentGetExam("S002")
-	if err != nil || got.Status != "no_exam" {
-		t.Fatalf("S002 should have no exam, got %+v err=%v", got, err)
+	if _, err := svc.StudentGetExamForSession("S002", s1.ID); !errors.Is(err, ErrStudentSessionInvalid) {
+		t.Fatalf("student outside roster: %v", err)
 	}
-	// 名单内学生可以进入答题
-	got, err = svc.StudentGetExam("S001")
+	if _, err := svc.StudentGetExamForSession("S001", ""); !errors.Is(err, ErrStudentSessionInvalid) {
+		t.Fatalf("missing session on exam: %v", err)
+	}
+	if _, err := svc.StudentStatusForSession("S001", ""); !errors.Is(err, ErrStudentSessionInvalid) {
+		t.Fatalf("missing session on status: %v", err)
+	}
+	got, err := svc.StudentGetExamForSession("S001", s1.ID)
 	if err != nil || got.Status != "running" || got.SessionID != s1.ID || len(got.Questions) != 1 {
 		t.Fatalf("S001 should be running, got %+v err=%v", got, err)
 	}
@@ -112,7 +111,7 @@ func TestSessionsRosterScopeAndTime(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parallel session in another room should work: %v", err)
 	}
-	got, err = svc.StudentGetExam("S003")
+	got, err = svc.StudentGetExamForSession("S003", s2.ID)
 	if err != nil || got.Status != "running" || got.SessionID != s2.ID {
 		t.Fatalf("S003 should see its own session, got %+v err=%v", got, err)
 	}
@@ -126,89 +125,37 @@ func TestSessionsRosterScopeAndTime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err = svc.StudentGetExam("S002")
+	got, err = svc.StudentGetExamForSession("S002", s3.ID)
 	if err != nil || got.Status != "ready" || got.SessionID != s3.ID || got.StartAt == "" {
 		t.Fatalf("S002 should be ready with start time, got %+v err=%v", got, err)
 	}
-	if err := svc.StudentSaveDraft("S002", s3.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}); err == nil {
+	if err := svc.SaveDraftSequence("S002", s3.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}, 1); err == nil {
 		t.Fatal("draft before start should fail")
 	}
 
 	// 进行中场次可保存草稿并提交
 	answers := map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}
-	if err := svc.StudentSaveDraft("S001", s1.ID, answers); err != nil {
+	if err := svc.SaveDraftSequence("S001", s1.ID, answers, 1); err != nil {
 		t.Fatalf("save draft: %v", err)
 	}
 	if _, _, err := svc.StudentSubmit("S001", s1.ID, answers, "10.0.0.1", "test"); err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, err = svc.StudentGetExam("S001")
+	got, err = svc.StudentGetExamForSession("S001", s1.ID)
 	if err != nil || !got.Submitted {
 		t.Fatalf("S001 should be submitted, got %+v err=%v", got, err)
 	}
 
-	// 结束场次后状态变为 ended，草稿自动提交
-	_ = svc.StudentSaveDraft("S001", s1.ID, answers)
+	// 已交卷后不能再次保存草稿。
+	if err := svc.SaveDraftSequence("S001", s1.ID, answers, 2); err == nil {
+		t.Fatal("draft saved after submission")
+	}
 	if err := svc.EndExamSession(s1.ID, "admin", false); err != nil {
 		t.Fatal(err)
 	}
-	got, _ = svc.StudentGetExam("S001")
-	if got.Status != "ended" {
+	got, err = svc.StudentGetExamForSession("S001", s1.ID)
+	if err != nil || got.Status != "ended" {
 		t.Fatalf("S001 should be ended, got %+v", got)
-	}
-}
-
-func TestLegacyMigrationToSessions(t *testing.T) {
-	dir := t.TempDir()
-	db, err := store.Open(filepath.Join(dir, "legacy.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	// 只应用 0004 之前的迁移，模拟旧版本数据库
-	legacy := fstest.MapFS{}
-	for _, name := range []string{"0001_init.sql", "0002_students_school.sql", "0003_clear_student_passwords.sql"} {
-		b, err := fs.ReadFile(tzpython.MigrationsFS, "migrations/"+name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		legacy["migrations/"+name] = &fstest.MapFile{Data: b}
-	}
-	if err := store.Migrate(db, legacy); err != nil {
-		t.Fatal(err)
-	}
-	now := nowStr()
-	stmts := []string{
-		`INSERT INTO rooms(id,name,created_at,updated_at) VALUES('r1','303','` + now + `','` + now + `')`,
-		`INSERT INTO students(exam_no,name,class_id,room_id,password_hash,updated_at) VALUES('S001','张三','','r1','','` + now + `')`,
-		`INSERT INTO exams(id,title,paper_json,status,start_at,end_at,room_id,updated_at) VALUES('e1','旧试卷','{"questions":[]}','running','` + now + `','2999-01-01T00:00:00Z','r1','` + now + `')`,
-		`INSERT INTO submissions(id,session_id,exam_id,exam_no,status,created_at,updated_at) VALUES(1,'','e1','S001','draft','` + now + `','` + now + `')`,
-	}
-	// 旧表没有 session_id 列，去掉该列插入
-	stmts[3] = `INSERT INTO submissions(id,exam_id,exam_no,status,created_at,updated_at) VALUES(1,'e1','S001','draft','` + now + `','` + now + `')`
-	for _, q := range stmts {
-		if _, err := db.Exec(q); err != nil {
-			t.Fatalf("legacy setup %q: %v", q, err)
-		}
-	}
-	if err := store.Migrate(db, tzpython.MigrationsFS); err != nil {
-		t.Fatalf("migrate 0004: %v", err)
-	}
-	var sessionID, rosterNo, subSession string
-	if err := db.QueryRow(`SELECT id FROM exam_sessions WHERE exam_id='e1'`).Scan(&sessionID); err != nil {
-		t.Fatalf("legacy session not created: %v", err)
-	}
-	if err := db.QueryRow(`SELECT exam_no FROM exam_session_students WHERE session_id=?`, sessionID).Scan(&rosterNo); err != nil || rosterNo != "S001" {
-		t.Fatalf("legacy roster: %q %v", rosterNo, err)
-	}
-	if err := db.QueryRow(`SELECT session_id FROM submissions WHERE id=1`).Scan(&subSession); err != nil || subSession != sessionID {
-		t.Fatalf("legacy submission session: %q %v", subSession, err)
-	}
-	// 迁移后旧场次仍在进行，学生应能拿到答卷
-	svc := New(db, dir, "test", nil)
-	got, err := svc.StudentGetExam("S001")
-	if err != nil || got.Status != "running" || got.SessionID != sessionID {
-		t.Fatalf("legacy student exam: %+v err=%v", got, err)
 	}
 }
 
@@ -249,7 +196,7 @@ func TestCreateEmptySessionThenAssignRoster(t *testing.T) {
 		t.Fatalf("expected 2 students, got %d", updated.StudentCount)
 	}
 	// 名单内学生可以进入答题
-	got, err := svc.StudentGetExam("S001")
+	got, err := svc.StudentGetExamForSession("S001", s1.ID)
 	if err != nil || got.Status != "ready" || got.SessionID != s1.ID {
 		t.Fatalf("S001 should be ready, got %+v err=%v", got, err)
 	}
@@ -310,7 +257,7 @@ func TestRunningSessionRosterUpdate(t *testing.T) {
 	if updated.StudentCount != 2 || updated.Name != "第一场" || updated.StartAt != fmtTime(start) {
 		t.Fatalf("unexpected updated session: %+v", updated)
 	}
-	got, err := svc.StudentGetExam("S002")
+	got, err := svc.StudentGetExamForSession("S002", s1.ID)
 	if err != nil || got.Status != "running" || got.SessionID != s1.ID {
 		t.Fatalf("newly added S002 should see running exam, got %+v err=%v", got, err)
 	}
@@ -350,7 +297,7 @@ func TestServerEnforcesEndTimeAgainstClockTampering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.StudentSaveDraft("S001", sess.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}); err != nil {
+	if err := svc.SaveDraftSequence("S001", sess.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}, 1); err != nil {
 		t.Fatal(err)
 	}
 	// 收卷期间禁止修改草稿和试运行，保留截止前已保存的作答
@@ -358,8 +305,8 @@ func TestServerEnforcesEndTimeAgainstClockTampering(t *testing.T) {
 	if _, err := svc.db.Exec(`UPDATE exam_sessions SET end_at=? WHERE id=?`, past, sess.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.StudentSaveDraft("S001", sess.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":false}`)}); err == nil {
-		t.Fatal("draft within grace should be locked")
+	if err := svc.SaveDraftSequence("S001", sess.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":false}`)}, 2); err == nil || !strings.Contains(err.Error(), "收卷") {
+		t.Fatalf("draft during collection: %v", err)
 	}
 	if _, err := svc.RunStudentCode("S001", sess.ID, "q1", "print(1)", nil, ""); err == nil || !strings.Contains(err.Error(), "结束") {
 		t.Fatalf("run after end should be rejected, got %v", err)
@@ -378,8 +325,8 @@ func TestServerEnforcesEndTimeAgainstClockTampering(t *testing.T) {
 	if _, err := svc.db.Exec(`UPDATE exam_sessions SET end_at=? WHERE id=?`, tooLate, sess.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.StudentSaveDraft("S001", sess.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}); err == nil {
-		t.Fatal("draft after grace should be rejected")
+	if err := svc.SaveDraftSequence("S001", sess.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}, 3); err == nil || !strings.Contains(err.Error(), "未在进行中") {
+		t.Fatalf("draft after collection: %v", err)
 	}
 	if _, _, err := svc.StudentSubmit("S001", sess.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}, "", ""); err == nil {
 		t.Fatal("submit after grace should be rejected")

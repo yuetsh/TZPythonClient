@@ -53,11 +53,6 @@ func TestRoomBindingFlow(t *testing.T) {
 	if err := svc.SaveReportConfig(ReportConfig{URL: center.URL + "/api/report"}, "张老师"); err != nil {
 		t.Fatal(err)
 	}
-	// 原本机学校/机房：绑定生效后应自动更新为新绑定的学校/机房，且保留 Python 路径
-	if err := svc.UpdateGeneralSettings("old-room", "旧学校", "/usr/bin/python3"); err != nil {
-		t.Fatal(err)
-	}
-
 	st, err := svc.RoomBindingStatus("张老师")
 	if err != nil || st.Status != "unbound" {
 		t.Fatalf("initial binding state = %+v err=%v", st, err)
@@ -71,7 +66,7 @@ func TestRoomBindingFlow(t *testing.T) {
 		t.Fatalf("report config after bind = %+v", cfg)
 	}
 	gs := svc.GetGeneralSettings()
-	if gs.School != "测试学校" || gs.PythonPath != "/usr/bin/python3" {
+	if gs.School != "测试学校" || gs.RoomID == "" {
 		t.Fatalf("general settings not synced to binding: %+v", gs)
 	}
 	var localRoom string
@@ -150,5 +145,36 @@ func TestReleaseRoomBinding(t *testing.T) {
 	}
 	if st, err := svc.RoomBindingStatus("张老师"); err != nil || st.Status != "unbound" {
 		t.Fatalf("binding state after release = %+v err=%v", st, err)
+	}
+}
+
+// newTestCenter 仅绑定接口免鉴权。名单、试卷和答案请求须携带绑定返回的令牌。
+func newTestCenter(t *testing.T, handle http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/rooms/bind" && r.Method == http.MethodPost {
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": centerBindResult{
+				Status: "approved", School: "椒江二职", RoomName: "301", RoomID: "room-301", Token: "room-test-token",
+			}})
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer room-test-token" {
+			t.Errorf("missing or incorrect room token for %s", r.URL.Path)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		handle(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func bindTestCenter(t *testing.T, svc *Service, url string) {
+	t.Helper()
+	if err := svc.SaveReportConfig(ReportConfig{URL: url + "/api/report"}, "张老师"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.StartRoomBinding("椒江二职", "301", "room-301", "张老师"); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -23,7 +23,7 @@ func TestReportInfoDefaults(t *testing.T) {
 	stmts := []string{
 		`INSERT INTO rooms(id,name,created_at,updated_at) VALUES('r1','1号机房','` + now + `','` + now + `')`,
 		`INSERT INTO rooms(id,name,created_at,updated_at) VALUES('r2','2号机房','` + now + `','` + now + `')`,
-		`INSERT INTO students(exam_no,school,name,class_id,room_id,password_hash,updated_at) VALUES('S001','测试学校','张三','','r1','x','` + now + `')`,
+		`INSERT INTO students(exam_no,school,name,class_id,room_id,updated_at) VALUES('S001','测试学校','张三','','r1','` + now + `')`,
 		`INSERT INTO admins(username,password_hash,must_change) VALUES('teacher01','x',0)`,
 	}
 	for _, q := range stmts {
@@ -31,7 +31,7 @@ func TestReportInfoDefaults(t *testing.T) {
 			t.Fatalf("setup: %v", err)
 		}
 	}
-	if err := svc.UpdateGeneralSettings("r1", "", ""); err != nil {
+	if err := svc.UpdateGeneralSettings("r1", ""); err != nil {
 		t.Fatal(err)
 	}
 	school, room := svc.ReportInfoDefaults()
@@ -56,43 +56,5 @@ func TestReportInfoDefaults(t *testing.T) {
 	saved = svc.GetReportConfig()
 	if saved.School != "指定学校" || saved.RoomName != "指定机房" {
 		t.Fatalf("explicit values overwritten: %+v", saved)
-	}
-}
-
-func TestOrgSchoolIsolation(t *testing.T) {
-	dir := t.TempDir()
-	db, err := store.Open(filepath.Join(dir, "test.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := store.Migrate(db, tzpython.MigrationsFS); err != nil {
-		t.Fatal(err)
-	}
-	svc := New(db, dir, "test", nil)
-	if err := svc.UpdateGeneralSettings("", "本校", ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.CreateClass("本校班级"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.CreateRoom("本校机房", ""); err != nil {
-		t.Fatal(err)
-	}
-	// 模拟其他学校历史数据
-	now := nowStr()
-	if _, err := db.Exec(`INSERT INTO classes(id,name,school,created_at,updated_at) VALUES('c_other','外校班级','外校','` + now + `','` + now + `')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO rooms(id,name,school,created_at,updated_at) VALUES('r_other','外校机房','外校','` + now + `','` + now + `')`); err != nil {
-		t.Fatal(err)
-	}
-	cs, err := svc.ListClasses()
-	if err != nil || len(cs) != 1 || cs[0].Name != "本校班级" {
-		t.Fatalf("classes = %+v err=%v", cs, err)
-	}
-	rs, err := svc.ListRooms()
-	if err != nil || len(rs) != 1 || rs[0].Name != "本校机房" {
-		t.Fatalf("rooms = %+v err=%v", rs, err)
 	}
 }

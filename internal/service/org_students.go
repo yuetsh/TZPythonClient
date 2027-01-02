@@ -73,91 +73,7 @@ func (s *Service) ListClasses(school ...string) ([]OrgItem, error) {
 	return out, rows.Err()
 }
 
-func (s *Service) CreateClass(name string) (OrgItem, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return OrgItem{}, errors.New("班级名称不能为空")
-	}
-	now := nowStr()
-	it := OrgItem{ID: "c_" + auth.RandomToken(6), School: s.localSchool(), Name: name, CreatedAt: now, UpdatedAt: now}
-	_, err := s.db.Exec(`INSERT INTO classes(id, school, name, sort_order, created_at, updated_at) VALUES(?,?,?,?,?,?)`, it.ID, it.School, it.Name, 0, now, now)
-	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "unique") {
-			return OrgItem{}, errors.New("班级名称已存在")
-		}
-		return OrgItem{}, err
-	}
-	return it, nil
-}
-
-func (s *Service) RenameClass(id, name string) error {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return errors.New("班级名称不能为空")
-	}
-	res, err := s.db.Exec(`UPDATE classes SET name=?, updated_at=? WHERE id=?`, name, nowStr(), id)
-	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "unique") {
-			return errors.New("班级名称已存在")
-		}
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return errNotFound
-	}
-	return nil
-}
-
-func (s *Service) DeleteClass(id string) error {
-	var n int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM students WHERE class_id=?`, id).Scan(&n); err != nil {
-		return err
-	}
-	if n > 0 {
-		return fmt.Errorf("该班级下还有 %d 名学生，无法删除", n)
-	}
-	res, err := s.db.Exec(`DELETE FROM classes WHERE id=?`, id)
-	if err != nil {
-		return err
-	}
-	if r, _ := res.RowsAffected(); r == 0 {
-		return errNotFound
-	}
-	return nil
-}
-
 // ---------- 机房 ----------
-
-func (s *Service) ListRooms(school ...string) ([]OrgItem, error) {
-	sch := s.orgSchoolFilter(school)
-	sqlStr := `SELECT r.id, r.school, r.name, r.note, r.sort_order, r.created_at, r.updated_at,
-		(SELECT COUNT(*) FROM students st WHERE st.room_id = r.id AND st.deleted_at='')
-		FROM rooms r`
-	var args []any
-	if sch != "" {
-		sqlStr += ` WHERE r.school = ?`
-		args = append(args, sch)
-	}
-	sqlStr += ` ORDER BY r.sort_order, r.name`
-	rows, err := s.db.Query(sqlStr, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []OrgItem{}
-	for rows.Next() {
-		var it OrgItem
-		if err := rows.Scan(&it.ID, &it.School, &it.Name, &it.Note, &it.SortOrder, &it.CreatedAt, &it.UpdatedAt, &it.StudentCount); err != nil {
-			return nil, err
-		}
-		out = append(out, it)
-	}
-	return out, rows.Err()
-}
-
-func (s *Service) CreateRoom(name, note string) (OrgItem, error) {
-	return s.createRoom(s.localSchool(), name, note)
-}
 
 func (s *Service) createRoom(school, name, note string) (OrgItem, error) {
 	school = strings.TrimSpace(school)
@@ -176,74 +92,6 @@ func (s *Service) createRoom(school, name, note string) (OrgItem, error) {
 		return OrgItem{}, err
 	}
 	return it, nil
-}
-
-func (s *Service) RenameRoom(id, name, note string) error {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return errors.New("机房名称不能为空")
-	}
-	res, err := s.db.Exec(`UPDATE rooms SET name=?, note=?, updated_at=? WHERE id=?`, name, strings.TrimSpace(note), nowStr(), id)
-	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "unique") {
-			return errors.New("机房名称已存在")
-		}
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return errNotFound
-	}
-	return nil
-}
-
-func (s *Service) DeleteRoom(id string) error {
-	if cur := strings.TrimSpace(s.getSettingRaw(settingRoomID)); cur != "" && cur == id {
-		return errors.New("该机房是本机当前设置的机房，不能删除")
-	}
-	var n int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM students WHERE room_id=?`, id).Scan(&n); err != nil {
-		return err
-	}
-	if n > 0 {
-		return fmt.Errorf("该机房下还有 %d 名学生，无法删除", n)
-	}
-	var sc int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM exam_sessions WHERE room_id=?`, id).Scan(&sc); err != nil {
-		return err
-	}
-	if sc > 0 {
-		return fmt.Errorf("该机房还有 %d 个考试场次，无法删除", sc)
-	}
-	res, err := s.db.Exec(`DELETE FROM rooms WHERE id=?`, id)
-	if err != nil {
-		return err
-	}
-	if r, _ := res.RowsAffected(); r == 0 {
-		return errNotFound
-	}
-	return nil
-}
-
-// resolveClassByName 按名称查找班级，不存在则创建。
-func (s *Service) resolveClassByName(name string) (id string, err error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return "", nil
-	}
-	sch := s.localSchool()
-	err = s.db.QueryRow(`SELECT id FROM classes WHERE name=? AND school=?`, name, sch).Scan(&id)
-	if err == nil {
-		return id, nil
-	}
-	it, err := s.CreateClass(name)
-	if err != nil {
-		// 并发或已存在则再查一次
-		if e2 := s.db.QueryRow(`SELECT id FROM classes WHERE name=? AND school=?`, name, sch).Scan(&id); e2 == nil {
-			return id, nil
-		}
-		return "", err
-	}
-	return it.ID, nil
 }
 
 // ResolveRoom 按 ID 或名称查找机房（默认本机学校），不存在则按名称创建，返回机房 ID。
@@ -335,16 +183,11 @@ func (s *Service) ListDeletedStudents(q, school, classID, roomID string) ([]Stud
 	return s.listStudentsWhere(q, school, classID, roomID, `<>''`)
 }
 
-func (s *Service) getStudent(examNo string) (Student, string, error) {
+func (s *Service) getStudent(examNo string) (Student, error) {
 	var st Student
-	var hash string
-	err := s.db.QueryRow(`SELECT st.exam_no, st.school, st.name, st.class_id, COALESCE(c.name,''), st.room_id, COALESCE(r.name,''), st.status, st.updated_at, st.deleted_at, st.password_hash
-		FROM students st LEFT JOIN classes c ON c.id=st.class_id LEFT JOIN rooms r ON r.id=st.room_id WHERE st.exam_no=? AND st.deleted_at=''`, examNo).
-		Scan(&st.ExamNo, &st.School, &st.Name, &st.ClassID, &st.ClassName, &st.RoomID, &st.RoomName, &st.Status, &st.UpdatedAt, &st.DeletedAt, &hash)
-	if err != nil {
-		return Student{}, "", err
-	}
-	return st, hash, nil
+	err := s.db.QueryRow(studentSelect+" WHERE st.exam_no=? AND st.deleted_at=''", examNo).
+		Scan(&st.ExamNo, &st.School, &st.Name, &st.ClassID, &st.ClassName, &st.RoomID, &st.RoomName, &st.Status, &st.UpdatedAt, &st.DeletedAt)
+	return st, err
 }
 
 // StudentInput 新增/编辑学生。
@@ -398,8 +241,8 @@ func (s *Service) SaveStudent(in StudentInput) error {
 		return err
 	}
 	// 编辑已软删除的学生视为恢复。
-	_, err = tx.Exec(`INSERT INTO students(exam_no,school,name,class_id,room_id,password_hash,status,updated_at,deleted_at)
-		VALUES(?,?,?,?,?,'',?,?,'')
+	_, err = tx.Exec(`INSERT INTO students(exam_no,school,name,class_id,room_id,status,updated_at,deleted_at)
+		VALUES(?,?,?,?,?,?,?,'')
 		ON CONFLICT(exam_no) DO UPDATE SET school=excluded.school,name=excluded.name,class_id=excluded.class_id,
 		room_id=excluded.room_id,status=excluded.status,updated_at=excluded.updated_at,deleted_at=''`,
 		in.ExamNo, in.School, in.Name, in.ClassID, in.RoomID, in.Status, nowStr())
@@ -461,34 +304,9 @@ type ImportRow struct {
 // ImportStudents 导入名单（rows 已解析），replace=true 先把现有学生标记为已删除再导入（不物理删除，不删班级/机房/场次名单）。
 // 返回成功导入数与跳过的无效行说明。
 func (s *Service) ImportStudents(rows []ImportRow, replace bool) (imported int, errs []string, err error) {
-	return s.ImportStudentsWithDefaultClass(rows, replace, "")
-}
-
-// ImportTeacherStudents 导入教师名单：名单中未填写班级的考生，班级统一归入「教师」。
-// 教师名单通常没有准考证号，未填写的按「学校 + 姓名」自动生成稳定考号。
-func (s *Service) ImportTeacherStudents(rows []ImportRow, replace bool) (imported int, errs []string, err error) {
-	localSchool := s.localSchool()
-	norm := make([]ImportRow, len(rows))
-	for i, r := range rows {
-		if strings.TrimSpace(r.ExamNo) == "" && strings.TrimSpace(r.Name) != "" {
-			school := strings.TrimSpace(r.School)
-			if school == "" {
-				school = localSchool
-			}
-			r.ExamNo = CenterTeacherExamNo(school, strings.TrimSpace(r.Name))
-		}
-		norm[i] = r
-	}
-	return s.ImportStudentsWithDefaultClass(norm, replace, TeacherClassName)
-}
-
-// ImportStudentsWithDefaultClass 导入名单；某行未填班级时使用 defaultClass。
-// 本机已设置学校时，只导入学校为本校（或未填学校）的行，其他学校的行会跳过。
-func (s *Service) ImportStudentsWithDefaultClass(rows []ImportRow, replace bool, defaultClass string) (imported int, errs []string, err error) {
 	if len(rows) == 0 {
 		return 0, nil, errors.New("没有可导入的数据")
 	}
-	defaultClass = strings.TrimSpace(defaultClass)
 	localSchool := s.localSchool()
 	s.loginMu.Lock()
 	defer s.loginMu.Unlock()
@@ -527,9 +345,6 @@ func (s *Service) ImportStudentsWithDefaultClass(rows []ImportRow, replace bool,
 			continue
 		}
 		className := strings.TrimSpace(r.ClassName)
-		if className == "" {
-			className = defaultClass
-		}
 		classID, e := s.resolveClassByNameTx(tx, r.School, className)
 		if e != nil {
 			errs = append(errs, fmt.Sprintf("第 %d 行：班级处理失败: %v", i+1, e))
@@ -543,10 +358,10 @@ func (s *Service) ImportStudentsWithDefaultClass(rows []ImportRow, replace bool,
 		if err = invalidateStudentLogin(tx, r.ExamNo, r.School, r.Name, "active"); err != nil {
 			return
 		}
-		if _, e = tx.Exec(`INSERT INTO students(exam_no, school, name, class_id, room_id, password_hash, status, updated_at, deleted_at)
-			VALUES(?,?,?,?,?,'','active',?,'')
+		if _, e = tx.Exec(`INSERT INTO students(exam_no, school, name, class_id, room_id, status, updated_at, deleted_at)
+			VALUES(?,?,?,?,?,'active',?,'')
 			ON CONFLICT(exam_no) DO UPDATE SET school=excluded.school, name=excluded.name, class_id=excluded.class_id, room_id=excluded.room_id,
-			password_hash='', status='active', updated_at=excluded.updated_at, deleted_at=''`,
+			status='active', updated_at=excluded.updated_at, deleted_at=''`,
 			r.ExamNo, r.School, r.Name, classID, roomID, now); e != nil {
 			errs = append(errs, fmt.Sprintf("第 %d 行：写入失败: %v", i+1, e))
 			continue

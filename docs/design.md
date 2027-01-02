@@ -192,8 +192,8 @@ PRAGMA busy_timeout=5000;
 
 - `classes(id, school, name, sort_order, ...)`：班级按学校唯一
 - `rooms(id, school, name, note, ...)`：机房按学校唯一
-- `students(exam_no PK, school, name, class_id, room_id, password_hash, status, updated_at, deleted_at)`：
-  - 学生登录使用姓名和准考证号。历史密码字段不参与登录校验。
+- `students(exam_no PK, school, name, class_id, room_id, status, updated_at, deleted_at)`：
+  - 学生登录使用姓名和准考证号。
   - 软删除：`deleted_at` 非空表示已删除，不物理删除，保留场次名单与历史提交
   - `status`：`active` / `disabled`
 - `exams(id, title, duration_min, paper_json, status, start_at, end_at, room_id, updated_at, source, center_paper_id, answers_ready)`：
@@ -215,7 +215,7 @@ PRAGMA busy_timeout=5000;
 - `sessions(token PK, kind, subject, exam_session_id, expires_at, created_at, last_seen_at)`：学生/管理员会话，唯一键 `(kind, subject)` 保证同账号单会话；学生会话的 `exam_session_id` 为登录场次，已登录接口都按该场次校验与读写；`last_seen_at` 用于在线心跳
 - `admins(username PK, password_hash, must_change)`：管理员/教师账号
 - `uploads(id, filename, mime, size, path, created_at)`：题干图片
-- `settings(key, value)`：`school`、`room_id`、`python_path`、`report_config`
+- `settings(key, value)`：`school`、`room_id`、`report_binding`、`report_config`
 - `login_attempts(key, fail_count, window_start, locked_until)`：登录失败限速
 - `report_logs(id, kind, payload_id, count, status, error, created_at)`：上报日志
 - `audit_logs(id, actor, action, detail, created_at)`：审计日志
@@ -224,8 +224,7 @@ PRAGMA busy_timeout=5000;
 
 - 0001 初始表结构
 - 0002 `students.school`
-- 0003 学生登录改为姓名 + 考号，清空旧密码哈希
-- 0004 场次化：新建 `exam_sessions`、`exam_session_students`；重建 `submissions` 唯一键改为 `(session_id, exam_no)`
+- 0004 场次化：新建 `exam_sessions`、`exam_session_students`，提交按 `(session_id, exam_no)` 唯一
 - 0005 `classes`/`rooms` 增加 `school` 并按校唯一
 - 0006 `exams` 增加 `source`、`center_paper_id`、`answers_ready`
 - 0007 `students.deleted_at`
@@ -234,7 +233,7 @@ PRAGMA busy_timeout=5000;
 - 0013 待判队列部分索引
 - 0015 `submissions.draft_seq` 保存每份草稿最新序号
 - 0017 场次学生登录机位绑定 `student_login_bindings` 与登录审计 `student_login_events`
-- 0018 移除数据中心试卷的更新时间与内容版本字段；0009、0011、0012、0014、0016 为已移除功能的字段增删迁移，当前 schema 以 5.2 为准
+- 0018 移除数据中心试卷的更新时间与内容版本字段；0009、0011 为已移除功能的字段增删迁移，当前 schema 以 5.2 为准
 - 0019 `sessions.exam_id` 改名为 `exam_session_id`，明确学生会话绑定登录场次
 - 0020 中心试卷唯一索引：`exams(center_paper_id)`（仅 `source='center'`），防止并发拉取产生重复本机试卷
 
@@ -420,7 +419,7 @@ PRAGMA busy_timeout=5000;
 ### 6.10 清空与备份
 
 - **清空全部数据** `POST /api/admin/clear-data`（`confirm=DELETE_ALL`）：
-  - 删除前先凭当前令牌调用中心 `POST /api/rooms/unbind` 解除机房绑定；随后删除班级、机房、学生、试卷、场次及名单、提交/得分/运行、上传图片（记录 + 磁盘文件）、上报日志、审计日志、全部会话（学生与管理员）与登录失败记录、管理员账号（含密码）、全部设置（`school`/`room_id`/`report_config`/`report_binding`/`python_path`），并删除数据目录下的数据库备份文件与 `initial_admin_password.txt`
+  - 删除前先凭当前令牌调用中心 `POST /api/rooms/unbind` 解除机房绑定；随后删除班级、机房、学生、试卷、场次及名单、提交/得分/运行、上传图片（记录 + 磁盘文件）、上报日志、审计日志、全部会话（学生与管理员）与登录失败记录、管理员账号（含密码）、全部设置（`school`/`room_id`/`report_config`/`report_binding`），并删除数据目录下的数据库备份文件与 `initial_admin_password.txt`
   - 清除管理员登录 Cookie；清空后 `needs_setup=true`，恢复到首次使用前的全新状态，需重新在教师机本机初始化管理员账号
 - 清空全部数据会递增判题数据代次，使清空前已排队或正在执行的任务结果被丢弃
 - **数据库备份** `POST /api/admin/settings/backup`：`VACUUM INTO` 到指定路径

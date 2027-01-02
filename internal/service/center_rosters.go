@@ -64,7 +64,7 @@ func (s *Service) PullCenterCandidates() (CenterCandidates, error) {
 	}
 	school := s.localSchool()
 	if school == "" {
-		return out, errors.New("请先在「系统设置」中设置本机学校后再拉取数据中心名单")
+		return out, errors.New("请先绑定数据中心机房后再拉取名单")
 	}
 
 	resp, err := s.centerRequest(http.MethodGet, "/api/roster-entries?school="+url.QueryEscape(school), 30*time.Second)
@@ -190,7 +190,7 @@ func CenterTeacherExamNo(school, name string) string {
 func (s *Service) ConfirmCenterSelection(in CenterSelection) (imported int, errs []string, err error) {
 	school := s.localSchool()
 	if school == "" {
-		return 0, nil, errors.New("请先在「系统设置」中设置本机学校后再拉取数据中心名单")
+		return 0, nil, errors.New("请先绑定数据中心机房后再拉取名单")
 	}
 	roomID := strings.TrimSpace(s.GetGeneralSettings().RoomID)
 	rows := make([]ImportRow, 0, len(in.Students)+len(in.Teachers))
@@ -237,7 +237,7 @@ func (s *Service) ConfirmCenterSelection(in CenterSelection) (imported int, errs
 	if len(rows) == 0 {
 		return 0, nil, errors.New("请至少选择一名学生或任课老师")
 	}
-	return s.ImportStudentsWithDefaultClass(rows, in.Replace, "")
+	return s.ImportStudents(rows, in.Replace)
 }
 
 // centerNaturalLess 按自然顺序比较字符串（提取连续数字段按数值比较），使「2班」排在「10班」前。

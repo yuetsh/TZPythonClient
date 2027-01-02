@@ -38,7 +38,7 @@ func deleteCount(tx *sql.Tx, query string) (int64, error) {
 
 // ClearAllData 删除本机全部数据：班级、机房、学生、试卷、场次及名单、提交/成绩/运行记录、
 // 上传图片（含磁盘文件）、上报日志、审计日志、全部会话（学生与管理员）、登录失败记录、
-// 管理员账号（含密码）、全部设置（本机学校/机房、上报配置与绑定、Python 路径）以及数据库备份文件。
+// 管理员账号（含密码）、全部设置（本机学校/机房、上报配置与绑定）以及数据库备份文件。
 // 清空后需要重新在教师机本机初始化管理员账号。
 func (s *Service) ClearAllData() (ClearResult, error) {
 	s.mu.Lock()

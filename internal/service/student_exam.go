@@ -116,7 +116,7 @@ func (s *Service) StudentLoginWithUA(examNo, name, ip, ua string) (token, studen
 		s.logStudentLoginEvent(s.lookupLoginSessionID(examNo, time.Now().UTC()), examNo, ip, ua, "reject", "登录尝试次数过多")
 		return "", "", errors.New("登录尝试次数过多，请 5 分钟后再试")
 	}
-	st, _, gerr := s.getStudent(examNo)
+	st, gerr := s.getStudent(examNo)
 	if gerr != nil || st.Status != "active" || strings.TrimSpace(st.Name) != name {
 		s.recordFail(uKey)
 		s.recordFail(iKey)
@@ -296,17 +296,9 @@ func studentQuestions(p *model.Paper) []StudentQuestion {
 	return out
 }
 
-func (s *Service) StudentGetExam(examNo string) (*StudentExam, error) {
-	return s.studentGetExam(examNo, "")
-}
-
 // StudentGetExamForSession 返回登录令牌所属场次的考试内容，不自动切换到下一场。
 func (s *Service) StudentGetExamForSession(examNo, sessionID string) (*StudentExam, error) {
-	return s.studentGetExam(examNo, sessionID)
-}
-
-func (s *Service) studentGetExam(examNo, sessionID string) (*StudentExam, error) {
-	st, _, err := s.getStudent(examNo)
+	st, err := s.getStudent(examNo)
 	if err != nil {
 		return nil, err
 	}
@@ -319,7 +311,7 @@ func (s *Service) studentGetExam(examNo, sessionID string) (*StudentExam, error)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sess, ex, state, rerr := s.studentExamSession(examNo, sessionID, time.Now().UTC())
+	sess, ex, state, rerr := s.studentExamSession(examNo, sessionID)
 	if errors.Is(rerr, ErrStudentSessionInvalid) {
 		return nil, rerr
 	}
@@ -364,10 +356,10 @@ func (s *Service) studentGetExam(examNo, sessionID string) (*StudentExam, error)
 	return res, nil
 }
 
-// studentExamSession 在指定场次（登录令牌所属场次）内解析答卷；sessionID 为空时保持旧的“当前场次”语义。
-func (s *Service) studentExamSession(examNo, sessionID string, now time.Time) (*Session, *Exam, string, error) {
+// studentExamSession 只读取登录时绑定的场次。
+func (s *Service) studentExamSession(examNo, sessionID string) (*Session, *Exam, string, error) {
 	if sessionID == "" {
-		return s.resolveStudentExam(examNo, now)
+		return nil, nil, "no_exam", ErrStudentSessionInvalid
 	}
 	var valid int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM exam_session_students ss
@@ -390,11 +382,7 @@ func (s *Service) studentExamSession(examNo, sessionID string, now time.Time) (*
 	return sess, exam, sess.Status, nil
 }
 
-// StudentSaveDraft 保存草稿（整卷覆盖）。已提交后不允许再修改答案。
-func (s *Service) StudentSaveDraft(examNo, sessionID string, answers map[string]json.RawMessage) error {
-	return s.SaveDraftSequence(examNo, sessionID, answers, 0)
-}
-
+// SaveDraftSequence 整卷保存草稿，拒绝旧序号覆盖新答案。
 func (s *Service) SaveDraftSequence(examNo, sessionID string, answers map[string]json.RawMessage, seq int64) error {
 	if seq < 0 || seq > 9007199254740991 {
 		return errors.New("草稿序号无效")
@@ -543,20 +531,12 @@ type StudentStatus struct {
 	ServerTime       string `json:"server_time"`
 }
 
-func (s *Service) StudentStatus(examNo string) (*StudentStatus, error) {
-	return s.studentStatus(examNo, "")
-}
-
 // StudentStatusForSession 返回登录令牌所属场次的状态，不自动切换到下一场。
 func (s *Service) StudentStatusForSession(examNo, sessionID string) (*StudentStatus, error) {
-	return s.studentStatus(examNo, sessionID)
-}
-
-func (s *Service) studentStatus(examNo, sessionID string) (*StudentStatus, error) {
 	out := &StudentStatus{ExamStatus: "no_exam", ServerTime: nowStr()}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sess, ex, state, rerr := s.studentExamSession(examNo, sessionID, time.Now().UTC())
+	sess, ex, state, rerr := s.studentExamSession(examNo, sessionID)
 	if errors.Is(rerr, ErrStudentSessionInvalid) {
 		return nil, rerr
 	}

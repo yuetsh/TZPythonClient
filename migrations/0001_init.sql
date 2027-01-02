@@ -20,7 +20,6 @@ CREATE TABLE IF NOT EXISTS students (
   name TEXT NOT NULL,
   class_id TEXT NOT NULL DEFAULT '',
   room_id TEXT NOT NULL DEFAULT '',
-  password_hash TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'active',
   updated_at TEXT NOT NULL
 );
@@ -44,6 +43,7 @@ CREATE TABLE IF NOT EXISTS settings (
 
 CREATE TABLE IF NOT EXISTS submissions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL DEFAULT '',
   exam_id TEXT NOT NULL,
   exam_no TEXT NOT NULL,
   answers_json TEXT NOT NULL DEFAULT '{}',
@@ -62,7 +62,7 @@ CREATE TABLE IF NOT EXISTS submissions (
   sync_error TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  UNIQUE(exam_id, exam_no)
+  UNIQUE(session_id, exam_no)
 );
 
 CREATE TABLE IF NOT EXISTS submission_scores (

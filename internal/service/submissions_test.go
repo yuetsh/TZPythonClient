@@ -186,7 +186,7 @@ func TestListExamStudentsStatusMatrix(t *testing.T) {
 		t.Fatalf("after login = %v", st)
 	}
 	// 已登录且有草稿：作答中
-	if err := svc.StudentSaveDraft("S001", sess.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}); err != nil {
+	if err := svc.SaveDraftSequence("S001", sess.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}, 1); err != nil {
 		t.Fatal(err)
 	}
 	if st := statusOf(); st["S001"] != "draft" {
@@ -325,7 +325,7 @@ func TestListExamStudentsHeartbeatTimeout(t *testing.T) {
 	if st := statusOf(); st != "online" {
 		t.Fatalf("after login = %s", st)
 	}
-	if err := svc.StudentSaveDraft("S001", sess.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}); err != nil {
+	if err := svc.SaveDraftSequence("S001", sess.ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}, 1); err != nil {
 		t.Fatal(err)
 	}
 	if st := statusOf(); st != "draft" {

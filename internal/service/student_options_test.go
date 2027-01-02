@@ -24,9 +24,9 @@ func TestRoomlessStudentCanLogin(t *testing.T) {
 	stmts := []string{
 		`INSERT INTO rooms(id,name,created_at,updated_at) VALUES('r1','303','` + now + `','` + now + `')`,
 		`INSERT INTO rooms(id,name,created_at,updated_at) VALUES('r2','S401','` + now + `','` + now + `')`,
-		`INSERT INTO students(exam_no,name,room_id,password_hash,status,updated_at) VALUES('S001','张三','r1','','active','` + now + `')`,
-		`INSERT INTO students(exam_no,name,room_id,password_hash,status,updated_at) VALUES('S002','李四','r2','','active','` + now + `')`,
-		`INSERT INTO students(exam_no,name,room_id,password_hash,status,updated_at) VALUES('S003','王五','','','active','` + now + `')`,
+		`INSERT INTO students(exam_no,name,room_id,status,updated_at) VALUES('S001','张三','r1','active','` + now + `')`,
+		`INSERT INTO students(exam_no,name,room_id,status,updated_at) VALUES('S002','李四','r2','active','` + now + `')`,
+		`INSERT INTO students(exam_no,name,room_id,status,updated_at) VALUES('S003','王五','','active','` + now + `')`,
 	}
 	for _, q := range stmts {
 		if _, err := db.Exec(q); err != nil {
@@ -45,7 +45,7 @@ func TestRoomlessStudentCanLogin(t *testing.T) {
 			t.Fatalf("session setup: %v", err)
 		}
 	}
-	if err := svc.UpdateGeneralSettings("r1", "椒江二职", ""); err != nil {
+	if err := svc.UpdateGeneralSettings("r1", "椒江二职"); err != nil {
 		t.Fatal(err)
 	}
 	for _, sn := range []struct{ no, name, ip string }{

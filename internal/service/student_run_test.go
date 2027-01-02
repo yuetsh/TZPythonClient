@@ -14,7 +14,7 @@ func newRunTestService(t *testing.T) *Service {
 	svc, roomID := newSessionTestService(t)
 	svc.RefreshPython()
 	if p, err := svc.PythonPath(); err != nil || p == "" {
-		t.Skipf("Python 不可用，跳过试运行测试: %v", err)
+		t.Fatalf("内置 Python 初始化失败: %v", err)
 	}
 	paper := model.Paper{Questions: []model.Question{
 		{
@@ -125,7 +125,7 @@ func TestRunStudentCodeRequiresRunningAndUnsubmitted(t *testing.T) {
 	}
 
 	// 提交后不能运行
-	if err := svc.StudentSaveDraft("S001", svc.CurrentSession().ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"code":"print(1)"}`)}); err != nil {
+	if err := svc.SaveDraftSequence("S001", svc.CurrentSession().ID, map[string]json.RawMessage{"q1": json.RawMessage(`{"code":"print(1)"}`)}, 1); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := svc.StudentSubmit("S001", svc.CurrentSession().ID, nil, "", ""); err != nil {
@@ -139,7 +139,7 @@ func TestRunStudentCodeRequiresRunningAndUnsubmitted(t *testing.T) {
 	svc2, roomID := newSessionTestService(t)
 	svc2.RefreshPython()
 	if p, err := svc2.PythonPath(); err != nil || p == "" {
-		t.Skipf("Python 不可用: %v", err)
+		t.Fatalf("内置 Python 初始化失败: %v", err)
 	}
 	exam2, err := svc2.SaveExam(ExamInput{
 		Title: "已结束试卷", DurationMin: 60,

@@ -231,7 +231,7 @@ async function fetchMe() {
   }
 }
 
-// 首次初始化或退出登录解除绑定后，必须完成机房绑定才能使用管理台
+// 首次初始化或删除所有数据后，必须完成机房绑定才能使用管理台
 async function checkIdentityNeeded() {
   if (identityChecked) return
   identityChecked = true

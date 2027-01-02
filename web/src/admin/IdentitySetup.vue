@@ -9,7 +9,7 @@
     :close-on-esc="false"
   >
     <p class="form-hint" style="margin: 0 0 12px">
-      首次使用需要绑定本机所在学校与机房。绑定是一次性的，完成后不能更改；如需重新绑定，请退出登录，系统会自动解除当前绑定。
+      首次使用需要绑定本机所在学校与机房。绑定是一次性的，完成后不能更改；如需更换学校/机房或修复绑定，请删除所有数据后重新开始。
     </p>
     <div class="row" style="align-items: center; flex-wrap: wrap; margin-bottom: 14px">
       <span class="badge" :class="netBadgeClass">{{ netBadgeText }}</span>

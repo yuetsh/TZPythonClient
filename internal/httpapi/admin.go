@@ -34,8 +34,6 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) adminLogout(w http.ResponseWriter, r *http.Request) {
-	// 教师退出登录时自动解除数据中心机房绑定（数据中心不可达时不阻塞退出）
-	_ = s.svc.ReleaseRoomBinding(subjectOf(r))
 	s.svc.DeleteSession("admin", tokenOf(r))
 	clearCookie(w, adminCookie, "/api/admin")
 	ok(w, nil)
@@ -94,7 +92,7 @@ func (s *Server) adminSaveSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if st, _ := s.svc.RoomBindingStatus(subjectOf(r)); st.Status == "approved" {
-		fail(w, http.StatusBadRequest, 40001, "机房绑定后学校与机房不可修改；如需修改，请退出登录解除绑定后重新绑定")
+		fail(w, http.StatusBadRequest, 40001, "机房绑定后学校与机房不可修改；如需更换或修复绑定，请删除所有数据后重新开始")
 		return
 	}
 	school := strings.TrimSpace(in.School)

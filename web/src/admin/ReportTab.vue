@@ -20,7 +20,7 @@
         </div>
       </div>
       <div class="form-hint" style="margin-bottom: 10px">
-        机房绑定是一次性的，绑定后不能更改上报地址或重新绑定；如需重新绑定，请退出登录，系统会自动解除当前绑定。
+        机房绑定是一次性的，绑定后不能更改上报地址或重新绑定；如需更换学校/机房或修复绑定，请删除所有数据后重新初始化和绑定。
       </div>
       <n-alert v-if="reportMsg" type="success" :bordered="false" :show-icon="false" style="margin-bottom: 12px">{{ reportMsg }}</n-alert>
       <div class="row">

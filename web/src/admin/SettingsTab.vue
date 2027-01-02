@@ -25,7 +25,7 @@
           </div>
         </div>
       </div>
-      <div class="form-hint" style="margin-bottom: 12px">本机学校与机房在绑定时确定，绑定后不可更改；如需重新绑定，请退出登录，系统会自动解除当前绑定。</div>
+      <div class="form-hint" style="margin-bottom: 12px">本机学校与机房在绑定时确定，绑定后不可更改；如需更换学校/机房或修复绑定，请使用下方「删除所有数据」重新开始。</div>
       <div class="row">
         <n-button :disabled="busy" @click="backup">立即备份数据库</n-button>
       </div>

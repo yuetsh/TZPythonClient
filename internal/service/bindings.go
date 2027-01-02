@@ -121,7 +121,7 @@ func (s *Service) StartRoomBinding(school, roomName, roomID, actor string) (Room
 		return RoomBindingState{}, errors.New("请选择学校和机房")
 	}
 	if cfg := s.GetReportConfig(); strings.TrimSpace(cfg.Token) != "" || strings.TrimSpace(cfg.RoomID) != "" {
-		return RoomBindingState{}, errors.New("本机已完成机房绑定，不能重新绑定；如需重新绑定，请退出登录")
+		return RoomBindingState{}, errors.New("本机已完成机房绑定，不能重新绑定；如需更换学校/机房或修复绑定，请删除所有数据后重新开始")
 	}
 	clientName, _ := os.Hostname()
 	payload := map[string]string{
@@ -156,7 +156,7 @@ func (s *Service) StartRoomBinding(school, roomName, roomID, actor string) (Room
 	}, nil
 }
 
-// ReleaseRoomBinding 在退出登录或删除所有数据前，凭本机机房令牌向数据中心解除绑定，
+// ReleaseRoomBinding 在删除所有数据前，凭本机机房令牌向数据中心解除绑定，
 // 并清空本机令牌/绑定记录，避免数据中心残留已绑定状态。
 // 数据中心不可达时返回错误且保留本机凭据。
 func (s *Service) ReleaseRoomBinding(actor string) error {

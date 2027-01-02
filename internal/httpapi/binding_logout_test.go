@@ -13,7 +13,7 @@ import (
 	"tzpython/internal/store"
 )
 
-func TestAdminLogoutReleasesRoomBinding(t *testing.T) {
+func TestAdminLogoutKeepsRoomBindingAndData(t *testing.T) {
 	var calls int
 	var got map[string]string
 	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -47,6 +47,9 @@ func TestAdminLogoutReleasesRoomBinding(t *testing.T) {
 	}, "张老师"); err != nil {
 		t.Fatal(err)
 	}
+	if err := svc.SaveStudent(service.StudentInput{ExamNo: "S001", Name: "张三"}); err != nil {
+		t.Fatal(err)
+	}
 
 	req := httptest.NewRequest("POST", "/api/admin/logout", nil)
 	req.AddCookie(&http.Cookie{Name: adminCookie, Value: token})
@@ -56,12 +59,19 @@ func TestAdminLogoutReleasesRoomBinding(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("logout status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if calls != 1 || got["room_id"] != "room-1" || got["token"] != "tok-1" {
-		t.Fatalf("unbind calls=%d payload=%v", calls, got)
+	if calls != 0 {
+		t.Fatalf("logout should not call center unbind, got %d calls with %v", calls, got)
 	}
 	cfg := svc.GetReportConfig()
-	if cfg.Token != "" || cfg.RoomID != "" {
-		t.Fatalf("local binding should be cleared after logout: %+v", cfg)
+	if cfg.Token != "tok-1" || cfg.RoomID != "room-1" {
+		t.Fatalf("local binding should be kept after logout: %+v", cfg)
+	}
+	if st, err := svc.RoomBindingStatus("张老师"); err != nil || st.Status != "approved" {
+		t.Fatalf("binding state after logout = %+v err=%v", st, err)
+	}
+	students, err := svc.ListStudents("", "", "", "")
+	if err != nil || len(students) != 1 {
+		t.Fatalf("students after logout = %d err=%v, want 1", len(students), err)
 	}
 	if _, _, ok := svc.GetSession("admin", token); ok {
 		t.Fatal("admin session should be deleted after logout")

@@ -163,7 +163,7 @@ tzpythonclient/
 │   │   ├── clear.go            # 清空全部数据 / 清空学生名单
 │   │   └── info.go             # 服务概览（局域网地址、Python 状态等）
 │   └── httpapi/                # 路由、中间件、学生/管理 handler、导入解析
-├── migrations/                 # 0001–0018 SQL 迁移
+├── migrations/                 # 0001–0019 SQL 迁移
 ├── web/
 │   ├── src/shared/             # api 封装、公共样式
 │   ├── src/student/            # 学生端入口与答题页
@@ -214,7 +214,7 @@ PRAGMA busy_timeout=5000;
 - `submission_scores(submission_id, question_id, qtype, max_score, score, status, source, comment, run_status, updated_at)`：
   - 客观题/填空最终状态为 `auto`，程序题为 `graded`。未出分状态有 `waiting_answers`、`pending_run` 和 `judge_error`。
 - `program_runs(submission_id, question_id, run_status, exit_code, stdout, stderr, duration_ms, ran_at)`：保存程序题首个失败用例或填空运行输出
-- `sessions(token PK, kind, subject, exam_id, expires_at, created_at, last_seen_at)`：学生/管理员会话，唯一键 `(kind, subject)` 保证同账号单会话；`last_seen_at` 用于在线心跳
+- `sessions(token PK, kind, subject, exam_session_id, expires_at, created_at, last_seen_at)`：学生/管理员会话，唯一键 `(kind, subject)` 保证同账号单会话；学生会话的 `exam_session_id` 为登录场次，已登录接口都按该场次校验与读写；`last_seen_at` 用于在线心跳
 - `admins(username PK, password_hash, must_change)`：管理员/教师账号
 - `uploads(id, filename, mime, size, path, created_at)`：题干图片
 - `settings(key, value)`：`school`、`room_id`、`python_path`、`report_config`
@@ -222,7 +222,7 @@ PRAGMA busy_timeout=5000;
 - `report_logs(id, kind, payload_id, count, status, error, created_at)`：上报日志
 - `audit_logs(id, actor, action, detail, created_at)`：审计日志
 
-### 5.3 迁移要点（0001–0018）
+### 5.3 迁移要点（0001–0019）
 
 - 0001 初始表结构
 - 0002 `students.school`
@@ -237,6 +237,7 @@ PRAGMA busy_timeout=5000;
 - 0015 `submissions.draft_seq` 保存每份草稿最新序号
 - 0017 场次学生登录机位绑定 `student_login_bindings` 与登录审计 `student_login_events`
 - 0018 移除数据中心试卷的更新时间与内容版本字段；0009、0011、0012、0014、0016 为已移除功能的字段增删迁移，当前 schema 以 5.2 为准
+- 0019 `sessions.exam_id` 改名为 `exam_session_id`，明确学生会话绑定登录场次
 
 项目不保留旧数据兼容：迁移只需按当前 schema 顺序执行，不提供历史数据回填或旧字段兼容。
 
@@ -273,6 +274,7 @@ PRAGMA busy_timeout=5000;
 - 默认列表按准考证号排序；已删除学生可通过 `deleted=1` 查看并恢复
 - 学生所属机房不影响登录；参加哪场考试由场次考生名单决定
 - 登录页仅返回进行中场次的班级与姓名，没有进行中场次时取下一开考时间的名单。无场次返回空列表。同班同名合并，准考证号由学生输入。
+- 登录成功后的学生会话绑定场次和来源 IP；此后读取考试/状态、保存、提交、试运行都只作用于 token 所属场次，不会自动切换到下一场。进入下一场需要退出并重新登录；场次改期、将该考生移出名单、解除机位绑定或删除场次/试卷后原 token 立即失效（401/40101）。
 - **名单解析与导入规则**（`ParseRosterFile`，数据中心名单导入共用）：
   - 支持 CSV / JSON / XLSX（第一个工作表；数值单元格按原始文本读取）
   - CSV 支持 UTF-8（带/不带 BOM）或 GBK，可带表头自动映射（`学校/班级/姓名/准考证号/机房` 及英文列名），无表头按旧顺序 `exam_no,name,class_name,room_id,password`（密码忽略）
@@ -335,11 +337,12 @@ PRAGMA busy_timeout=5000;
   - 安排新场次时，已有本试卷提交记录的考号默认不选中（`GET /exams/{id}/submitted-exam-nos`）
 - **修改**：
   - 已结束不能改
-  - 未开始：可改机房/名称/时间/名单；开始时间须晚于当前时间；再做冲突检查
+  - 未开始：可改机房/名称/时间/名单；开始时间须晚于当前时间；再做冲突检查。修改会清除该场次学生登录绑定并使其会话失效，学生需重新登录
   - 进行中：仅允许调整考生名单（名称/时间/机房忽略）；可新增考生（做考生时间冲突检查）；不能移除已登录（90 秒心跳内）或有提交/草稿记录的考生；名单不能为空
+  - 移除考生会同时删除该考生在该场次的登录绑定和会话
 - **结束**：`POST /sessions/{id}/end` 或后台每 2 秒扫描 `end_at + 30 秒宽限 <= now` 自动结束；非空草稿提交成功后写 `status=ended`，自动收卷保留原 `end_at`；把该场 `status=draft` 且 `answers_json` 非空的记录自动提交（空草稿不自动提交，显示缺考）；结束后若满足条件触发取答案
 - **延时**：`POST /sessions/{id}/extend` 仅进行中，1–600 分钟；更新 `end_at` 前再次检查冲突
-- **删除**：进行中不能删；有任何提交记录（含草稿）不能删；删除时同时删除场次名单
+- **删除**：进行中不能删；有任何提交记录（含草稿）不能删；删除时同时删除场次名单、登录绑定、学生会话与登录审计
 - **判分/复习**：场次列表/详情返回考生、提交数/已提交数、剩余秒数
 
 ### 6.7 学生端
@@ -347,13 +350,14 @@ PRAGMA busy_timeout=5000;
 - 登录：姓名和准考证号去除首尾空白后与本机名单精确比对；学生必须启用未删除；失败按考号与 IP 限速；仅允许当前场次名单内、开考前 30 分钟至场次结束（含 30 秒收卷宽限）之间登录；同一场次内来源 IP 与考号一一绑定（首次登录建立绑定，换 IP 或该 IP 已绑定其他考号则拒绝，需监考在管理端解除绑定），下一场次独立重新绑定；同一考号同一机位重登踢掉旧会话
 - 监考视图：`GET /api/admin/sessions/{id}/monitor` 返回本场考生机位绑定、在线/提交状态和最近登录审计；`DELETE /api/admin/sessions/{id}/bindings/{examNo}` 解除绑定并使其当前登录下线
 - 场次选择优先级：进行中 > 最近下一场未开始 > 最近已结束 > 无考试
+- 学生登录后固定使用 token 所属场次，不再按上述优先级自动切换；`GET /api/student/exam`、`/status` 始终返回登录场次的信息，进入下一场需重新登录
   - scheduled：显示未开始/ready，不返回题目
   - running：返回清洗后的题目正文（不含答案/accept/reference）、`remaining_seconds`、本人草稿
   - ended：显示已结束，不返回题目
 - 草稿与提交：
   - `PUT /api/student/answers` 整卷覆盖草稿；服务端只保留试卷内题号并按题型清洗结构；代码超过 64KB 按 UTF-8 边界截断
   - `POST /api/student/submit` 仅一次。截止前可提交完整答案，省略时用草稿。提交后禁止修改。
-  - 保存、试运行和提交都校验 `session_id`。截止前最后 30 秒每次修改立即保存，递增的 `draft_seq` 防止旧请求覆盖新答案。截止后的 30 秒只能按原场次确认已保存的草稿，不接受新作答。
+  - 保存、试运行和提交都校验 `session_id`：显式传入非空且不等于登录场次的 `session_id` 返回 401/40101；空值按缺少场次返回 400。截止前最后 30 秒每次修改立即保存，递增的 `draft_seq` 防止旧请求覆盖新答案。截止后的 30 秒只能按原场次确认已保存的草稿，不接受新作答。
 - 倒计时使用教师机返回的 `remaining_ms`、网络往返时间估计和浏览器单调时钟，每 100 ms 更新，每 5 秒轮询校准。
 - 在线心跳：`sessions.last_seen_at` 在已登录学生请求时更新；超过 90 秒无请求视为离线；退出登录删除会话
 - 试运行 `POST /api/student/run-code`：

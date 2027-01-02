@@ -10,7 +10,7 @@
 
 ## 1. 认证
 
-- 学生登录后下发 Cookie `sid_student`（Path `/api/student`，8 小时）；同一场次内来源 IP 与考号绑定（一个机位一个考号、一个考号一个机位），同一考号同一机位再次登录会使旧会话失效（旧请求返回 401/40101），换机需管理员解除绑定。登录还要求考生在当前场次名单内且处于开考前 30 分钟至场次结束的登录窗口。
+- 学生登录后下发 Cookie `sid_student`（Path `/api/student`，8 小时）；会话同时绑定登录场次和来源 IP，之后读取考试/状态和所有写接口都只作用于该场次并校验当前 IP。同一场次内来源 IP 与考号绑定（一个机位一个考号、一个考号一个机位），同一考号同一机位再次登录会使旧会话失效（旧请求返回 401/40101），换机需管理员解除绑定。登录还要求考生在当前场次名单内且处于开考前 30 分钟至场次结束的登录窗口。进入下一场需要退出并重新登录。
 - 管理员登录后下发 Cookie `sid_admin`（Path `/api/admin`，12 小时）。除 `/login` 外，管理端非 GET 请求必须带 `X-CSRF-Token` 请求头（登录或 `/api/admin/me` 返回 `csrf_token`）。
 - 首次启动且没有任何管理员账号时，需要在教师机本机（回环地址或本机网卡地址）调用 `GET /api/admin/setup` 查看状态、`POST /api/admin/setup` 设置第一个管理员账号 `{username, password}`（成功即下发会话 Cookie 并返回 `csrf_token`）；`username` 为必填的教师真实姓名（2-32 位中文、字母、数字、`_ . -`）；非本机请求返回 403/40302，已有管理员时返回 400/40001。
 - 忘记管理员密码时，在教师机本机调用 `POST /api/admin/recover` `{password}`：把管理员主账号（首个管理员）重置为指定新密码并自动登录，返回 `{csrf_token, username}`；非本机请求返回 403/40302。其他教师账号不受影响。
@@ -24,11 +24,13 @@
 | GET | `/api/student/students` | - | `[{"class_name":"一班","name":"张三"}]`，仅列出进行中场次或下一开考时间的启用考生，同班同名合并，无场次时返回空数组 |
 | POST | `/api/student/login` | `{"name":"张三","exam_no":"00123"}`，去除首尾空白后按姓名和准考证号校验；须在本人场次名单内且开考前 30 分钟至场次结束之间；同一场次来源 IP 与考号绑定，换机或该机位已绑定其他考号时返回 400 | `{"name":"张三"}` |
 | POST | `/api/student/logout` | - | - |
-| GET | `/api/student/exam` | - | 考试状态、题目、本人草稿（见下） |
-| PUT | `/api/student/answers` | `{"session_id":"s_xxxx", "draft_seq": 1, "answers": {题号: 作答}}` | -（整卷覆盖，按场次和学生递增 draft_seq，已使用序号时拒绝旧序号和重复序号） |
-| POST | `/api/student/submit` | `{"session_id":"s_xxxx", "answers": {...}}`，省略 `answers` 时使用已保存草稿；仅允许提交一次 | `{"revision","submitted_at"}` |
-| GET | `/api/student/status` | - | `{"exam_status","session_id","remaining_seconds","remaining_ms","submitted","revision","server_time"}` |
-| POST | `/api/student/run-code` | `{"session_id","question_id","code"?, "blanks"?, "input"?}`（程序题传 `code`，代码填空题传 `blanks` 数组；`input` 为可选测试输入 stdin，留空时标准输入为空） | 试运行结果 `{"status","exit_code","stdout","stderr","duration_ms","reason"?}`，`status` 为 `success`/`failed`/`timeout`/`error`；仅考试进行中且未提交时可用，不计入成绩、不写入提交记录 |
+| GET | `/api/student/exam` | - | 登录场次的考试状态、题目、本人草稿（见下） |
+| PUT | `/api/student/answers` | `{"session_id":"s_xxxx", "draft_seq": 1, "answers": {题号: 作答}}`；`session_id` 必须为登录场次 | -（整卷覆盖，按场次和学生递增 draft_seq，已使用序号时拒绝旧序号和重复序号） |
+| POST | `/api/student/submit` | `{"session_id":"s_xxxx", "answers": {...}}`；`session_id` 必须为登录场次，省略 `answers` 时使用已保存草稿；仅允许提交一次 | `{"revision","submitted_at"}` |
+| GET | `/api/student/status` | - | 登录场次的状态 `{"exam_status","session_id","remaining_seconds","remaining_ms","submitted","revision","server_time"}` |
+| POST | `/api/student/run-code` | `{"session_id","question_id","code"?, "blanks"?, "input"?}`；`session_id` 必须为登录场次（程序题传 `code`，代码填空题传 `blanks` 数组；`input` 为可选测试输入 stdin，留空时标准输入为空） | 试运行结果 `{"status","exit_code","stdout","stderr","duration_ms","reason"?}`，`status` 为 `success`/`failed`/`timeout`/`error`；仅考试进行中且未提交时可用，不计入成绩、不写入提交记录 |
+
+学生会话绑定登录场次后，`GET /api/student/exam` 和 `/status` 始终按 token 所属场次返回，不会随场次时间自动切换到下一场；场次改期、移出名单、解除机位绑定或删除场次后旧 token 返回 401/40101。写接口显式传入非空且不等于登录场次的 `session_id` 返回 401/40101；`session_id` 为空返回 400/40001。`GET /api/student/students` 仅用于登录前展示可登录考生的班级与姓名。
 
 `GET /api/student/exam` 的 `data` 主要字段：
 

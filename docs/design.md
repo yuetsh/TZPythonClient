@@ -64,7 +64,7 @@
 ┌───────────────────────┐  HTTP 127.0.0.1   │  ┌──────▼───────────────────────┐  │
 │ Chrome 91+ 管理台      │ ─────────────────▶ │  │ Service 层                    │  │
 └───────────────────────┘                    │  │  名单 / 试卷 / 场次 / 提交 /   │  │
-                                             │  │  判分 / 导出 / 上报 / 迁移      │  │
+                                             │  │  判分 / 导出 / 上报             │  │
                                              │  └──────┬───────────────┬───────┘  │
                                              │  ┌──────▼──────┐  ┌─────▼───────┐  │
                                              │  │ SQLite      │  │ Judge 队列   │  │
@@ -159,7 +159,6 @@ tzpythonclient/
 │   │   ├── machine.go          # 本机学校机房设置、上报目录、默认值
 │   │   ├── export.go           # CSV / JSON 导出、数据库备份
 │   │   ├── uploads.go          # 题干图片上传与读取
-│   │   ├── transfer.go         # 整机数据迁移包导出/导入
 │   │   ├── clear.go            # 清空全部数据 / 清空学生名单
 │   │   └── info.go             # 服务概览（局域网地址、Python 状态等）
 │   └── httpapi/                # 路由、中间件、学生/管理 handler、导入解析
@@ -369,7 +368,7 @@ PRAGMA busy_timeout=5000;
 
 **后台任务**
 - 4 个 worker 从数据库领取 `pending_run` 任务。通道只用于唤醒，数据库轮询兜底。
-- 启动、提交、重判或迁移导入后唤醒，另每 30 秒检查一次遗留任务。
+- 启动、提交或重判后唤醒，另每 30 秒检查一次遗留任务。
 - `tickLoop`：每 2 秒检查场次超时并自动结束；每 30 秒清理过期会话
 - 上报**没有**后台定时任务，仅由管理台手动触发 `PushNow`
 
@@ -421,15 +420,8 @@ PRAGMA busy_timeout=5000;
 - 上报记录结构见 [api.md](api.md) §4
 - 成绩导出：`GET /api/admin/export/submissions.csv|json`（可按 `exam_id`、`session_id`）
 
-### 6.10 数据迁移、清空与备份
+### 6.10 清空与备份
 
-- **数据迁移导出** `GET /api/admin/data/export`：ZIP（`tzpython-data-<时间>.zip`）包含
-  - `data.json`：`classes`、`rooms`、`students`、`exams`、`exam_sessions`、`exam_session_students`、`submissions`、`submission_scores`、`program_runs`、`uploads`、`report_logs`、`audit_logs` 以及设置项 `school`、`room_id`、`report_config`、`report_binding`（注意：`report_config` 含机房令牌，需妥善保管）
-  - `uploads/` 题干图片
-- **数据迁移导入** `POST /api/admin/data/import`（≤300 MB，`confirm=导入数据`）：
-  - 覆盖全部业务表与 `school`/`room_id`/`report_config`；保留管理员账号、管理员会话与 `python_path`
-  - 导入后自动恢复数据库中待运行的任务
-  - 导入后重新入队 `pending_run` 题目；处理图片替换并在成功后清理旧图；失败回滚
 - **清空全部数据** `POST /api/admin/clear-data`（`confirm=DELETE_ALL`）：
   - 删除前先凭当前令牌调用中心 `POST /api/rooms/unbind` 解除机房绑定；随后删除班级、机房、学生、试卷、场次及名单、提交/得分/运行、上传图片（记录 + 磁盘文件）、上报日志、审计日志、全部会话（学生与管理员）与登录失败记录、管理员账号（含密码）、全部设置（`school`/`room_id`/`report_config`/`report_binding`/`python_path`），并删除数据目录下的数据库备份文件与 `initial_admin_password.txt`
   - 清除管理员登录 Cookie；清空后 `needs_setup=true`，恢复到首次使用前的全新状态，需重新在教师机本机初始化管理员账号
@@ -453,7 +445,6 @@ PRAGMA busy_timeout=5000;
 - 题干 HTML 白名单清洗；图片仅本机 `/files/...`；上传文件按表记录读取
 - 代码执行的权限边界由 WASI 提供。正则检查只用于提前拒绝题目不允许的调用。
 - 上报中心按机房令牌鉴权并校验 HMAC 签名；中心答案接口需要有效 Bearer 机房令牌，令牌由机房绑定成功后直接下发
-- 数据迁移包含 `report_config` 中的机房令牌，文件传播时注意保管
 
 ---
 
@@ -468,7 +459,7 @@ PRAGMA busy_timeout=5000;
   - 名单：`classes*`、`rooms*`、`students*`、`students/center*`
   - 试卷与场次：`exams*`、`exams/center`、`exams/import-center`、`exams/{id}/fetch-answers`、`exams/{id}/submitted-exam-nos`、`sessions*`
   - 成绩与导出使用 `submissions*`、`submissions/{id}/retry`、`export/submissions.csv|json`
-  - 上报与数据：`report/config`、`report/binding`、`report/push`、`report/logs`、`report/directory`、`data/export`、`data/import`
+  - 上报与数据：`report/config`、`report/binding`、`report/push`、`report/logs`、`report/directory`
 - 静态资源：`/` 学生端、`/admin` 管理台、`/files/*` 题干图片
 
 ---

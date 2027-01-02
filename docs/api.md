@@ -122,8 +122,6 @@
 | POST | `/api/admin/submissions/{id}/retry` | 重试指定答卷中判题异常的程序题及代码填空题。无需请求参数，使用已保存的作答，返回提交详情。无可重试题目时返回 400。 |
 | GET | `/api/admin/export/submissions.csv?exam_id=` | 导出 CSV（UTF-8 BOM） |
 | GET | `/api/admin/export/submissions.json?exam_id=` | 导出 JSON（`{"exam_id","records":[...]}`，与上报记录同构） |
-| GET | `/api/admin/data/export` | 下载整机数据迁移包（`tzpython-data-<时间>.zip`）：含 `data.json`（班级/机房/学生/试卷/场次及考生/提交/判分/运行记录/上传记录/上报日志/审计日志 + 本机学校机房、上报配置）与 `uploads/` 题干图片，用于换机继续阅卷；注意上报配置与机房绑定含机房令牌 |
-| POST | `/api/admin/data/import` | multipart：`file`（本程序导出的 `.zip`，≤300 MB）、`confirm` 固定为 `导入数据`；覆盖本机全部业务数据与学校机房/上报配置（保留管理员账号、管理员会话与 Python 路径），并重新入队待运行的程序题；返回导入条数摘要 |
 | GET | `/api/admin/report/config` | 查询 `{url, token, mode, room_id, school, room_name}`；`token`/`room_id`/`school`/`room_name` 由机房绑定流程自动写入，上报地址绑定后不可修改。`url` 为空时使用默认数据中心 `https://tzpython.xuyue.cc` |
 | GET | `/api/admin/report/binding` | 查询本机机房绑定状态：`{status, school, room_name, room_id, claimed_at?, message?}`，`status` 为 `unbound`（未绑定）或 `approved`（已绑定），仅读取本机记录不访问数据中心 |
 | POST | `/api/admin/report/binding` | `{school, room_name, room_id?}`：向数据中心绑定机房（`POST {中心}/api/rooms/bind`，申请人自动取当前管理员姓名）。机房空闲时直接绑定成功并返回 `{status:"approved", school, room_name, room_id, ...}`；机房已被其他教师机绑定时返回 400 错误；本机已绑定后不能重新绑定 |
@@ -254,7 +252,6 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 - 非 2xx 或网络错误：记录 `sync_error` 与失败日志，提交保持未同步，待下次手动“立即上报”重试（同一时间只允许一个上报任务，重复触发返回“正在上报中，请稍候”）。
 - 中心端按 `(room_id, session_id, exam_no)` 做 upsert，`client_uuid` 用于幂等去重。
 - 失败时不会丢失本地数据；也可随时用“导出成绩 JSON/CSV”导出成绩。
-- **换机判分**：考试结束后来不及判分时，可在“系统设置 → 数据迁移”下载整机数据包，到另一台电脑安装程序并完成首次设置后导入该数据包，继续判分，判分完成后按上述上报配置推送到数据中心（数据包内已包含本机学校机房、上报配置与机房绑定，导入后可直接使用）。数据包内含机房令牌，请妥善保管。
 
 ### 答案获取
 

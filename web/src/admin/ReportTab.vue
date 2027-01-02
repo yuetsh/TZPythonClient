@@ -70,6 +70,12 @@
           <n-select v-model:value="pickRoomName" :options="roomOptions" :loading="pulling" :disabled="!pickSchool" filterable placeholder="选择机房" />
         </div>
       </div>
+      <div class="form-row">
+        <label>申请人 / 备注</label>
+        <div class="ctl" style="max-width: 380px">
+          <n-input v-model:value="pickRemark" maxlength="100" placeholder="选填，如：张老师（便于数据中心管理员确认）" />
+        </div>
+      </div>
       <div class="form-hint">提交后需数据中心管理员在「学校与机房」中确认，确认后本机自动完成绑定。</div>
       <template #footer>
         <div style="display: flex; justify-content: flex-end; gap: 10px">
@@ -105,6 +111,7 @@ let autoBindTried = false
 const showBind = ref(false)
 const pickSchool = ref<string | null>(null)
 const pickRoomName = ref<string | null>(null)
+const pickRemark = ref('')
 const dirSchools = ref<string[]>([])
 const dirRooms = ref<{ room_id: string; school: string; room_name: string }[]>([])
 const pulling = ref(false)
@@ -241,6 +248,7 @@ async function pullDirectory() {
 function openBindModal() {
   pickSchool.value = (bindState.value?.school || '').trim() || null
   pickRoomName.value = (bindState.value?.room_name || '').trim() || null
+  pickRemark.value = ''
   showBind.value = true
   dirLoaded.value = false
   void pullDirectory()
@@ -257,6 +265,7 @@ async function submitBind() {
       school,
       room_name: roomName,
       room_id: found?.room_id || '',
+      remark: pickRemark.value.trim(),
     })
     setBindingState(st)
     bindNotice.value = ''

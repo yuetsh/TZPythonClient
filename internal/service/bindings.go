@@ -8,8 +8,11 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"time"
+
+	"tzpython/internal/config"
 )
 
 // RoomBindingRecord 是保存在本机的机房绑定申请记录。
@@ -79,6 +82,8 @@ func (s *Service) centerPostJSON(path string, payload any, dst any, timeout time
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	// 标明客户端版本与系统，便于数据中心管理员在待确认申请中识别来源
+	req.Header.Set("User-Agent", fmt.Sprintf("tzpythonclient/%s (%s/%s)", config.Version, runtime.GOOS, runtime.GOARCH))
 	resp, err := (&http.Client{Timeout: timeout}).Do(req)
 	if err != nil {
 		return fmt.Errorf("无法连接数据中心：%v", err)
@@ -115,17 +120,19 @@ func (s *Service) centerPostJSON(path string, payload any, dst any, timeout time
 }
 
 // StartRoomBinding 向数据中心发起机房绑定申请；管理员确认后自动取得机房令牌。
-func (s *Service) StartRoomBinding(school, roomName, roomID, actor string) (RoomBindingState, error) {
+// remark 为可选的申请人/备注，展示在数据中心待确认列表中帮助管理员识别来源。
+func (s *Service) StartRoomBinding(school, roomName, roomID, remark, actor string) (RoomBindingState, error) {
 	school = strings.TrimSpace(school)
 	roomName = strings.TrimSpace(roomName)
 	roomID = strings.TrimSpace(roomID)
+	remark = strings.TrimSpace(remark)
 	if school == "" || roomName == "" {
 		return RoomBindingState{}, errors.New("请选择学校和机房")
 	}
 	clientName, _ := os.Hostname()
 	var ticket centerBindTicket
 	if err := s.centerPostJSON("/api/rooms/bind", map[string]string{
-		"school": school, "room_name": roomName, "room_id": roomID, "client_name": clientName,
+		"school": school, "room_name": roomName, "room_id": roomID, "client_name": clientName, "remark": remark,
 	}, &ticket, 15*time.Second); err != nil {
 		return RoomBindingState{}, err
 	}

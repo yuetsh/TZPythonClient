@@ -41,6 +41,13 @@
         />
       </div>
     </div>
+    <div class="form-row">
+      <label>申请人 / 备注</label>
+      <div class="ctl" style="max-width: 380px">
+        <n-input v-model:value="remark" maxlength="100" placeholder="选填，如：张老师（便于数据中心管理员确认）" />
+      </div>
+    </div>
+    <div class="form-hint" style="margin-top: 4px">申请人/备注会显示在数据中心「待确认的机房绑定」列表中，帮助管理员核实是本机房申请。</div>
     <n-alert v-if="error" type="error" :bordered="false" :show-icon="false" style="margin-top: 10px">{{ error }}</n-alert>
 
     <template #footer>
@@ -75,6 +82,7 @@ const centerRooms = ref<DirRoom[]>([])
 
 const school = ref<string | null>(null)
 const roomName = ref<string | null>(null)
+const remark = ref('')
 
 // checking / online / failed
 const netState = ref<'checking' | 'online' | 'failed'>('checking')
@@ -201,6 +209,7 @@ async function save() {
           school: sch,
           room_name: room,
           room_id: found?.room_id || '',
+          remark: remark.value.trim(),
         })
       }
     } catch {

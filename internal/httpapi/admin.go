@@ -717,12 +717,13 @@ func (s *Server) adminStartReportBinding(w http.ResponseWriter, r *http.Request)
 		School   string `json:"school"`
 		RoomName string `json:"room_name"`
 		RoomID   string `json:"room_id"`
+		Remark   string `json:"remark"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
-	st, err := s.svc.StartRoomBinding(in.School, in.RoomName, in.RoomID, subjectOf(r))
+	st, err := s.svc.StartRoomBinding(in.School, in.RoomName, in.RoomID, in.Remark, subjectOf(r))
 	if err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return

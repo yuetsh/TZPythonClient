@@ -409,7 +409,7 @@ PRAGMA busy_timeout=5000;
 - 管理台「数据中心上报」页可配置：
   - 上报地址（默认 `https://tzpython.xuyue.cc/api/report`，本地调试可改为 `http://127.0.0.1:9000/api/report`）
   - 机房绑定：教师机在「数据中心上报」页（或首次/修改本机学校机房时自动）向中心提交绑定申请，中心管理员在「学校与机房」确认后，教师机自动取得机房令牌并写入 `report_config`（token、room_id、school、room_name），无需人工填写或分发上报码
-  - 绑定接口：`POST /api/rooms/bind`（公开，提交申请，返回 claim_id/poll_token）与 `POST /api/rooms/bind/status`（轮询状态，确认后返回机房令牌）；中心管理端提供待确认列表、通过、拒绝、解除绑定（轮换令牌使原教师机失效）
+  - 绑定接口：`POST /api/rooms/bind`（公开，提交申请，可带申请人/备注 `remark` 供中心管理员确认，返回 claim_id/poll_token；请求带 `User-Agent: tzpythonclient/<版本> (<系统>)`）与 `POST /api/rooms/bind/status`（轮询状态，确认后返回机房令牌）；中心管理端提供待确认列表、通过、拒绝、解除绑定（轮换令牌使原教师机失效）
   - 学校名称、机房名称、机房 ID 由绑定结果自动写入；URL 若填写须为 http/https 完整地址
 - 鉴权（必须使用机房令牌）：
   - `Authorization: Bearer <token>`；上报批次另带 `X-Signature: hex(HMAC-SHA256(token, 原始请求体))`

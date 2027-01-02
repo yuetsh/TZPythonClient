@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"tzpython"
@@ -18,8 +19,11 @@ func TestRoomBindingFlow(t *testing.T) {
 		case "/api/rooms/bind":
 			var in map[string]string
 			_ = json.NewDecoder(r.Body).Decode(&in)
-			if in["school"] != "测试学校" || in["room_name"] != "1号机房" || in["room_id"] != "room-1" {
+			if in["school"] != "测试学校" || in["room_name"] != "1号机房" || in["room_id"] != "room-1" || in["remark"] != "张老师" {
 				t.Errorf("bind payload unexpected: %v", in)
+			}
+			if ua := r.Header.Get("User-Agent"); !strings.HasPrefix(ua, "tzpythonclient/") {
+				t.Errorf("user-agent unexpected: %q", ua)
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code": 0, "message": "ok",
@@ -66,7 +70,7 @@ func TestRoomBindingFlow(t *testing.T) {
 	if err != nil || st.Status != "unbound" {
 		t.Fatalf("initial binding state = %+v err=%v", st, err)
 	}
-	st, err = svc.StartRoomBinding("测试学校", "1号机房", "room-1", "admin")
+	st, err = svc.StartRoomBinding("测试学校", "1号机房", "room-1", "张老师", "admin")
 	if err != nil || st.Status != "pending" {
 		t.Fatalf("start binding = %+v err=%v", st, err)
 	}

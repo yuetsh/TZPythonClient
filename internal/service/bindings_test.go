@@ -2,11 +2,13 @@ package service
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"tzpython"
 	"tzpython/internal/store"
@@ -150,5 +152,99 @@ func TestReleaseRoomBinding(t *testing.T) {
 	}
 	if st, err := svc.RoomBindingStatus("张老师"); err != nil || st.Status != "unbound" {
 		t.Fatalf("binding state after release = %+v err=%v", st, err)
+	}
+}
+
+func TestLogoutRebindKeepsBusinessData(t *testing.T) {
+	bindCalls := 0
+	unbindCalls := 0
+	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/rooms/bind":
+			bindCalls++
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0, "message": "ok",
+				"data": map[string]any{
+					"status": "approved", "school": "测试学校", "room_name": "1号机房",
+					"room_id": "room-1", "token": fmt.Sprintf("tok-%d", bindCalls),
+				},
+			})
+		case "/api/rooms/unbind":
+			unbindCalls++
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "message": "ok"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer center.Close()
+
+	svc, _ := newSessionTestService(t)
+	if err := svc.SaveReportConfig(ReportConfig{URL: center.URL + "/api/report"}, "张老师"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.StartRoomBinding("测试学校", "1号机房", "room-1", "张老师"); err != nil {
+		t.Fatal(err)
+	}
+
+	exam := newTestExam(t, svc, "绑定数据保留")
+	now := time.Now().UTC()
+	sess, err := svc.CreateExamSession(SessionInput{
+		ExamID: exam.ID, StartAt: now.Add(-time.Minute).Format(time.RFC3339),
+		EndAt: now.Add(time.Hour).Format(time.RFC3339), StudentExamNos: []string{"S001"},
+	}, "张老师")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StudentLogin("S001", "张三", "10.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StudentSubmit("S001", sess.ID, map[string]json.RawMessage{
+		"q1": json.RawMessage(`{"bool":true}`),
+	}, "10.0.0.1", "test"); err != nil {
+		t.Fatal(err)
+	}
+
+	tables := []string{
+		"students", "classes", "rooms", "exams", "exam_sessions", "exam_session_students",
+		"student_login_bindings", "submissions", "submission_scores", "uploads",
+	}
+	snapshot := func() map[string]int {
+		t.Helper()
+		out := make(map[string]int, len(tables))
+		for _, table := range tables {
+			var n int
+			if err := svc.db.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil {
+				t.Fatalf("count %s: %v", table, err)
+			}
+			out[table] = n
+		}
+		return out
+	}
+	before := snapshot()
+	if before["students"] != 3 || before["exams"] != 1 || before["exam_sessions"] != 1 || before["submissions"] != 1 {
+		t.Fatalf("test data not prepared: %v", before)
+	}
+
+	if err := svc.ReleaseRoomBinding("张老师"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.StartRoomBinding("测试学校", "1号机房", "room-1", "张老师"); err != nil {
+		t.Fatal(err)
+	}
+
+	after := snapshot()
+	for _, table := range tables {
+		if after[table] != before[table] {
+			t.Fatalf("%s changed after logout/rebind: %d -> %d", table, before[table], after[table])
+		}
+	}
+	if bindCalls != 2 || unbindCalls != 1 {
+		t.Fatalf("center bind/unbind calls = %d/%d, want 2/1", bindCalls, unbindCalls)
+	}
+	if cfg := svc.GetReportConfig(); cfg.Token != "tok-2" || cfg.RoomID != "room-1" {
+		t.Fatalf("report config after rebind = %+v", cfg)
+	}
+	if st, err := svc.RoomBindingStatus("张老师"); err != nil || st.Status != "approved" {
+		t.Fatalf("binding state after rebind = %+v err=%v", st, err)
 	}
 }

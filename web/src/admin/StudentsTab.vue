@@ -50,7 +50,7 @@
                 </div>
               </td>
             </tr>
-            <tr v-if="students.length === 0"><td colspan="8" class="empty">{{ showDeleted ? '暂无已删除学生' : '暂无学生，请点击“从数据中心拉取”导入名单' }}</td></tr>
+            <tr v-if="students.length === 0"><td colspan="8" class="empty">{{ showDeleted ? '暂无已删除学生' : '暂无学生' }}</td></tr>
           </tbody>
         </table>
       </div>
@@ -74,7 +74,7 @@
             filterable
             clearable
             :options="centerClassOptions"
-            placeholder="请勾选本机房参加考试的班级（可多选）"
+            placeholder="请选择参加考试的班级（可多选）"
             :loading="centerModal.loading"
             :disabled="centerModal.loading || centerModal.confirming"
             @update:value="onCenterClassesChange"
@@ -93,13 +93,13 @@
           v-model:value="centerModal.studentQuery"
           size="small"
           clearable
-          placeholder="搜索姓名/准考证号（支持拼音、拼音缩写，空格分隔可同时搜多人）"
+          placeholder="搜索姓名/准考证号（支持拼音，空格分隔多人）"
         />
         <span v-if="centerModal.studentQuery.trim()" class="muted pick-search-count">匹配 {{ centerFilteredStudents.length }} 人</span>
       </div>
       <div class="pick-box">
         <div v-if="centerModal.loading" class="muted" style="padding: 10px">正在从数据中心获取学生名单…</div>
-        <div v-else-if="centerModal.selectedClasses.length === 0" class="muted" style="padding: 10px">请先勾选班级，勾选后获取学生名单</div>
+        <div v-else-if="centerModal.selectedClasses.length === 0" class="muted" style="padding: 10px">请先选择班级</div>
         <div v-else-if="centerSelectedStudents.length === 0" class="muted" style="padding: 10px">所选班级暂无学生</div>
         <div v-else-if="centerFilteredStudents.length === 0" class="muted" style="padding: 10px">未找到匹配的学生</div>
         <n-checkbox-group v-else v-model:value="centerModal.selectedStudents">
@@ -422,7 +422,7 @@ async function confirmCenterSelection() {
     return
   }
   if (centerModal.replace) {
-    const ok = await fb.confirm('已勾选「清空原有学生后再导入」：确认后本机现有但未被本次选中的学生会被删除（标记为已删除，可在「已删除」中恢复），其他考试场次的名单也会受影响。确定继续吗？')
+    const ok = await fb.confirm('确认清空原有学生后再导入？未被本次选中的学生将被删除（可在「已删除」恢复），其他场次名单也会受影响。')
     if (!ok) return
   }
   centerModal.confirming = true
@@ -483,7 +483,7 @@ async function saveStudent() {
 }
 
 async function remove(s: any) {
-  if (!(await fb.confirm(`确定删除学生 ${s.exam_no}（${s.name}）吗？删除后不再显示且不能登录，可在“已删除”中恢复。`))) return
+  if (!(await fb.confirm(`确定删除学生 ${s.exam_no}（${s.name}）吗？可在“已删除”中恢复。`))) return
   try {
     await adminApi('DELETE', `/api/admin/students/${encodeURIComponent(s.exam_no)}`)
     fb.ok('已删除，可在“已删除”筛选中恢复')

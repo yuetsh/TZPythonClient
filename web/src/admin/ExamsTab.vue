@@ -21,7 +21,6 @@
               <tr v-for="(e, idx) in exams" :key="e.id">
                 <td class="muted">{{ idx + 1 }}</td>
                 <td class="wrap-cell"><strong>{{ e.title }}</strong>
-                  <span v-if="e.source === 'center'" class="tag" style="margin-left: 6px">数据中心</span>
                   <div class="muted mono" style="font-size: 12px">{{ e.id }}</div>
                 </td>
                 <td><n-tag size="small" :type="statusType(e.status)" :bordered="false" round>{{ statusLabel(e.status) }}</n-tag></td>
@@ -33,15 +32,15 @@
                 <td class="muted" style="font-size: 12px">{{ fmtDateTime(e.updated_at) }}</td>
                 <td>
                   <div class="actions">
-                    <n-button v-if="e.source === 'center'" size="small" @click="openPreview(e.id)">预览</n-button>
-                    <n-button v-if="e.source === 'center' && e.status === 'ended'" size="small" :loading="fetchingAnswersId === e.id" :disabled="!!fetchingAnswersId" @click="fetchAnswers(e)">{{ e.answers_ready ? '重新获取答案并判分' : '获取答案并判分' }}</n-button>
+                    <n-button size="small" @click="openPreview(e.id)">预览</n-button>
+                    <n-button v-if="e.status === 'ended'" size="small" :loading="fetchingAnswersId === e.id" :disabled="!!fetchingAnswersId" @click="fetchAnswers(e)">{{ e.answers_ready ? '重新获取答案并判分' : '获取答案并判分' }}</n-button>
                     <n-button size="small" type="primary" @click="openSessionModal(e)">安排场次</n-button>
                     <n-button v-if="e.status === 'ended' || e.submitted_count > 0" size="small" @click="emit('goto-grading', e.id)">查看成绩</n-button>
                     <n-button v-if="e.status !== 'running' && e.submission_count === 0 && !e.session_count" size="small" type="error" secondary @click="deleteExam(e)">删除</n-button>
                   </div>
                 </td>
               </tr>
-              <tr v-if="exams.length === 0"><td colspan="10" class="empty">还没有试卷，请点击右上角“从数据中心拉取”获取试卷</td></tr>
+              <tr v-if="exams.length === 0"><td colspan="10" class="empty">还没有试卷</td></tr>
             </tbody>
           </table>
         </div>
@@ -86,18 +85,17 @@
                   </div>
                 </td>
               </tr>
-              <tr v-if="sessions.length === 0"><td colspan="8" class="empty">还没有考试场次，请在试卷列表中点击“安排场次”</td></tr>
+              <tr v-if="sessions.length === 0"><td colspan="8" class="empty">还没有考试场次</td></tr>
             </tbody>
           </table>
         </div>
       </div>
 
-    <!-- 试卷预览（数据中心拉取的试卷不能修改，且不显示正确答案） -->
+    <!-- 试卷预览（只读，不显示正确答案） -->
     <n-modal v-model:show="previewModal.show" preset="card" :title="'试卷预览' + (previewModal.exam ? ' · ' + previewModal.exam.title : '')" style="max-width: 940px; width: calc(100% - 32px)">
       <div v-if="previewModal.loading" class="empty">加载中…</div>
       <div v-else-if="previewModal.error" class="empty">{{ previewModal.error }}</div>
       <div v-else-if="previewPaper" class="preview-scroll">
-        <n-alert type="info" :bordered="false" style="margin-bottom: 12px">该试卷来自数据中心，只能预览，不能修改；正确答案保存在数据中心，不会下发到本机。</n-alert>
         <PaperPreview :paper="previewPaper" />
       </div>
       <template #footer>
@@ -163,7 +161,7 @@
         <div><span class="muted">时间：</span>{{ sessionTimeRangeText }}</div>
       </div>
       <n-alert v-if="sessionMode === 'students' && sessionModal.status === 'running'" type="info" :bordered="false" style="margin-bottom: 10px">
-        考试进行中：可以新增考生（迟到/补考），不能移除已登录或已提交/有草稿记录的考生。
+        考试进行中：可新增考生，不能移除已登录或已提交/有草稿记录的考生。
       </n-alert>
       <template v-if="sessionMode !== 'students' && (sessionMode !== 'full' || createStep === 1)">
       <div class="start-row">
@@ -581,7 +579,7 @@ async function openPreview(id: string) {
 
 async function fetchAnswers(e: any) {
   if (fetchingAnswersId.value) return
-  if (e.answers_ready && !(await fb.confirm('将按本场次原卷对应的标准答案和测试用例重新判分。完成后请重新上报成绩。', '重新获取答案并判分？'))) return
+  if (e.answers_ready && !(await fb.confirm('将重新判分，完成后请重新上报成绩。', '重新获取答案并判分？'))) return
   fetchingAnswersId.value = e.id
   try {
     const res = await adminApi<any>('POST', `/api/admin/exams/${e.id}/fetch-answers`, {})
@@ -620,7 +618,7 @@ async function loadCenterPapers() {
 }
 
 function localExamFor(p: any) {
-  return exams.value.find(e => e.source === 'center' && e.center_paper_id === p.id)
+  return exams.value.find(e => e.center_paper_id === p.id)
 }
 
 async function pullCenterPaper(p: any) {
@@ -880,7 +878,7 @@ async function saveSession() {
 }
 
 async function endSession(ss: any) {
-  if (!(await fb.confirm(`确定结束场次“${ss.name}”吗？未提交的草稿将自动转为已提交，之后学生不能再修改。`))) return
+  if (!(await fb.confirm(`确定结束场次“${ss.name}”吗？未提交的草稿将自动提交，之后学生不能再修改。`))) return
   try {
     await adminApi('POST', `/api/admin/sessions/${ss.id}/end`)
     await load()

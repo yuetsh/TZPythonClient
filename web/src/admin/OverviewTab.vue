@@ -49,7 +49,6 @@
           <n-button size="small" type="error" secondary @click="endExam">结束考试</n-button>
         </div>
         <div class="row" v-else-if="info.current_session.status === 'scheduled'">
-          <span class="muted">场次尚未开始，到达开始时间后学生端自动进入答题。</span>
           <span style="flex: 1"></span>
           <n-button size="small" type="error" secondary @click="endExam">取消场次</n-button>
         </div>
@@ -61,10 +60,10 @@
       <template v-else-if="info.current_exam">
         <div class="row">
           <strong style="font-size: 16px">{{ info.current_exam.title }}</strong>
-          <span class="muted">尚未安排场次。请到“试卷与考试”中点击“安排场次”。</span>
+          <span class="muted">尚未安排场次</span>
         </div>
       </template>
-      <div v-else class="empty">还没有试卷，请先到“试卷与考试”中从数据中心拉取试卷。</div>
+      <div v-else class="empty">还没有试卷</div>
     </div>
 
     <div class="panel" v-if="info">
@@ -78,9 +77,6 @@
         <div class="stat-card"><div class="num">{{ info.python_runtime.trial_running }} / {{ info.python_runtime.trial_queued }}</div><div class="lbl">试运行 执行 / 排队</div></div>
         <div class="stat-card"><div class="num">{{ info.python_runtime.grading_running }} / {{ info.python_runtime.grading_queued }}</div><div class="lbl">正式判题 执行 / 排队</div></div>
         <div class="stat-card"><div class="num" :style="{ color: info.pending_grade > 0 ? 'var(--warn)' : '' }">{{ info.pending_grade }}</div><div class="lbl">未完成判分题目</div></div>
-      </div>
-      <div class="muted" style="font-size: 13px; margin-top: 10px">
-        Python 并发名额按教师机 CPU 自动调整（{{ info.python_runtime.capacity }} 个，上限 8 个）。正式判题优先；容量大于 1 时至少保留 1 个名额给试运行，避免集中判题时学生无法自测。
       </div>
     </div>
 
@@ -217,7 +213,7 @@ async function extend(minutes: number) {
 async function endExam() {
   const cur = info.value?.current_session
   if (!cur) return
-  if (!(await fb.confirm('确定结束考试吗？未提交的草稿将自动转为已提交，之后学生不能再提交。'))) return
+  if (!(await fb.confirm('确定结束考试吗？未提交的草稿将自动提交，之后学生不能再提交。'))) return
   try {
     await adminApi('POST', `/api/admin/sessions/${cur.id}/end`)
     await load()

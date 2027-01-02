@@ -52,7 +52,7 @@
           </n-button>
         </form>
       </div>
-      <p class="foot">请使用 Chrome 浏览器访问｜如名单中没有你的姓名，请联系监考老师</p>
+      <p class="foot">请使用 Chrome 浏览器访问｜名单问题请联系监考老师</p>
     </div>
 
     <!-- 已登录 -->
@@ -99,17 +99,16 @@
             <div class="sc-value">{{ fmtTime(startRemaining) }}</div>
           </div>
           <p class="muted" v-if="exam.start_at">考试开始时间：{{ fmtDateTime(exam.start_at) }}</p>
-          <p class="muted">请稍候，开始时间到达后页面会自动进入答题。</p>
         </div>
 
         <div v-else-if="exam.status === 'closing' || (exam.status === 'running' && !submitted && remaining <= 0)" class="center-box card msg-card">
           <h2>收卷中</h2>
-          <p class="muted">{{ submitted ? '试卷已提交。' : '答题时间已到，答案已锁定。请保持页面打开，等待交卷结果。' }}</p>
+          <p class="muted">{{ submitted ? '试卷已提交。' : '请保持页面打开，等待交卷结果。' }}</p>
         </div>
 
         <div v-else-if="exam.status === 'ended'" class="center-box card msg-card">
           <h2>考试已结束</h2>
-          <p class="muted" v-if="submitted">试卷已提交，系统将自动判分。</p>
+          <p class="muted" v-if="submitted">试卷已提交。</p>
           <p class="muted" v-else>你没有提交答卷。</p>
           <n-button type="primary" style="margin-top: 14px" @click="logout">退出登录</n-button>
         </div>
@@ -118,14 +117,13 @@
           <div v-if="submitted" class="center-box card msg-card">
             <h2>试卷已提交</h2>
             <p class="muted">提交时间：{{ fmtDateTime(exam.submitted_at) }}</p>
-            <p class="muted">答案已锁定，不能修改，也不能再次提交。系统将自动判分。</p>
           </div>
 
           <template v-else>
           <div v-if="remaining <= 300 && remaining > 0" class="finish-soon" :class="{ urgent: remaining <= 60 }">
             <div class="fs-text">
               <strong>最后 5 分钟</strong>
-              <span>距离考试结束还有 {{ fmtTime(remaining) }}，请尽快检查并提交试卷，到时将提交教师机已保存的答案。</span>
+              <span>距离考试结束还有 {{ fmtTime(remaining) }}，请尽快检查并提交；到时将自动提交已保存的答案。</span>
             </div>
             <n-button type="warning" size="small" :disabled="submitting" :loading="submitting" @click="submitNow(false)">立即提交</n-button>
           </div>
@@ -191,7 +189,7 @@
                 :result="runResults[q.id]"
                 :queue="runQueues[q.id]"
                 :disabled="runBusy"
-                input-hint="测试输入（可选）：代码里用到 input() 时，每行填写一个输入数据；留空时不提供输入"
+                input-hint="测试输入（可选）：代码用到 input() 时每行填写一个输入数据"
                 placeholder="例如：4"
                 @run="runCode(q)"
               />
@@ -213,7 +211,7 @@
                 :result="runResults[q.id]"
                 :queue="runQueues[q.id]"
                 :disabled="runBusy"
-                input-hint="测试输入（可选）：代码里用到 input() 时，每行填写一个输入数据；留空时不提供输入"
+                input-hint="测试输入（可选）：代码用到 input() 时每行填写一个输入数据"
                 placeholder="例如：3"
                 @run="runCode(q)"
               />
@@ -383,7 +381,6 @@ function leaveAccount() {
 }
 let savingEnabled = false
 let pollBusy = false
-const remindedFiveMin = ref(false)
 
 // 刷新后恢复滚动位置：以场次/考试+准考证号为键保存在 sessionStorage
 const SCROLL_PREFIX = 'tz_student_scroll:'
@@ -573,7 +570,6 @@ function fmtTime(sec: number) {
 
 function buildAnswers(data: any) {
   savingEnabled = false
-  remindedFiveMin.value = false
   for (const k of Object.keys(answers)) delete answers[k]
   for (const q of data.questions || []) {
     const a = (data.answers && data.answers[q.id]) || {}
@@ -988,20 +984,6 @@ async function runCode(q: any) {
   }
 }
 
-function showFiveMinReminder() {
-  fb.dialog.warning({
-    title: '最后 5 分钟提醒',
-    content: () =>
-      h('div', { style: 'line-height: 1.8' }, [
-        h('div', { style: 'font-weight: 700; color: #b45309; margin-bottom: 4px' }, '距离考试结束还有 5 分钟'),
-        h('div', null, '请尽快检查答题情况，确认无误后点击「提交试卷」。到时将自动提交教师机已保存的答案。'),
-      ]),
-    positiveText: '知道了',
-    closable: true,
-    maskClosable: true,
-  })
-}
-
 function tick() {
   if (!exam.value || kicked.value) return
   if (exam.value.status === 'ready') {
@@ -1023,10 +1005,6 @@ function tick() {
   if (sec <= 0) {
     closeForSubmission()
     return
-  }
-  if (sec <= 300 && sec > 0 && !remindedFiveMin.value && !exam.value.submitted) {
-    remindedFiveMin.value = true
-    showFiveMinReminder()
   }
 }
 

@@ -1,5 +1,5 @@
-// Chrome 91 兼容补丁：部分依赖（TipTap 等）使用了 Chrome 91 之后才提供的内置 API。
-// 在所有入口最先导入，保证后续模块（含异步加载的 TipTap）运行时这些方法已存在。
+// Chrome 91 兼容补丁：部分依赖使用了 Chrome 91 之后才提供的内置 API。
+// 在所有入口最先导入，保证后续模块运行时这些方法已存在。
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 const defineMethod = (target: any, key: string, fn: any) => {

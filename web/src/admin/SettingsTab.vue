@@ -25,7 +25,7 @@
           </div>
         </div>
       </div>
-      <div class="form-hint" style="margin-bottom: 12px">本机学校与机房在绑定时确定，绑定后不可更改；如需更换学校/机房或修复绑定，请使用下方「删除所有数据」重新开始。</div>
+      <div class="form-hint" style="margin-bottom: 12px">学校与机房绑定后不可更改；如需更换或修复，请删除所有数据后重新绑定。</div>
       <div class="row">
         <n-button :disabled="busy" @click="backup">立即备份数据库</n-button>
       </div>
@@ -92,14 +92,14 @@
     <div class="panel" style="border-color: #fecaca">
       <h3 style="color: var(--err)">危险操作</h3>
       <n-alert type="error" :bordered="false" style="margin-bottom: 12px">
-        删除所有数据将清空本机全部数据：班级、机房、学生、试卷、提交与成绩、上传图片、上报日志、审计日志、数据库备份文件、上报配置与绑定、本机学校/机房设置，以及全部教师/管理员账号和密码，且<strong>无法恢复</strong>。删除前会先解除数据中心机房绑定；删除后将回到首次使用前的全新状态，需要重新在教师机本机初始化管理员账号并绑定机房。
+        删除所有数据将清空本机全部数据（含管理员账号与密码），且<strong>无法恢复</strong>。
       </n-alert>
       <n-button type="error" :disabled="busy" @click="openClearAll">删除所有数据</n-button>
     </div>
 
     <n-modal v-model:show="showClear" preset="card" title="删除所有数据" style="max-width: 520px; width: calc(100% - 32px)">
       <n-alert type="error" :bordered="false" style="margin-bottom: 12px">
-        此操作不可恢复！将解除数据中心机房绑定并删除本机全部数据（包括管理员账号与密码、上报配置、全部设置和数据库备份），并退出当前登录，恢复到首次使用前的全新状态。
+        此操作不可恢复！将解除数据中心机房绑定并清空本机全部数据（含管理员账号与密码、试卷、成绩、名单、设置、备份、上报配置），退出登录后恢复到首次使用状态。
       </n-alert>
       <div class="form-hint" style="margin-bottom: 8px">请输入「删除所有数据」以确认：</div>
       <n-input v-model:value="clearConfirm" placeholder="删除所有数据" autocomplete="off" />

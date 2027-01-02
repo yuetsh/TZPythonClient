@@ -10,9 +10,6 @@
           <h1>台州市中职Python技能测试程序</h1>
           <p class="muted" style="margin: 0">首次使用｜设置管理员账号</p>
         </div>
-        <p class="form-hint" style="margin: 0 0 12px">
-          当前还没有任何管理员账号。请用真实姓名作为管理员用户名并设置密码（密码至少 6 位），完成后需要选择学校与机房完成绑定。
-        </p>
         <form @submit.prevent="doSetup">
           <label class="a-label">管理员用户名（真实姓名）</label>
           <n-input v-model:value="setupForm.username" autocomplete="username" placeholder="请填写真实姓名" :disabled="busy" />
@@ -25,9 +22,6 @@
             {{ busy ? '设置中…' : '完成设置并绑定机房' }}
           </n-button>
         </form>
-        <p class="form-hint" style="margin: 14px 0 0; text-align: center">
-          仅能在运行本程序的教师机上完成此步骤，局域网内其他设备无法设置
-        </p>
       </div>
     </div>
 
@@ -40,10 +34,10 @@
           <p class="muted" style="margin: 0">系统尚未初始化</p>
         </div>
         <n-alert type="info" :bordered="false" style="margin-top: 12px">
-          管理员账号尚未设置。为防止局域网内他人抢先设置，首次初始化只能在运行本程序的<strong>教师机本机</strong>完成。
+          管理员账号尚未设置。首次初始化仅限教师机本机，防止局域网内他人抢先设置。
         </n-alert>
         <p class="form-hint" style="margin: 12px 0 0">
-          请在教师机浏览器打开 <span class="mono">http://127.0.0.1:端口/admin</span>（以控制台打印的“管理台地址”为准），按页面提示设置管理员用户名和密码。
+          请在教师机浏览器打开 <span class="mono">http://127.0.0.1:端口/admin</span>（以控制台“管理台地址”为准）完成初始化。
         </p>
         <n-button block style="margin-top: 14px" @click="reloadSetup">重新检测</n-button>
       </div>
@@ -59,9 +53,6 @@
           <p class="muted" style="margin: 0">找回管理员密码</p>
         </div>
         <template v-if="setup.local">
-          <p class="form-hint" style="margin: 0 0 12px">
-            将把本机管理员主账号的密码重置为下面的新密码，并自动登录管理台；其他教师账号不受影响。
-          </p>
           <form @submit.prevent="doRecover">
             <label class="a-label">新密码</label>
             <n-input v-model:value="recoverForm.password" type="password" show-password-on="click" autocomplete="new-password" placeholder="至少 6 位" :disabled="busy" />
@@ -72,11 +63,10 @@
               {{ busy ? '重置中…' : '重置密码并登录' }}
             </n-button>
           </form>
-          <p class="form-hint" style="margin: 14px 0 0; text-align: center">仅限在运行本程序的教师机上操作，局域网内其他设备无法重置</p>
         </template>
         <template v-else>
           <n-alert type="info" :bordered="false" style="margin-top: 12px">
-            忘记密码只能在运行本程序的<strong>教师机本机</strong>重置，请到教师机浏览器打开管理台操作。
+            请在教师机本机打开管理台重置密码。
           </n-alert>
         </template>
         <n-button size="small" block style="margin-top: 10px" @click="closeRecover">返回登录</n-button>
@@ -100,9 +90,6 @@
           </n-button>
         </form>
         <n-button size="small" block style="margin-top: 10px" @click="openRecover">忘记密码？</n-button>
-        <p class="form-hint" style="margin: 12px 0 0; text-align: center">
-          教师账号由管理员在“系统设置 → 教师账号管理”中创建；忘记密码时可在教师机本机点击“忘记密码”重置
-        </p>
       </div>
     </div>
 
@@ -110,7 +97,7 @@
     <div v-else-if="me.must_change" class="a-login">
       <div class="a-login-card card">
         <h2 style="margin-top: 0">首次登录请修改密码</h2>
-        <p class="muted">为保证安全，请设置新密码（至少 6 位）。</p>
+        <p class="muted">请设置新密码（至少 6 位）。</p>
         <form @submit.prevent="doChangePw">
           <label class="a-label">原密码</label>
           <n-input v-model:value="pwForm.old" type="password" show-password-on="click" autocomplete="current-password" />

@@ -12,9 +12,6 @@
           <template v-if="monitor?.login_opens_at">｜{{ fmtDateTime(monitor.login_opens_at) }} 起可登录</template>
         </span>
       </div>
-      <p class="form-hint" style="margin: 10px 0 0">
-        同一场次内一个机位只绑定一个考号、一个考号只绑定一个机位；学生换机或重装浏览器需在此处解除绑定后重新登录。登录审计记录成功登录与机位冲突等被拒绝的尝试。
-      </p>
     </div>
 
     <template v-if="monitor">
@@ -179,7 +176,7 @@ function onSessionChange(id: string) {
 async function unbind(s: any) {
   const id = sessionId.value
   if (!id) return
-  if (!(await fb.confirm(`解除 ${s.name || s.exam_no}（${s.exam_no}）在当前场次的机位绑定 ${s.ip}，并使其当前登录下线？解除后学生可在新机位重新登录。`, '解除机位绑定？'))) return
+  if (!(await fb.confirm(`解除 ${s.name || s.exam_no}（${s.exam_no}）的机位绑定 ${s.ip}？解除后学生可在新机位重新登录。`, '解除机位绑定？'))) return
   if (disposed || id !== sessionId.value) return
   unbinding.value = s.exam_no
   try {

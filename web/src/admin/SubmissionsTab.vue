@@ -78,10 +78,6 @@
         <div class="muted" style="font-size: 12px; margin-bottom: 12px">
           IP：{{ selected.ip || '-' }}｜幂等键：<span class="mono">{{ selected.client_uuid }}</span>
         </div>
-        <n-alert v-if="selected.answers_hidden" type="info" :bordered="false" style="margin-bottom: 12px">
-          该试卷来自数据中心，正确答案不在本机显示；客观题由考后从数据中心获取的答案自动判分。
-        </n-alert>
-
         <n-alert v-if="canRetry" type="warning" :bordered="false" style="margin-bottom: 12px">
           <div class="row">
             <span>部分题目判题异常，暂不计算总分。请检查运行环境或试卷配置后重试。</span>
@@ -245,7 +241,7 @@ const needsExam = computed(() => !examId.value && !sessionId.value && ['all', 'u
 const emptyText = computed(() => {
   if (needsExam.value) return '请选择考试或场次'
   if (statusFilter.value === 'all') return '所选考试暂无考生名单'
-  if (!statusFilter.value) return '暂无已提交记录，可在状态下拉选择“全部考生”或“未提交学生”'
+  if (!statusFilter.value) return '暂无已提交记录，可切换状态下拉筛选'
   if (statusFilter.value === 'unsubmitted') return '所选考试暂无未提交学生'
   return '暂无符合条件的记录'
 })

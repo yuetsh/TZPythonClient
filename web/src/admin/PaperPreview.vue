@@ -23,12 +23,6 @@
         <div v-for="o in q.options || []" :key="o.key" class="opt-view">
           <span class="opt-key-view">{{ o.key }}.</span>{{ o.text }}
         </div>
-        <div v-if="q.type === 'multiple'" class="form-hint" style="margin-top: 6px">多选题（少选得一半分时多选规则以考试设置为准）</div>
-      </template>
-
-      <!-- 判断 -->
-      <template v-else-if="q.type === 'judge'">
-        <div class="muted" style="margin-top: 8px">判断题</div>
       </template>
 
       <!-- 代码填空 -->

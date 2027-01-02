@@ -9,7 +9,7 @@
     :close-on-esc="false"
   >
     <p class="form-hint" style="margin: 0 0 12px">
-      首次使用需要绑定本机所在学校与机房。绑定是一次性的，完成后不能更改；如需更换学校/机房或修复绑定，请删除所有数据后重新开始。
+      绑定仅可进行一次，完成后不可更改；如需更换或修复，请删除所有数据后重新绑定。
     </p>
     <div class="row" style="align-items: center; flex-wrap: wrap; margin-bottom: 14px">
       <span class="badge" :class="netBadgeClass">{{ netBadgeText }}</span>
@@ -41,7 +41,6 @@
         />
       </div>
     </div>
-    <div class="form-hint">申请人自动使用当前登录的教师姓名。</div>
     <n-alert v-if="error" type="error" :bordered="false" :show-icon="false" style="margin-top: 10px">{{ error }}</n-alert>
 
     <template #footer>

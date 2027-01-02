@@ -261,7 +261,7 @@ PRAGMA busy_timeout=5000;
 
 - 首次初始化管理员后必须完成机房绑定：从数据中心 `/api/directory` 拉取已登记学校机房，选择后调用 `POST /api/rooms/bind` 一次性绑定并取得机房令牌
 - 绑定结果写入 `report_config`（token、room_id、school、room_name）并同步本机设置 `school` / `room_id`；绑定后学校、机房与上报地址均不可修改
-- 退出登录只解除中心绑定并清空本机令牌/绑定记录，不删除学生、班级、机房、试卷、场次、提交、得分、图片等业务数据；重新绑定同一机房后继续使用原有数据
+- 绑定长期有效，退出登录只删除管理员会话，不解绑也不删除学生、班级、机房、试卷、场次、提交、得分、图片等业务数据；如需更换学校/机房或修复绑定，只能删除所有数据后重新开始
 - 作用：
   - 拉取数据中心名单/候选与试卷必须已绑定机房（使用机房令牌）；导入时只保留本校行
   - 上报配置未填学校/机房名称时用于补齐默认值
@@ -404,9 +404,9 @@ PRAGMA busy_timeout=5000;
 - 配置 `report_config`：`{url, token, mode, room_id, school, room_name}`；`mode` 固定为 `after_grading`
 - 数据中心上报页展示与绑定流程：
   - 上报地址默认 `https://tzpython.xuyue.cc/api/report`，页面只读显示；绑定后不能再修改上报地址
-  - 机房绑定（一次性）：首次初始化管理员（用户名为教师真实姓名）后必须立即完成绑定，不能跳过；从数据中心拉取的学校/机房列表中选择（不能手填），向中心 `POST /api/rooms/bind` 提交 `{school, room_name, room_id, client_name, remark=管理员姓名}`。中心机房空闲时直接绑定并返回 `{status:"approved", school, room_name, room_id, token}`；机房已被其他教师机绑定时返回 409 拒绝，需中心管理员先解除绑定。教师机把机房令牌写入 `report_config`（token、room_id、school、room_name），绑定记录写入 `report_binding`，并把本机学校/机房设置（`school`、`room_id`）同步为绑定结果。绑定后不能更改学校/机房或重新绑定；如需重新绑定，请退出登录，系统会自动解除当前绑定
+  - 机房绑定（一次性）：首次初始化管理员（用户名为教师真实姓名）后必须立即完成绑定，不能跳过；从数据中心拉取的学校/机房列表中选择（不能手填），向中心 `POST /api/rooms/bind` 提交 `{school, room_name, room_id, client_name, remark=管理员姓名}`。中心机房空闲时直接绑定并返回 `{status:"approved", school, room_name, room_id, token}`；机房已被其他教师机绑定时返回 409 拒绝，需中心管理员先解除绑定。教师机把机房令牌写入 `report_config`（token、room_id、school、room_name），绑定记录写入 `report_binding`，并把本机学校/机房设置（`school`、`room_id`）同步为绑定结果。绑定长期有效，退出登录不解绑；不能更改学校/机房或重新绑定，如需更换或修复绑定，只能删除所有数据后重新开始
   - 绑定接口：`POST /api/rooms/bind`（公开，请求带 `User-Agent: tzpythonclient/<版本> (<系统>)`，`remark` 为当前管理员姓名）；中心管理端「学校与机房」展示已绑定教师、机器与 IP，并提供解除绑定（轮换令牌使原教师机失效）
-  - 自动解除绑定：教师退出登录、删除所有数据时，教师机凭当前机房令牌调用中心 `POST /api/rooms/unbind` `{room_id, token}` 解除绑定，并清空本机令牌与绑定记录。退出登录时若数据中心不可达会保留本机凭据，便于再次解除；删除所有数据会尽力解除绑定后清空本机数据，中心不可达时可能需由中心管理员手动解除
+  - 解除绑定：教师删除所有数据时，教师机凭当前机房令牌调用中心 `POST /api/rooms/unbind` `{room_id, token}` 解除绑定，并清空本机令牌与绑定记录。删除所有数据会尽力解除绑定后清空本机数据，中心不可达时可能需由中心管理员手动解除；退出登录不解绑
   - 学校名称、机房名称、机房 ID 由绑定结果自动写入
 - 鉴权（必须使用机房令牌）：
   - `Authorization: Bearer <token>`；上报批次另带 `X-Signature: hex(HMAC-SHA256(token, 原始请求体))`

@@ -504,41 +504,6 @@ func (s *Service) DeleteExam(id string, actor string) error {
 	return nil
 }
 
-// StartExam 兼容旧接口：按试卷默认机房和全部启用学生创建一场立即开始的场次。
-func (s *Service) StartExam(id, actor string, startAt, endAt time.Time) (*Session, error) {
-	s.mu.Lock()
-	exam, err := s.loadExam(id)
-	s.mu.Unlock()
-	if err != nil {
-		return nil, err
-	}
-	var roster []string
-	rows, qerr := s.db.Query(`SELECT exam_no FROM students WHERE status='active' AND deleted_at='' AND (?='' OR room_id=?) ORDER BY exam_no`, exam.RoomID, exam.RoomID)
-	if qerr == nil {
-		for rows.Next() {
-			var no string
-			if rows.Scan(&no) == nil {
-				roster = append(roster, no)
-			}
-		}
-		rows.Close()
-	}
-	now := time.Now().UTC()
-	if startAt.IsZero() {
-		startAt = now
-	}
-	if endAt.IsZero() {
-		endAt = startAt.Add(time.Duration(exam.DurationMin) * time.Minute)
-	}
-	return s.CreateExamSession(SessionInput{
-		ExamID:         id,
-		RoomID:         exam.RoomID,
-		StartAt:        fmtTime(startAt),
-		EndAt:          fmtTime(endAt),
-		StudentExamNos: roster,
-	}, actor)
-}
-
 // CurrentSession 返回当前最相关的场次：进行中优先，否则最近下一场，否则最近已结束。
 func (s *Service) CurrentSession() *Session {
 	now := nowStr()

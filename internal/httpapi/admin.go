@@ -1,11 +1,8 @@
 package httpapi
 
 import (
-	"encoding/json"
-	"io"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -80,48 +77,6 @@ func (s *Server) adminGetSettings(w http.ResponseWriter, r *http.Request) {
 	ok(w, s.svc.GetGeneralSettings())
 }
 
-func (s *Server) adminSaveSettings(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		School     string `json:"school"`
-		RoomID     string `json:"room_id"`
-		RoomName   string `json:"room_name"`
-		PythonPath string `json:"python_path"`
-	}
-	if err := readJSON(r, &in); err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	if st, _ := s.svc.RoomBindingStatus(subjectOf(r)); st.Status == "approved" {
-		fail(w, http.StatusBadRequest, 40001, "机房绑定后学校与机房不可修改；如需更换或修复绑定，请删除所有数据后重新开始")
-		return
-	}
-	school := strings.TrimSpace(in.School)
-	if school == "" {
-		fail(w, http.StatusBadRequest, 40001, "请填写学校名称")
-		return
-	}
-	roomID := strings.TrimSpace(in.RoomID)
-	roomName := strings.TrimSpace(in.RoomName)
-	if roomID == "" && roomName == "" {
-		fail(w, http.StatusBadRequest, 40001, "请填写机房名称")
-		return
-	}
-	if roomID == "" {
-		id, err := s.svc.ResolveRoom(roomName, school)
-		if err != nil {
-			fail(w, http.StatusBadRequest, 40001, "保存本机房失败："+err.Error())
-			return
-		}
-		roomID = id
-	}
-	if err := s.svc.UpdateGeneralSettings(roomID, school, in.PythonPath); err != nil {
-		s.internalError(w, err)
-		return
-	}
-	s.svc.Audit(subjectOf(r), "settings_save", "school="+school+" room_id="+roomID)
-	ok(w, s.svc.GetGeneralSettings())
-}
-
 func (s *Server) adminBackup(w http.ResponseWriter, r *http.Request) {
 	path, err := s.svc.Backup()
 	if err != nil {
@@ -188,97 +143,6 @@ func (s *Server) adminListClasses(w http.ResponseWriter, r *http.Request) {
 	ok(w, list)
 }
 
-func (s *Server) adminCreateClass(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Name string `json:"name"`
-	}
-	if err := readJSON(r, &in); err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	it, err := s.svc.CreateClass(in.Name)
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	s.svc.Audit(subjectOf(r), "class_create", it.Name)
-	ok(w, it)
-}
-
-func (s *Server) adminRenameClass(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Name string `json:"name"`
-	}
-	if err := readJSON(r, &in); err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	if err := s.svc.RenameClass(chi.URLParam(r, "id"), in.Name); err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	ok(w, nil)
-}
-
-func (s *Server) adminDeleteClass(w http.ResponseWriter, r *http.Request) {
-	if err := s.svc.DeleteClass(chi.URLParam(r, "id")); err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	ok(w, nil)
-}
-
-func (s *Server) adminListRooms(w http.ResponseWriter, r *http.Request) {
-	list, err := s.svc.ListRooms(r.URL.Query().Get("school"))
-	if err != nil {
-		s.internalError(w, err)
-		return
-	}
-	ok(w, list)
-}
-
-func (s *Server) adminCreateRoom(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Name string `json:"name"`
-		Note string `json:"note"`
-	}
-	if err := readJSON(r, &in); err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	it, err := s.svc.CreateRoom(in.Name, in.Note)
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	s.svc.Audit(subjectOf(r), "room_create", it.Name)
-	ok(w, it)
-}
-
-func (s *Server) adminRenameRoom(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Name string `json:"name"`
-		Note string `json:"note"`
-	}
-	if err := readJSON(r, &in); err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	if err := s.svc.RenameRoom(chi.URLParam(r, "id"), in.Name, in.Note); err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	ok(w, nil)
-}
-
-func (s *Server) adminDeleteRoom(w http.ResponseWriter, r *http.Request) {
-	if err := s.svc.DeleteRoom(chi.URLParam(r, "id")); err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	ok(w, nil)
-}
-
 // ---------- 学生名单 ----------
 
 func (s *Server) adminListStudents(w http.ResponseWriter, r *http.Request) {
@@ -333,62 +197,6 @@ func (s *Server) adminRestoreStudent(w http.ResponseWriter, r *http.Request) {
 	ok(w, nil)
 }
 
-// importRosterRows 按名单类型选择导入方式：教师名单未填班级时归入「教师」班级。
-func importRosterRows(svc *service.Service, rows []service.ImportRow, replace bool, kind string) (int, []string, error) {
-	if kind == service.RosterKindTeacher {
-		return svc.ImportTeacherStudents(rows, replace)
-	}
-	return svc.ImportStudents(rows, replace)
-}
-
-func (s *Server) adminCenterRosters(w http.ResponseWriter, r *http.Request) {
-	kind, err := service.NormalizeRosterKind(r.URL.Query().Get("kind"))
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	list, err := s.svc.PullCenterRosters(kind)
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	ok(w, list)
-}
-
-func (s *Server) adminImportCenterRoster(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		ID      string `json:"id"`
-		Kind    string `json:"kind"`
-		Replace bool   `json:"replace"`
-	}
-	if err := readJSON(r, &in); err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	kind, err := service.NormalizeRosterKind(in.Kind)
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	filename, data, err := s.svc.DownloadCenterRoster(in.ID)
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	rows, err := parseStudentFile(filename, data)
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	imported, rowErrs, err := importRosterRows(s.svc, rows, in.Replace, kind)
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, "导入失败："+err.Error())
-		return
-	}
-	s.svc.Audit(subjectOf(r), "students_import_center", "count="+strconv.Itoa(imported)+" kind="+kind)
-	ok(w, map[string]any{"imported": imported, "errors": rowErrs, "filename": filename})
-}
-
 func (s *Server) adminCenterCandidates(w http.ResponseWriter, r *http.Request) {
 	cands, err := s.svc.PullCenterCandidates()
 	if err != nil {
@@ -413,36 +221,6 @@ func (s *Server) adminCenterConfirmSelection(w http.ResponseWriter, r *http.Requ
 	ok(w, map[string]any{"imported": imported, "errors": rowErrs})
 }
 
-func (s *Server) adminUpload(w http.ResponseWriter, r *http.Request) {
-	const maxImg = 5 << 20
-	r.Body = http.MaxBytesReader(w, r.Body, maxImg+1<<20)
-	if err := r.ParseMultipartForm(maxImg + 1<<20); err != nil {
-		fail(w, http.StatusBadRequest, 40001, "图片过大（最大 5 MB）或格式错误")
-		return
-	}
-	file, hdr, err := r.FormFile("file")
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, "请选择图片文件")
-		return
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxImg+1))
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, "读取图片失败")
-		return
-	}
-	if len(data) > maxImg {
-		fail(w, http.StatusBadRequest, 40001, "图片不能超过 5 MB")
-		return
-	}
-	url, err := s.svc.SaveUpload(hdr.Filename, data)
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	ok(w, map[string]string{"url": url})
-}
-
 // ---------- 试卷 / 考试 ----------
 
 func (s *Server) adminListExams(w http.ResponseWriter, r *http.Request) {
@@ -458,20 +236,6 @@ func (s *Server) adminGetExam(w http.ResponseWriter, r *http.Request) {
 	e, err := s.svc.GetExam(chi.URLParam(r, "id"))
 	if err != nil {
 		fail(w, http.StatusNotFound, 40401, "试卷不存在")
-		return
-	}
-	ok(w, e)
-}
-
-func (s *Server) adminSaveExam(w http.ResponseWriter, r *http.Request) {
-	var in service.ExamInput
-	if err := readJSON(r, &in); err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
-		return
-	}
-	e, err := s.svc.SaveExam(in, subjectOf(r))
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
 	ok(w, e)
@@ -741,8 +505,6 @@ func (s *Server) adminReportPush(w http.ResponseWriter, r *http.Request) {
 func (s *Server) adminReportLogs(w http.ResponseWriter, r *http.Request) {
 	ok(w, s.svc.ReportLogs(50))
 }
-
-var _ = json.Marshal
 
 // ---------- 教师 / 管理员账号 ----------
 

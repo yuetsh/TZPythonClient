@@ -90,6 +90,8 @@ func (s *Service) ClearAllData() (ClearResult, error) {
 	if err := tx.Commit(); err != nil {
 		return ClearResult{}, err
 	}
+	// 递增数据代次，使清空前已认领或正在执行的判题任务无法写回清空后新建的数据。
+	s.dataGen.Add(1)
 
 	// 删除上传目录中的全部文件（含未在 uploads 表登记的残留文件）。
 	uploadDir := filepath.Join(s.dataDir, "uploads")

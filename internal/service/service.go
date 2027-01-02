@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"tzpython/internal/auth"
@@ -57,6 +58,7 @@ type Service struct {
 	claimMu    sync.Mutex
 	runClaims  map[string]bool
 	runBackoff map[string]time.Time
+	dataGen    atomic.Uint64 // 清空数据时递增，旧判题任务据此丢弃结果
 
 	reportBatchMaxRecords int
 	reportBatchMaxBytes   int

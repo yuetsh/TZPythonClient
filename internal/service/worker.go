@@ -16,6 +16,7 @@ type runJob struct {
 	SubmissionID int64
 	QuestionID   string
 	Revision     int
+	Generation   uint64
 }
 
 // 待判题目保存在数据库，通道只负责唤醒，不因集中交卷而丢任务。
@@ -49,7 +50,7 @@ func (s *Service) pendingRuns(limit int) ([]runJob, error) {
 }
 
 func jobKey(j runJob) string {
-	return fmt.Sprintf("%d:%s:%d", j.SubmissionID, j.QuestionID, j.Revision)
+	return fmt.Sprintf("%d:%s:%d:%d", j.SubmissionID, j.QuestionID, j.Revision, j.Generation)
 }
 
 // claimNextJob 从数据库持久化队列认领一个当前没有其他 Worker 在处理的任务。
@@ -57,6 +58,8 @@ func jobKey(j runJob) string {
 func (s *Service) claimNextJob() (runJob, bool) {
 	s.claimMu.Lock()
 	defer s.claimMu.Unlock()
+	// 代次必须在查询前读取：若期间发生清空，旧任务会被代次校验丢弃，而不是误认成新数据。
+	generation := s.dataGen.Load()
 	now := time.Now()
 	for key, until := range s.runBackoff {
 		if !now.Before(until) {
@@ -70,6 +73,7 @@ func (s *Service) claimNextJob() (runJob, bool) {
 		return runJob{}, false
 	}
 	for _, job := range jobs {
+		job.Generation = generation
 		key := jobKey(job)
 		if s.runClaims[key] {
 			continue
@@ -123,6 +127,10 @@ func (s *Service) runWorker() {
 
 func (s *Service) processRun(job runJob) bool {
 	s.mu.Lock()
+	if job.Generation != s.dataGen.Load() {
+		s.mu.Unlock()
+		return true
+	}
 	var rev int
 	var subStatus, answersJSON, paperJSON string
 	err := s.db.QueryRow(`SELECT s.revision, s.status, s.answers_json, e.paper_json
@@ -291,6 +299,10 @@ func shortQuote(s string) string {
 func (s *Service) finishRun(job runJob, paper *model.Paper, program bool, out programOutcome) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// 判题期间执行过“清空全部数据”：即使记录 ID/revision 被新数据复用，也不能写回旧结果。
+	if job.Generation != s.dataGen.Load() {
+		return nil
+	}
 	if err := s.saveRun(job, paper, program, out); err != nil {
 		s.logf("保存判题结果失败 sub=%d q=%s: %v", job.SubmissionID, job.QuestionID, err)
 		return err

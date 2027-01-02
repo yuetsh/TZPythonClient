@@ -262,6 +262,7 @@ import { highlightPython, highlightStemHtml } from '../shared/highlight'
 import { useFeedback } from '../shared/feedback'
 const CodeEditor = defineAsyncComponent(() => import('../shared/CodeEditor.vue'))
 import CodeRunPanel from './RunPanel.vue'
+import { createSaveBarrier } from './saveBarrier'
 
 const fb = useFeedback()
 
@@ -361,6 +362,7 @@ let loginEpoch = 0
 let loadId = 0
 let saveId = 0
 let draftSeq = 0
+const saveBarrier = createSaveBarrier()
 function cancelSave() {
   clearTimeout(saveTimer)
   saveId++
@@ -371,6 +373,7 @@ function leaveAccount() {
   loginEpoch++
   loadId++
   cancelSave()
+  saveBarrier.reset()
   submitting.value = false
   loading.value = false
 }
@@ -677,13 +680,16 @@ function scheduleSave(immediate = false) {
       if (e instanceof ApiError && (e.code === 40100 || e.code === 40101)) return onKicked(e.message)
       saveStatus.value = 'error'
       if (!(e instanceof ApiError && e.status >= 400 && e.status < 500)) {
-        saveTimer = setTimeout(send, remaining.value <= 30 ? 300 : 1500)
+        saveTimer = setTimeout(run, remaining.value <= 30 ? 300 : 1500)
       }
     }
   }
+  function run() {
+    saveBarrier.track(send())
+  }
   // 收卷前直接发送，较早发出的请求即使晚到也不能覆盖后续答案。
-  if (immediate || deadlineMono - monoNow() <= 30000) void send()
-  else saveTimer = setTimeout(send, 1000)
+  if (immediate || deadlineMono - monoNow() <= 30000) run()
+  else saveTimer = setTimeout(run, 1000)
 }
 
 watch(
@@ -865,12 +871,13 @@ async function submitNow(auto: boolean) {
 
   // 到时只确认原场次已保存的草稿，重试不会读到下一场的答案。
   const payload = auto ? { session_id, closing_only: true } : { session_id, answers: collectAnswers() }
+  const pendingSave = auto ? saveBarrier.wait() : null
   const retryUntil = Math.min(monoNow(), deadlineMono) + 30000
   submitting.value = true
   cancelSave()
   try {
-    // 等待截止前已发出的保存请求，最终有效性仍由教师机的截止时间判断。
-    if (auto) await new Promise(resolve => setTimeout(resolve, 1000))
+    // 自动收卷必须等截止前最近一次保存拿到回执，再确认草稿；最终有效性仍由教师机截止时间判断。
+    if (pendingSave) await pendingSave
     while (epoch === loginEpoch) {
       try {
         const res = await api<any>('POST', '/api/student/submit', payload)

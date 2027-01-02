@@ -27,6 +27,8 @@ type StudentQuestion struct {
 }
 
 type StudentExam struct {
+	RemainingMS      int64                      `json:"remaining_ms"`
+	DraftSeq         int64                      `json:"draft_seq"`
 	Status           string                     `json:"status"` // no_exam / ready / running / closing / ended
 	ExamID           string                     `json:"exam_id,omitempty"`
 	SessionID        string                     `json:"session_id,omitempty"`
@@ -132,8 +134,8 @@ func (s *Service) StudentGetExam(examNo string) (*StudentExam, error) {
 	var subID int64
 	var subStatus, answersJSON, submittedAt string
 	var rev int
-	serr := s.db.QueryRow(`SELECT id, status, answers_json, revision, COALESCE(submitted_at,'') FROM submissions WHERE session_id=? AND exam_no=?`, sess.ID, examNo).
-		Scan(&subID, &subStatus, &answersJSON, &rev, &submittedAt)
+	serr := s.db.QueryRow(`SELECT id, status, answers_json, revision, COALESCE(submitted_at,''), draft_seq FROM submissions WHERE session_id=? AND exam_no=?`, sess.ID, examNo).
+		Scan(&subID, &subStatus, &answersJSON, &rev, &submittedAt, &res.DraftSeq)
 	if serr == nil {
 		res.Submitted = subStatus == "submitted"
 		res.Revision = rev
@@ -148,6 +150,7 @@ func (s *Service) StudentGetExam(examNo string) (*StudentExam, error) {
 	case "running":
 		res.Status = "running"
 		res.RemainingSeconds = sess.RemainingSeconds
+		res.RemainingMS = remainingMS(sess.EndAt)
 		res.Questions = studentQuestions(ex.Paper)
 	case "closing", "ended":
 		res.Status = state
@@ -159,6 +162,13 @@ func (s *Service) StudentGetExam(examNo string) (*StudentExam, error) {
 
 // StudentSaveDraft 保存草稿（整卷覆盖）。已提交后不允许再修改答案。
 func (s *Service) StudentSaveDraft(examNo, sessionID string, answers map[string]json.RawMessage) error {
+	return s.SaveDraftSequence(examNo, sessionID, answers, 0)
+}
+
+func (s *Service) SaveDraftSequence(examNo, sessionID string, answers map[string]json.RawMessage, seq int64) error {
+	if seq < 0 || seq > 9007199254740991 {
+		return errors.New("草稿序号无效")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess, ex, err := s.studentWriteSession(examNo, sessionID, false)
@@ -170,10 +180,11 @@ func (s *Service) StudentSaveDraft(examNo, sessionID string, answers map[string]
 	nowS := nowStr()
 	var id int64
 	var curStatus string
-	err = s.db.QueryRow(`SELECT id, status FROM submissions WHERE session_id=? AND exam_no=?`, sess.ID, examNo).Scan(&id, &curStatus)
+	var prev int64
+	err = s.db.QueryRow(`SELECT id, status, draft_seq FROM submissions WHERE session_id=? AND exam_no=?`, sess.ID, examNo).Scan(&id, &curStatus, &prev)
 	if err == sql.ErrNoRows {
-		_, err = s.db.Exec(`INSERT INTO submissions(session_id, exam_id, exam_no, answers_json, status, grading_status, revision, client_uuid, started_at, created_at, updated_at)
-			VALUES(?,?,?,?,'draft','none',0,'',?,?,?)`, sess.ID, ex.ID, examNo, string(b), nowS, nowS, nowS)
+		_, err = s.db.Exec(`INSERT INTO submissions(session_id, exam_id, exam_no, answers_json, status, grading_status, revision, client_uuid, started_at, created_at, updated_at,draft_seq)
+			VALUES(?,?,?,?,'draft','none',0,'',?,?,?,?)`, sess.ID, ex.ID, examNo, string(b), nowS, nowS, nowS, seq)
 		return err
 	}
 	if err != nil {
@@ -182,21 +193,40 @@ func (s *Service) StudentSaveDraft(examNo, sessionID string, answers map[string]
 	if curStatus == "submitted" {
 		return errors.New("试卷已提交，不能修改答案")
 	}
-	_, err = s.db.Exec(`UPDATE submissions SET answers_json=?, updated_at=? WHERE id=?`, string(b), nowS, id)
+	if prev > 0 && seq <= prev {
+		return errors.New("草稿已更新，请刷新页面核对")
+	}
+	_, err = s.db.Exec(`UPDATE submissions SET answers_json=?, updated_at=?,draft_seq=? WHERE id=?`, string(b), nowS, seq, id)
 	return err
 }
 
 // StudentSubmit 最终提交，仅允许提交一次。answers 为 nil 时使用已保存草稿。
 func (s *Service) StudentSubmit(examNo, sessionID string, answers map[string]json.RawMessage, ip, ua string) (revision int, submittedAt string, err error) {
+	return s.studentSubmit(examNo, sessionID, answers, ip, ua, false)
+}
+
+// ConfirmClosingDraft 只在教师机确认进入收卷期后提交，避免最后时刻延时导致提前锁卷。
+func (s *Service) ConfirmClosingDraft(examNo, sessionID, ip, ua string) (int, string, error) {
+	return s.studentSubmit(examNo, sessionID, nil, ip, ua, true)
+}
+
+func (s *Service) studentSubmit(examNo, sessionID string, answers map[string]json.RawMessage, ip, ua string, closingOnly bool) (int, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess, ex, err := s.studentWriteSession(examNo, sessionID, true)
 	if err != nil {
 		return 0, "", err
 	}
+	if closingOnly && sess.Status != "closing" {
+		return 0, "", errors.New("尚未到收卷时间，请继续答题")
+	}
 	var curStatus string
 	if qerr := s.db.QueryRow(`SELECT status FROM submissions WHERE session_id=? AND exam_no=?`, sess.ID, examNo).Scan(&curStatus); qerr == nil && curStatus == "submitted" {
 		return 0, "", errors.New("试卷已提交，不能重复提交")
+	}
+	// 截止后只确认服务器已持有的草稿，禁止把收卷期当成额外答题时间。
+	if sess.Status == "closing" && answers != nil {
+		return 0, "", errors.New("答题已截止，只能提交已保存的草稿")
 	}
 	var cleaned map[string]json.RawMessage
 	if answers != nil {
@@ -274,6 +304,7 @@ func (s *Service) submitLocked(ex *Exam, sessionID, examNo string, answers map[s
 
 // StudentStatus 学生端轻量轮询：登录态、考试状态、提交状态。
 type StudentStatus struct {
+	RemainingMS      int64  `json:"remaining_ms"`
 	ExamStatus       string `json:"exam_status"`
 	SessionID        string `json:"session_id,omitempty"`
 	RemainingSeconds int64  `json:"remaining_seconds"`
@@ -295,6 +326,7 @@ func (s *Service) StudentStatus(examNo string) (*StudentStatus, error) {
 		case "running":
 			out.ExamStatus = "running"
 			out.RemainingSeconds = sess.RemainingSeconds
+			out.RemainingMS = remainingMS(sess.EndAt)
 		case "scheduled":
 			out.ExamStatus = "ready"
 		case "closing", "ended":
@@ -330,4 +362,16 @@ func itoa(n int) string {
 		b[i] = '-'
 	}
 	return string(b[i:])
+}
+
+func remainingMS(endAt string) int64 {
+	end, ok := parseTime(endAt)
+	if !ok {
+		return 0
+	}
+	ms := time.Until(end).Milliseconds()
+	if ms < 0 {
+		return 0
+	}
+	return ms
 }

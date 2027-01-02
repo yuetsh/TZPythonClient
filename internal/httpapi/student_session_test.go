@@ -50,7 +50,13 @@ func TestLateSubmissionBelongsOnlyToNamedSession(t *testing.T) {
 	second := create("第二场", cut, cut.Add(time.Hour))
 	send := func(method, path, id string, want int) {
 		t.Helper()
-		body, _ := json.Marshal(map[string]any{"session_id": id, "answers": map[string]any{"q1": map[string]bool{"bool": true}}})
+		payload := map[string]any{"session_id": id, "answers": map[string]any{"q1": map[string]bool{"bool": true}}}
+		if path == "confirm" {
+			path = "submit"
+			delete(payload, "answers")
+			payload["closing_only"] = true
+		}
+		body, _ := json.Marshal(payload)
 		req := httptest.NewRequest(method, "/api/student/"+path, strings.NewReader(string(body)))
 		req.AddCookie(&http.Cookie{Name: studentCookie, Value: token})
 		rec := httptest.NewRecorder()
@@ -63,7 +69,9 @@ func TestLateSubmissionBelongsOnlyToNamedSession(t *testing.T) {
 	send("PUT", "answers", "", 400)
 	send("POST", "submit", "", 400)
 	send("POST", "submit", "unknown", 400)
-	send("POST", "submit", first, 200)
+	send("POST", "submit", first, 400)
+	send("POST", "confirm", second, 400) // 教师机仍在计时，拒绝提前自动交卷
+	send("POST", "confirm", first, 200)
 	var id string
 	if err := db.QueryRow("SELECT session_id FROM submissions WHERE status='submitted'").Scan(&id); err != nil || id != first {
 		t.Fatalf("late submit went to %q, want %q, err=%v", id, first, err)

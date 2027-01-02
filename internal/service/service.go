@@ -84,15 +84,14 @@ func (s *Service) SetPort(p int) { s.port = p }
 
 func (s *Service) LogError(format string, args ...any) { s.logf(format, args...) }
 
-// RefreshPython 按当前配置重新定位 Python（管理台修改 python_path 或解压内嵌 Python 后调用）。
+// RefreshPython 初始化内嵌沙箱。历史配置中的本机 Python 路径不再用于执行。
 func (s *Service) RefreshPython() {
-	configured := s.getSettingRaw(settingPythonPath)
-	p, err := judge.ResolvePython(configured, s.dataDir)
+	p, err := judge.ResolvePython()
 	s.SetPython(p, err)
 	if err != nil {
 		s.logf("Python 不可用: %v（程序题将无法运行）", err)
 	} else {
-		s.logf("Python 路径: %s", p)
+		s.logf("判题环境: %s", p)
 	}
 }
 

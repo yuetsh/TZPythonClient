@@ -165,7 +165,7 @@ func TestRegradeAndStaleReport(t *testing.T) {
 	if _, err := s.db.Exec(`UPDATE exams SET center_updated_at='v2'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.FetchCenterAnswers(exam.ID, "admin"); err == nil || !strings.Contains(err.Error(), "同步试卷") {
+	if _, err := s.FetchCenterAnswers(exam.ID, "admin"); err == nil || !strings.Contains(err.Error(), "更新时间") {
 		t.Fatalf("mismatched version accepted: %v", err)
 	}
 	if n, err := s.PushNow(); err != nil || n != 0 {

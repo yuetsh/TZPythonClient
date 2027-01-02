@@ -178,7 +178,7 @@ func sanitizeAndValidatePaper(p *model.Paper, requireAnswers bool) error {
 			if q.TimeLimitMS > 10000 {
 				q.TimeLimitMS = 10000
 			}
-			if len(q.TestCases) == 0 {
+			if requireAnswers && len(q.TestCases) == 0 {
 				return fmt.Errorf("程序题 %s 至少需要 1 个测试用例", q.ID)
 			}
 			if len(q.TestCases) > 20 {
@@ -407,18 +407,22 @@ func (s *Service) SaveExam(in ExamInput, actor string) (*Exam, error) {
 func (s *Service) saveExamLocked(in ExamInput, actor, source, centerPaperID, centerUpdatedAt, centerPaperVersion string) (*Exam, error) {
 	centerUpdatedAt = strings.TrimSpace(centerUpdatedAt)
 	centerPaperVersion = strings.TrimSpace(centerPaperVersion)
-	if source == ExamSourceCenter && centerUpdatedAt == "" {
+	if source == ExamSourceCenter && (centerUpdatedAt == "" || centerPaperVersion == "") {
 		return nil, errors.New("缺少试卷版本")
 	}
 	id := strings.TrimSpace(in.ID)
-	// 从数据中心重新拉取同一份试卷时，若本机已存在则原地更新，保持试卷 ID 与场次不变。
-	if id == "" && source == ExamSourceCenter && strings.TrimSpace(centerPaperID) != "" {
-		var existingID string
-		err := s.db.QueryRow(`SELECT id FROM exams WHERE center_paper_id=? AND center_paper_id<>'' ORDER BY updated_at DESC, id DESC LIMIT 1`, strings.TrimSpace(centerPaperID)).Scan(&existingID)
+	// 场次通过 exam_id 固定版本。只复用相同版本或从未安排场次、没有作答的本地副本。
+	if id == "" && source == ExamSourceCenter {
+		if centerPaperID == "" {
+			return nil, errors.New("缺少数据中心试卷编号")
+		}
+		err := s.db.QueryRow(`SELECT id FROM exams e WHERE source='center' AND center_paper_id=?
+            AND NOT EXISTS(SELECT 1 FROM exam_sessions WHERE exam_id=e.id)
+            AND NOT EXISTS(SELECT 1 FROM submissions WHERE exam_id=e.id)
+            ORDER BY updated_at DESC, id LIMIT 1`, centerPaperID).Scan(&id)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}
-		id = existingID
 	}
 	var cur *Exam
 	var oldPaperJSON string
@@ -476,36 +480,15 @@ func (s *Service) saveExamLocked(in ExamInput, actor, source, centerPaperID, cen
 		return s.loadExam(id)
 	}
 	if source == ExamSourceCenter {
-		if cur.Status == "closing" {
-			return nil, errors.New("正在收卷，暂不能同步试卷")
-		}
-		compatible := papersCompatibleForSync(cur.Paper, &in.Paper)
-		if cur.Status == "running" && !compatible {
-			return nil, errors.New("考试进行中且试卷结构发生变化（题目/题型/选项/填空数量不同），不能更新；考试期间只能同步题干、选项文字、分值等不改变作答结构的修正")
-		}
-		var subs int
-		if err := s.db.QueryRow(`SELECT COUNT(*) FROM submissions WHERE exam_id=?`, id).Scan(&subs); err != nil {
-			return nil, err
-		}
-		if subs > 0 && !compatible {
-			return nil, errors.New("该试卷已有学生作答记录且试卷结构发生变化（题目/题型/选项/填空数量不同），不能更新")
-		}
-		tx, err := s.db.Begin()
+		res, err := s.db.Exec(`UPDATE exams SET title=?, duration_min=?, paper_json=?, center_updated_at=?, center_paper_version=?, answers_ready=0, updated_at=?
+            WHERE id=? AND NOT EXISTS(SELECT 1 FROM exam_sessions WHERE exam_id=?) AND NOT EXISTS(SELECT 1 FROM submissions WHERE exam_id=?)`,
+			in.Title, in.DurationMin, string(paperJSON), centerUpdatedAt, centerPaperVersion, now, id, id, id)
 		if err != nil {
 			return nil, err
 		}
-		defer tx.Rollback()
-		if _, err := tx.Exec(`UPDATE exams SET title=?, duration_min=?, paper_json=?, center_updated_at=?, center_paper_version=?, answers_ready=0, updated_at=? WHERE id=?`,
-			in.Title, in.DurationMin, string(paperJSON), centerUpdatedAt, centerPaperVersion, now, id); err != nil {
-			return nil, err
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			return nil, errors.New("场次已固定试卷版本，不能覆盖")
 		}
-		if _, err := regradeExam(tx, id, &in.Paper, gradingOptions{}); err != nil {
-			return nil, err
-		}
-		if err := tx.Commit(); err != nil {
-			return nil, err
-		}
-		s.wakeRunner()
 		s.cleanupReplacedPaperImages(id, oldPaperJSON, string(paperJSON))
 		s.Audit(actor, "exam_resync", id+" "+in.Title)
 		return s.loadExam(id)
@@ -655,36 +638,6 @@ func (s *Service) cleanupReplacedPaperImages(examID, oldJSON, newJSON string) {
 			s.deleteUploadByURL(u)
 		}
 	}
-}
-
-// papersCompatibleForSync 判断新旧试卷是否结构兼容（题目编号、题型、选项编号、填空数量一致），
-// 兼容时可在考试进行中/已有作答时原地更新，学生已保存的作答不受影响。
-func papersCompatibleForSync(oldP, newP *model.Paper) bool {
-	if oldP == nil || newP == nil || len(oldP.Questions) != len(newP.Questions) {
-		return false
-	}
-	for i := range oldP.Questions {
-		o, n := &oldP.Questions[i], &newP.Questions[i]
-		if o.ID != n.ID || o.Type != n.Type {
-			return false
-		}
-		switch o.Type {
-		case "single", "multiple":
-			if len(o.Options) != len(n.Options) {
-				return false
-			}
-			for j := range o.Options {
-				if o.Options[j].Key != n.Options[j].Key {
-					return false
-				}
-			}
-		case "blank":
-			if len(o.Blanks) != len(n.Blanks) {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // paperContentVersion 根据试卷内容计算版本号，用于学生端感知考试期间试卷内容的同步更新。

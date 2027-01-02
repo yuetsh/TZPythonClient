@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -271,6 +272,15 @@ func (s *Service) importExamJSON(fallbackTitle string, data []byte, ctx *paperIm
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if source == ExamSourceCenter && centerPaperID != "" {
+		// 同版本直接返回，保留判分结果，避免重复写入附件。
+		var existing string
+		err := s.db.QueryRow(`SELECT id FROM exams WHERE source='center' AND center_paper_id=? AND center_paper_version=? AND center_updated_at=? AND center_paper_version<>'' LIMIT 1`, centerPaperID, centerPaperVersion, centerUpdatedAt).Scan(&existing)
+		if err == nil {
+			return s.GetExam(existing)
+		}
+		if err != sql.ErrNoRows {
+			return nil, err
+		}
 		ctx.indexPaperImages(centerPaperID)
 	}
 	for i := range paper.Questions {

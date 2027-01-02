@@ -1,8 +1,8 @@
 # 台州市中职Python技能测试程序（tzpython）设计文档
 
 > 版本：v0.3（与当前实现同步）
-> 运行环境：**主要 Windows 10 x64，兼容 Windows 7 SP1 x64**（同一份 exe，统一用 Go 1.20.14 + Python 3.8 编译打包）；学生机浏览器最低 Chrome 91（Win10 上的新版 Chrome / Edge 向上兼容）
-> 形态：单个 `tzpython.exe`，内嵌 Web 服务、SQLite、前端静态资源、Python 3.8 运行环境
+> 运行环境：**主要 Windows 10 x64，兼容 Windows 7 SP1 x64**（同一份 exe，统一用 Go 1.20.14 + CPython WASI 编译打包）；学生机浏览器最低 Chrome 91（Win10 上的新版 Chrome / Edge 向上兼容）
+> 形态：单个 `tzpython.exe`，内嵌 Web 服务、SQLite、前端静态资源、CPython WASI 运行环境
 > 相关文档：接口契约见 [api.md](api.md)，功能/使用/边界测试清单见 [平台功能与测试梳理.md](平台功能与测试梳理.md)
 
 ---
@@ -33,7 +33,7 @@
 - 不兼容 IE11（最低 Chrome 91）
 - 不做多语言程序题（程序题仅 Python）
 - 不做公网暴露/多租户；默认面向可信机房内网
-- 代码判题采用隔离模式（`python -I -B`）+ OS 级资源限制（Unix rlimit/进程组、Windows Job Object）+ 超时强杀 + 输出限制 + 黑名单扫描；不提供文件系统/网络完全隔离（兼容 Win7）
+- 代码判题使用内嵌 CPython 3.12.0（WASI）。每次运行使用独立实例，线性内存上限 128 MiB，无宿主文件、网络、子进程或环境变量访问。试运行与判题共用 4 个执行名额，超时终止实例，stdout/stderr 各限 64 KiB。
 
 ### 1.4 已确认决策
 
@@ -68,7 +68,7 @@
                                              │  └──────┬───────────────┬───────┘  │
                                              │  ┌──────▼──────┐  ┌─────▼───────┐  │
                                              │  │ SQLite      │  │ Judge 队列   │  │
-                                             │  │ app.db(WAL) │  │ (Python 3.8)│  │
+                                             │  │ app.db(WAL) │  │ (CPython WASI)│  │
                                              │  └─────────────┘  └─────────────┘  │
                                              └─────────┬──────────────────────────┘
                                     拉取名单/试卷/答案 │  ▲  上报成绩（手动）
@@ -79,10 +79,9 @@
 ### 2.1 部署形态
 
 - 教师机只需要 `tzpython.exe` 一个文件
-- 首次启动把内嵌的 Python 3.8 embeddable 压缩包解压到数据目录
+- 启动时编译内嵌的 CPython 模块，不调用本机解释器。
 - 数据目录（默认 Windows `%LOCALAPPDATA%\tzpython\`，可用 `--data-dir` 指定）：
   - `app.db`（SQLite）
-  - `python38\`（解压出的 Python 运行时）
   - `logs\app.log`
   - `uploads\`（题干图片与上传记录）
   - `config.json`（可选，覆盖默认配置）
@@ -113,7 +112,7 @@
 | 路由 | `github.com/go-chi/chi/v5` | 方法路由 |
 | 密码哈希 | `golang.org/x/crypto/bcrypt` | 统一小写后再哈希（校验不区分大小写） |
 | 静态资源 | `embed.FS` | 前端构建产物打进 exe |
-| Python 运行时 | Python 3.8.10 embeddable amd64 zip | 3.8 是最后一个支持 Win7 的 Python；首次启动解压 |
+| Python 运行时 | CPython 3.12.0（WASI） | 通过 wazero 执行，离线可用 |
 | 前端 | Vue 3 + Vite + TypeScript + Naive UI | `build.target: 'chrome91'`；TipTap 富文本 + CodeMirror 代码编辑器 |
 | 前端形态 | 学生端 / 管理台 两个入口 | 学生端轻量；管理台包含概览/学生名单/试卷与考试/提交与成绩/数据中心上报/系统设置 |
 
@@ -130,14 +129,13 @@ tzpython/
 │   ├── api.md                  # 接口与上报契约
 │   └── 平台功能与测试梳理.md     # 功能/使用/边界测试清单
 ├── cmd/tzpython/               # 入口：参数解析、初始化、托盘（platform_windows.go）
-├── embed.go                    # 嵌入 web/dist、migrations、python38.zip
+├── embed.go                    # 嵌入 web/dist、migrations
 ├── internal/
 │   ├── config/                 # 程序名、版本、数据目录等配置
 │   ├── store/                  # 打开 SQLite、PRAGMA、迁移
 │   ├── model/                  # 试卷/题目模型、富文本题干
 │   ├── auth/                   # bcrypt、随机令牌、CSRF、UUID
-│   ├── pyembed/                # 内嵌 Python 3.8 zip 首次解压
-│   ├── judge/                  # 定位 Python、黑名单检查、隔离与受限执行（Unix rlimit/进程组、Windows Job Object）
+│   ├── judge/                  # 沙箱、运行时模块、计时与资源限制
 │   ├── service/
 │   │   ├── service.go          # 会话、限速、设置、审计、后台循环（运行队列 + 超时检查）
 │   │   ├── admin.go / admins.go# 管理员初始化、找回、登录、改密、教师账号管理
@@ -164,8 +162,6 @@ tzpython/
 │   │   └── info.go             # 服务概览（局域网地址、Python 状态等）
 │   └── httpapi/                # 路由、中间件、学生/管理 handler、导入解析
 ├── migrations/                 # 0001–0009 SQL 迁移
-├── third_party/
-│   └── python-3.8.10-embed-amd64.zip
 ├── web/
 │   ├── src/shared/             # api 封装、公共样式
 │   ├── src/student/            # 学生端入口与答题页
@@ -240,7 +236,8 @@ PRAGMA busy_timeout=5000;
 - 0011 `exams.center_paper_version`
 - 0012 `students.login_code`（并为已有学生生成登录码）
 - 0013 待判队列部分索引
-- 0014 `students.login_code_center` 标记统一码。启动时和每分钟向中心同步本校已导入的统一码，更新码和注销旧会话在同一事务内完成。
+- 0014 `students.login_code_center` 标记统一码。启动时和每分钟同步。
+- 0015 `submissions.draft_seq` 保存每份草稿最新序号。
 - 0009 `exams.center_updated_at`
 
 ---
@@ -306,7 +303,7 @@ PRAGMA busy_timeout=5000;
   - 图片 PNG/JPG/JPEG/GIF/WEBP，单张 ≤5 MB，zip 内总量 ≤50 MB、最多 100 张；入库到 `uploads/` 并转为 `/files/...`；失败清理已存图片
   - JSON 中图片可写 base64 data URI、名称映射（`images` / `q.images`，`<img src="fig1">` 或 `{{image:fig1}}`）、已存在 `/files/...`；外链图片被拒绝/清洗
   - zip 内引用为相对 JSON 目录或包根目录路径，不区分大小写，文件名唯一时可只写文件名
-- 中心来源试卷：拉取/同步时先 `HidePaperAnswers` 移除选择/判断/填空答案、`accept` 与 `reference`，保留程序题测试用例用于 OJ 判分
+- 教师机版移除标准答案、参考答案、填空可接受值、程序题测试用例和填空运行输入。
 
 ### 6.5 数据中心试卷：拉取、只读、同步、取答案
 
@@ -314,21 +311,17 @@ PRAGMA busy_timeout=5000;
 - **拉取**：
   - `GET /api/admin/exams/center` 列出中心 `public=1` 试卷
   - `POST /api/admin/exams/import-center` 下载 `.json/.zip` 并走导入流程，标记 `source=center`、`center_paper_id`、`center_updated_at`、`answers_ready=0`
-  - 同一中心试卷不会重复创建：再次拉取按同步规则原地更新
+  - 列表、下载和取答案都要求有效机房令牌。
 - **只读**：本地保存/编辑接口对 `source=center` 试卷返回“数据中心拉取的试卷不能修改”；不能用不同来源覆盖
-- **同步更新**（管理台显示中心 `updated_at` 不同即「有更新」）：
-  - 结构兼容判定 `papersCompatibleForSync`：题目数量与顺序、每题 ID、题型、选项数量与 key、填空空数一致；题干/选项文字/分值/测试用例/模板内容等可变化
-  - 考试进行中且结构不兼容 → 拒绝；已有任何作答记录（含草稿）且结构不兼容 → 拒绝
-  - 兼容时原地更新标题、时长、试卷内容，`answers_ready` 重置为 0、`center_updated_at` 更新；已有草稿保留
+- **版本管理**。试卷编号、内容版本和更新时间共同标识一个版本。相同版本重复拉取直接复用。已有场次或提交时，新版另存，原场次的图片、题目、答案、用例和计分规则保持不变。
   - 更新后清理不再被任何试卷引用的旧题干图片
-  - 考试中或已有交卷时，管理台在同步前提示影响范围。同一卷所有场次的自动成绩都需重判，程序题按新用例重新运行。学生端约每 5 秒轮询并提示更新的可见题目，已交卷仍锁定。系统未保留每名学生所见的试卷快照。
 - **取回答案**：
   - 接口 `POST /api/admin/exams/{id}/fetch-answers`；自动触发：场次结束时若试卷为 `source=center`、`answers_ready=0` 且所有场次已结束，后台尝试调用一次
   - 前提：必须已完成机房绑定（中心 `/api/papers/{id}/answers` 需有效 Bearer 机房令牌）；至少安排过一个场次且所有场次均已结束
-  - 验证试卷 ID 及版本。下载文件的 `X-Paper-Updated-At` 与答案响应的 `updated_at` 须存在且一致；`X-Paper-Version` 与答案 `version` 存在时也须一致。再次检查场次与本地版本，逐题校验 ID、题型、填空数量及答案完整性。程序题仅合并 `reference`。
-  - 在同一事务中写回 `paper_json`、`answers_ready=1` 并重判本机已提交的答卷。首次取答案复用本版程序题结果，已取过答案时再次获取将重跑程序题。每次重判递增 `revision` 并重置上报状态，后台任务及上报回执均核对提交版本。
+  - 按下载时的 `X-Paper-Version` 和 `X-Paper-Updated-At` 请求原卷答案。校验版本、题目结构及评分方式，缺少原版时停止判分。
+  - 在同一事务中合并答案与用例、设置 `answers_ready=1` 并重判本版本答卷。重判递增 revision 并重置上报状态。
   - 上报门槛：中心来源试卷必须 `answers_ready=1` 才会上报
-  - 注意：同步兼容更新会把 `answers_ready` 重置为 0；如果所有场次已经结束，不会自动再次取答案，需手动点击获取
+  - 中心编辑后关闭答案发布，各版本都收卷后由管理员开启。自动获取失败时可手动重试。
 
 ### 6.6 场次与考试生命周期
 
@@ -360,20 +353,20 @@ PRAGMA busy_timeout=5000;
   - ended：显示已结束，不返回题目
 - 草稿与提交：
   - `PUT /api/student/answers` 整卷覆盖草稿；服务端只保留试卷内题号并按题型清洗结构；代码超过 64KB 按 UTF-8 边界截断
-  - `POST /api/student/submit` 仅一次；请求体带 `answers` 时使用它，省略时用草稿；提交后拒绝再次保存/提交
-  - 保存、试运行和提交都校验 `session_id`。截止后的 30 秒为 `closing`，只接受该场最终交卷。收卷完成前禁止获取答案和上报。
-- 倒计时防篡改：前端以服务端 `remaining_seconds` 为基准，用 `performance.now()` 单调时钟递减（300ms tick），每 5 秒轮询 `/api/student/status` 校准时同时刷新心跳；到点前端自动提交
+  - `POST /api/student/submit` 仅一次。截止前可提交完整答案，省略时用草稿。提交后禁止修改。
+  - 保存、试运行和提交都校验 `session_id`。截止前最后 30 秒每次修改立即保存，递增的 `draft_seq` 防止旧请求覆盖新答案。截止后的 30 秒只能按原场次确认已保存的草稿，不接受新作答。
+- 倒计时使用教师机返回的 `remaining_ms`、网络往返时间估计和浏览器单调时钟，每 100 ms 更新，每 5 秒轮询校准。
 - 试卷版本刷新：`/api/student/status` 返回 `paper_version = sha256(title + duration + paperJSON)` 前 16 位；变化时前端重新拉取 `/api/student/exam` 更新题目，已作答内容保留
 - 在线心跳：`sessions.last_seen_at` 在已登录学生请求时更新；超过 90 秒无请求视为离线；退出登录删除会话
 - 试运行 `POST /api/student/run-code`：
-  - 仅 running 且本人未提交；支持 `program`（传 `code`，默认 stdin 为第一个测试用例输入）与 `blank`（传 `blanks`，代入 `code_template`，默认 stdin 为 `run_input`）；代码总长 ≤100KB
-  - 全局最多 8 个并发，排队等待最多 30 秒；结果 `{status, exit_code, stdout, stderr, duration_ms, reason}`；不计成绩、不写提交记录
+  - 仅限 running 且本人未提交。程序题提交代码，填空题代入模板。标准输入只用学生提供的 input，留空时为空。
+  - 最多同时受理 8 个试运行请求，不计成绩，不写提交记录。
 - 成绩不实时反馈给学生
 
 ### 6.8 判分与后台任务
 
-**后台任务**（`Service.Start` 启动 2 个 goroutine）
-- `runWorker` 串行处理数据库中已提交答卷的 `pending_run` 题目。通道只用于唤醒。
+**后台任务**
+- 4 个 worker 从数据库领取 `pending_run` 任务。通道只用于唤醒，数据库轮询兜底。
 - 启动、提交、重判或迁移导入后唤醒，另每 30 秒检查一次遗留任务。
 - `tickLoop`：每 2 秒检查场次超时并自动结束；每 30 秒清理过期会话
 - 上报**没有**后台定时任务，仅由管理台手动触发 `PushNow`
@@ -392,16 +385,16 @@ PRAGMA busy_timeout=5000;
 - 输出归一化：统一换行、去掉每行行尾空格/Tab、去掉末尾空行；不忽略行内空格/中间空行/大小写
 
 **程序题 OJ**：
-- 提交后所有程序题置 `pending_run` 入队；逐个用例运行，stdin 为用例输入，时限 `time_limit_ms`
+- 正常计分的程序题在答案就绪后置为 `pending_run`，逐个用例运行。
 - 输出不一致、学生代码报错、超时或命中黑名单计为该用例失败，继续测试其他用例。运行环境故障则中止本题判分。
 - `program_runs` 保存首个失败用例的状态/退出码/stdout/stderr，`duration_ms` 为全部用例累计耗时
 - 全部通过：满分 `source=run_ok`；部分通过：`round2(score*passed/total)` `source=run_partial`；0 通过：0 分 `source=run_fail`；均置 `status=graded`
-- 解释器在资源限制生效后才读取放行信号，并在运行学生脚本前发出启动标记。未收到标记按判题环境异常处理，不计零分。
-- 执行环境：临时目录写 `main.py`，以 `python -I -B` 隔离模式运行；精简环境变量；stdout/stderr 各截断 64KB；Unix 通过 `sh` 设置 CPU/内存/文件大小/打开文件数/核心转储 rlimit 并 `Setpgid`，超时杀死整个进程组；Windows 启动后挂入 Job Object（内存 512MB、最多 16 进程、KILL_ON_JOB_CLOSE），超时终止整个 Job；黑名单正则在 `internal/judge/judge.go`
+- 解释器就绪后开始计时。未收到启动标记按环境异常处理，不计零分。
+- 内嵌 CPython 3.12.0（WASI）。每次运行使用独立实例，线性内存上限 128 MiB，无宿主文件、网络、子进程或环境变量访问。试运行与判题共用 4 个执行名额，超时终止实例，stdout/stderr 各限 64 KiB。
 - worker 完成时校验 submission 状态/version 与 score 仍为 `pending_run`，避免过期任务覆盖
 
 **异常重试与汇总**
-- 「提交与成绩」显示判分说明。修复环境后可重试异常程序题或代码填空题，使用服务器保存的试卷与作答。试卷有误时先同步中心修订版。
+- 修复运行环境后可在「提交与成绩」重试异常题目，按原卷与原作答判分。
 - `recompute` 按判题异常、等待答案、运行中、已完成的优先级汇总状态。只有所有题目已出分，才写入 `objective_score`、`program_score` 和 `total_score`，否则三者均为 NULL。成绩或判分状态变化时递增 `score_version`、重置 `synced=0` 与 `sync_error`，使改分后可以重新上报；未变化时保持原同步状态。
 
 ### 6.9 上报与数据中心对接
@@ -455,7 +448,7 @@ PRAGMA busy_timeout=5000;
 - Cookie 会话 + CSRF Token（管理端非 GET）；同一账号唯一会话，重登踢旧会话
 - 学生登录校验准考证号 + 登录码，绑定名单；不提供公开候选人列表；管理端接口需要管理员会话
 - 题干 HTML 白名单清洗；图片仅本机 `/files/...`；上传文件按表记录读取
-- 代码执行：黑名单正则 + 临时目录 + `-I` 隔离模式 + 精简环境变量 + OS 资源限制（Unix rlimit/进程组，Windows Job Object）+ 超时杀进程树 + 输出截断
+- 代码执行的权限边界由 WASI 提供。正则检查只用于提前拒绝题目不允许的调用。
 - 上报中心按机房令牌鉴权并校验 HMAC 签名；中心答案接口需要有效 Bearer 机房令牌，令牌由机房绑定确认后下发
 - 数据迁移包含 `report_config` 中的机房令牌，文件传播时注意保管
 
@@ -502,9 +495,9 @@ PRAGMA busy_timeout=5000;
 
 ## 11. 已知边界与注意事项
 
-1. 场次自动结束任务每 2 秒执行；`end_at` 后 30 秒内只接受原场次的最终交卷，宽限期结束后 `sessionState` 返回 ended 并拒绝提交。
+1. 截止前最后 30 秒每次修改立即保存，递增的 `draft_seq` 防止旧请求覆盖新答案。截止后的 30 秒只能按原场次确认已保存的草稿，不接受新作答。
 2. 中心卷的客观题在取回答案前处于等待状态，整卷成绩留空。上报要求 `answers_ready=1`，未完成机房绑定无法取答案和上报。
-3. 同步兼容更新会重置 `answers_ready=0`；若全部场次已结束不会自动重取，需要手动获取。
-4. 程序题黑名单为正则匹配，注释/字符串中出现 `open(`、`os.`、`import os` 等也会被判失败。判题已增加 OS 级资源限制与进程树终止，但未做文件系统/网络命名空间级强隔离。
+3. 旧卷缺少版本或中心无相应归档时，须由考务组核对。
+4. 代码检查使用正则，注释或字符串也可能命中。原生扩展不可用。
 5. `clear-students` 会删除其他机房并清空全部场次考生名单，但保留场次本身与提交成绩。
 6. 上报仅手动触发；`PushNow` 不受开关限制，只检查上报地址是否配置。

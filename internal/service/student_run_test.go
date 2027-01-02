@@ -50,7 +50,7 @@ func newRunTestService(t *testing.T) *Service {
 func TestRunStudentCodeProgramAndBlank(t *testing.T) {
 	svc := newRunTestService(t)
 
-	res, err := svc.RunStudentCode("S001", svc.CurrentSession().ID, "q1", "a = int(input())\nb = int(input())\nprint(a + b)", nil, "")
+	res, err := svc.RunStudentCode("S001", svc.CurrentSession().ID, "q1", "a = int(input())\nb = int(input())\nprint(a + b)", nil, "3\n4\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,6 +58,10 @@ func TestRunStudentCodeProgramAndBlank(t *testing.T) {
 		t.Fatalf("program run unexpected: %+v", res)
 	}
 
+	res, err = svc.RunStudentCode("S001", svc.CurrentSession().ID, "q1", "import sys\nprint(len(sys.stdin.read()))", nil, "")
+	if err != nil || strings.TrimSpace(res.Stdout) != "0" {
+		t.Fatalf("trial should not receive hidden input: %+v %v", res, err)
+	}
 	// 运行失败信息应返回给前端
 	res, err = svc.RunStudentCode("S001", svc.CurrentSession().ID, "q1", "raise ValueError('boom')", nil, "")
 	if err != nil {

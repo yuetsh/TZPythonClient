@@ -27,9 +27,8 @@
         </div>
       </div>
       <div class="form-row">
-        <label>Python 路径</label>
+        <label>Python 沙箱</label>
         <div class="ctl">
-          <n-input v-model:value="form.python_path" placeholder="留空自动使用内嵌 Python 3.8（推荐）" />
           <div class="form-hint">
             当前可用：<span v-if="info && info.python_ok" class="badge ok">正常</span><span v-else class="badge err">不可用 {{ info?.python_error }}</span>
             <span class="mono">{{ info?.python_path }}</span>
@@ -57,7 +56,7 @@
         <input ref="transferInput" type="file" accept=".zip,application/zip" style="display: none" @change="onTransferFile" />
       </div>
       <div class="form-hint" style="margin-top: 10px">
-        导入会覆盖本机现有的学生、试卷、提交与成绩、图片及上报配置（管理员账号与 Python 路径保留），请谨慎操作。
+        导入会覆盖本机现有的学生、试卷、提交与成绩、图片及上报配置（管理员账号保留），请谨慎操作。
       </div>
     </div>
 
@@ -122,7 +121,7 @@
     <div class="panel" style="border-color: #fecaca">
       <h3 style="color: var(--err)">危险操作</h3>
       <n-alert type="error" :bordered="false" style="margin-bottom: 12px">
-        删除所有数据将清空全部班级、机房、学生、试卷、提交与成绩、上传图片和上报日志，且<strong>无法恢复</strong>。管理员账号、上报配置、Python 路径会保留，建议先备份数据库。
+        删除所有数据将清空全部班级、机房、学生、试卷、提交与成绩、上传图片和上报日志，且<strong>无法恢复</strong>。管理员账号、上报配置会保留，建议先备份数据库。
       </n-alert>
       <n-button type="error" :disabled="busy" @click="openClearAll">删除所有数据</n-button>
     </div>
@@ -145,7 +144,7 @@
 
     <n-modal v-model:show="showImport" preset="card" title="导入数据（覆盖本机）" style="max-width: 520px; width: calc(100% - 32px)">
       <n-alert type="warning" :bordered="false" style="margin-bottom: 12px">
-        导入将覆盖本机现有的学生、班级、机房、试卷、场次、提交与成绩、题干图片，以及上报配置和本机学校机房设置，且<strong>不可撤销</strong>。管理员账号与 Python 路径保持不变。
+        导入将覆盖本机现有的学生、班级、机房、试卷、场次、提交与成绩、题干图片，以及上报配置和本机学校机房设置，且<strong>不可撤销</strong>。管理员账号保持不变。
       </n-alert>
       <div class="form-hint" style="margin-bottom: 8px">
         数据包：<strong>{{ importFile?.name }}</strong>

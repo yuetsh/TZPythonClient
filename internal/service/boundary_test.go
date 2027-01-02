@@ -114,7 +114,7 @@ func TestUnreleasedAnswerMessage(t *testing.T) {
 	if err := svc.SaveReportConfig(ReportConfig{URL: srv.URL, Token: "tok"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.fetchCenterAnswers("exam"); err == nil || !strings.Contains(err.Error(), "未发布") {
+	if _, err := svc.fetchCenterAnswers("exam", "v1", "t1"); err == nil || !strings.Contains(err.Error(), "未发布") {
 		t.Fatalf("answer error=%v", err)
 	}
 }
@@ -176,5 +176,39 @@ func TestCenterCodesSharedAcrossRooms(t *testing.T) {
 	}
 	if _, _, err = b.StudentLogin("S001", "1122abcd", "ip"); err != nil {
 		t.Fatal("cannot use cached code offline", err)
+	}
+}
+
+func TestDeadlineFreezesLatestDraft(t *testing.T) {
+	s, room := newSessionTestService(t)
+	e := newTestExam(t, s, "截止收卷")
+	now := time.Now()
+	ss, err := s.CreateExamSession(SessionInput{ExamID: e.ID, RoomID: room("303"), StartAt: fmtTime(now.Add(-time.Minute)), EndAt: fmtTime(now.Add(time.Minute)), StudentExamNos: []string{"S001"}}, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":false}`)}
+	final := map[string]json.RawMessage{"q1": json.RawMessage(`{"bool":true}`)}
+	if err = s.SaveDraftSequence("S001", ss.ID, final, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SaveDraftSequence("S001", ss.ID, before, 1); err == nil {
+		t.Fatal("stale draft accepted")
+	}
+	if view, err := s.StudentGetExam("S001"); err != nil || view.DraftSeq != 2 {
+		t.Fatal(view, err)
+	}
+	if _, err = s.db.Exec("UPDATE exam_sessions SET end_at=? WHERE id=?", fmtTime(now.Add(-10*time.Second)), ss.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.StudentSubmit("S001", ss.ID, before, "", ""); err == nil {
+		t.Fatal("new answers allowed after deadline")
+	}
+	if _, _, err = s.StudentSubmit("S001", ss.ID, nil, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	var score float64
+	if err = s.db.QueryRow("SELECT total_score FROM submissions WHERE session_id=?", ss.ID).Scan(&score); err != nil || score != 5 {
+		t.Fatal("lost final draft", score, err)
 	}
 }

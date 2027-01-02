@@ -198,17 +198,13 @@ func (s *Service) findQuestion(p *model.Paper, qid string) *model.Question {
 
 type gradingOptions struct {
 	answersReady bool
-	keepPrograms bool
 }
 
 // stageScores 将整份提交的计分结果与待运行任务一起写入事务。
-// 首次取答案时，程序题已按同一份试卷的用例判分，无需重复执行。
+// 中心卷在考后拿到对应版本的测试用例后才启动正式判题。
 func stageScores(tx *sql.Tx, id int64, paper *model.Paper, answers map[string]json.RawMessage, opts gradingOptions) error {
 	now := nowStr()
 	for _, q := range paper.Questions {
-		if opts.keepPrograms && q.Type == "program" {
-			continue
-		}
 		var score any
 		status, source, comment := "waiting_answers", "", ""
 		maxScore := q.Score
@@ -216,7 +212,7 @@ func stageScores(tx *sql.Tx, id int64, paper *model.Paper, answers map[string]js
 			maxScore, status, source, comment = 0, "graded", "void", "本题作废，不计入试卷满分和个人总分"
 		} else if q.Scoring == "full_credit" {
 			score, status, source, comment = round2(q.Score), "graded", "full_credit", "全员给分，未作答也得本题满分"
-		} else if q.Type == "program" {
+		} else if q.Type == "program" && opts.answersReady {
 			status = "pending_run"
 		} else if opts.answersReady {
 			points := GradeObjective(q, answers[q.ID], paper.MultiplePartial)

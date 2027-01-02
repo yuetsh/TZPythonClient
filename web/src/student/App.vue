@@ -110,7 +110,7 @@
           <div v-if="remaining <= 300 && remaining > 0" class="finish-soon" :class="{ urgent: remaining <= 60 }">
             <div class="fs-text">
               <strong>最后 5 分钟</strong>
-              <span>距离考试结束还有 {{ fmtTime(remaining) }}，请尽快检查并提交试卷，考试结束后将自动提交。</span>
+              <span>距离考试结束还有 {{ fmtTime(remaining) }}，请尽快检查并提交试卷，到时将提交教师机已保存的答案。</span>
             </div>
             <n-button type="warning" size="small" :disabled="submitting" :loading="submitting" @click="submitNow(false)">立即提交</n-button>
           </div>
@@ -179,7 +179,7 @@
                 v-if="q.code_template"
                 v-model="runInputs[q.id]"
                 :result="runResults[q.id]"
-                input-hint="测试输入（可选）：代码里用到 input() 时，每行填写一个输入数据；留空则使用题目已设置的输入"
+                input-hint="测试输入（可选）：代码里用到 input() 时，每行填写一个输入数据；留空时不提供输入"
                 placeholder="例如：4"
                 @run="runCode(q)"
               />
@@ -199,7 +199,7 @@
               <CodeRunPanel
                 v-model="runInputs[q.id]"
                 :result="runResults[q.id]"
-                input-hint="测试输入（可选）：代码里用到 input() 时，每行填写一个输入数据；留空则使用题目已设置的输入"
+                input-hint="测试输入（可选）：代码里用到 input() 时，每行填写一个输入数据；留空时不提供输入"
                 placeholder="例如：3"
                 @run="runCode(q)"
               />
@@ -317,6 +317,7 @@ const canEdit = computed(() => exam.value?.status === 'running' && !submitted.va
 let loginEpoch = 0
 let loadId = 0
 let saveId = 0
+let draftSeq = 0
 function cancelSave() {
   clearTimeout(saveTimer)
   saveId++
@@ -395,6 +396,10 @@ function onWindowScroll() {
   })
 }
 function onPageHide() {
+  if (savingEnabled && canEdit.value && ['saving', 'error'].includes(saveStatus.value)) {
+    const body = JSON.stringify({ session_id: exam.value.session_id, answers: collectAnswers(), draft_seq: ++draftSeq })
+    void fetch('/api/student/answers', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {})
+  }
   if (scrollSaveRaf) {
     cancelAnimationFrame(scrollSaveRaf)
     scrollSaveRaf = 0
@@ -572,10 +577,18 @@ function collectAnswers() {
   return out
 }
 
+function syncDeadline(data: any, sentAt: number) {
+  const now = monoNow()
+  const ms = data.remaining_ms ?? (data.remaining_seconds || 0) * 1000
+  deadlineMono = now + Math.max(0, ms - (now - sentAt) / 2)
+  remaining.value = Math.max(0, Math.ceil((deadlineMono - now) / 1000))
+}
+
 async function loadExam(silent = false) {
   const id = ++loadId
   if (!silent) loading.value = true
   try {
+    const sentAt = monoNow()
     const data = await api<any>('GET', '/api/student/exam')
     if (id !== loadId) return
     const prevStatus = exam.value?.status
@@ -588,6 +601,7 @@ async function loadExam(silent = false) {
     }
     if (data.status === 'running' && (prevStatus !== 'running' || !wasSameExam)) {
       updatedQuestions.value = []
+      draftSeq = data.draft_seq || 0
       buildAnswers(data)
     } else if (data.status === 'running' && !data.submitted && data.paper_version !== exam.value.paper_version) {
       // 同步时题号和顺序固定。只比较学生可见字段，保留尚未自动保存的输入。
@@ -601,8 +615,7 @@ async function loadExam(silent = false) {
     }
     exam.value = data
     if (data.status === 'running') {
-      deadlineMono = monoNow() + (data.remaining_seconds || 0) * 1000
-      remaining.value = data.remaining_seconds || 0
+      syncDeadline(data, sentAt)
     } else if (data.status === 'ready') {
       anchorStartCountdown(data.start_at, data.server_time)
     }
@@ -611,16 +624,16 @@ async function loadExam(silent = false) {
   }
 }
 
-function scheduleSave() {
-  if (!canEdit.value) return
+function scheduleSave(immediate = false) {
+  if (!canEdit.value || !savingEnabled) return
   const session_id = exam.value.session_id
   const id = ++saveId
   saveStatus.value = 'saving'
   clearTimeout(saveTimer)
-  saveTimer = setTimeout(async () => {
+  const send = async () => {
     if (id !== saveId || !canEdit.value || exam.value.session_id !== session_id) return
     try {
-      await api('PUT', '/api/student/answers', { session_id, answers: collectAnswers() })
+      await api('PUT', '/api/student/answers', { session_id, answers: collectAnswers(), draft_seq: ++draftSeq })
       if (id !== saveId) return
       saveStatus.value = 'saved'
       setTimeout(() => {
@@ -628,10 +641,16 @@ function scheduleSave() {
       }, 2000)
     } catch (e: any) {
       if (id !== saveId) return
-      if (e instanceof ApiError && (e.code === 40100 || e.code === 40101)) onKicked(e.message)
-      else saveStatus.value = 'error'
+      if (e instanceof ApiError && (e.code === 40100 || e.code === 40101)) return onKicked(e.message)
+      saveStatus.value = 'error'
+      if (!(e instanceof ApiError && e.status >= 400 && e.status < 500)) {
+        saveTimer = setTimeout(send, remaining.value <= 30 ? 300 : 1500)
+      }
     }
-  }, 1000)
+  }
+  // 收卷前直接发送，较早发出的请求即使晚到也不能覆盖后续答案。
+  if (immediate || deadlineMono - monoNow() <= 30000) void send()
+  else saveTimer = setTimeout(send, 1000)
 }
 
 watch(
@@ -821,12 +840,14 @@ async function submitNow(auto: boolean) {
   const current = () => epoch === loginEpoch && exam.value?.session_id === session_id
   if (!auto && (!(await confirmSubmit()) || !current() || !canEdit.value || submitting.value)) return
 
-  // 只在原场次读取一次答案。重试可以跨过下一场开考，但不能读取或修改下一场的状态。
-  const payload = { session_id, answers: collectAnswers() }
+  // 到时只确认原场次已保存的草稿，重试不会读到下一场的答案。
+  const payload = auto ? { session_id, closing_only: true } : { session_id, answers: collectAnswers() }
   const retryUntil = Math.min(monoNow(), deadlineMono) + 30000
   submitting.value = true
   cancelSave()
   try {
+    // 等待截止前已发出的保存请求，最终有效性仍由教师机的截止时间判断。
+    if (auto) await new Promise(resolve => setTimeout(resolve, 1000))
     while (epoch === loginEpoch) {
       try {
         const res = await api<any>('POST', '/api/student/submit', payload)
@@ -848,7 +869,11 @@ async function submitNow(auto: boolean) {
           fb.error(e.message || '提交失败，请重试')
           return
         }
-        if (e instanceof ApiError && e.status >= 400 && e.status < 500) return
+        if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
+          // 教师可能刚刚延时。重新取得场次状态，恢复答题或显示已交卷结果。
+          if (current()) await loadExam(true).catch(() => {})
+          return
+        }
         await new Promise(resolve => setTimeout(resolve, 1500))
         if (monoNow() >= retryUntil || (current() && submitted.value)) return
       }
@@ -899,7 +924,7 @@ function showFiveMinReminder() {
     content: () =>
       h('div', { style: 'line-height: 1.8' }, [
         h('div', { style: 'font-weight: 700; color: #b45309; margin-bottom: 4px' }, '距离考试结束还有 5 分钟'),
-        h('div', null, '请尽快检查答题情况，确认无误后点击「提交试卷」。考试时间结束后系统会自动提交当前答案。'),
+        h('div', null, '请尽快检查答题情况，确认无误后点击「提交试卷」。到时将自动提交教师机已保存的答案。'),
       ]),
     positiveText: '知道了',
     closable: true,
@@ -923,6 +948,7 @@ function tick() {
   }
   if (exam.value.status !== 'running') return
   const sec = Math.max(0, Math.ceil((deadlineMono - monoNow()) / 1000))
+  if (remaining.value > 30 && sec <= 30 && saveStatus.value === 'saving') scheduleSave(true)
   remaining.value = sec
   if (sec <= 0) {
     closeForSubmission()
@@ -940,6 +966,7 @@ async function poll() {
   const previous = exam.value
   pollBusy = true
   try {
+    const sentAt = monoNow()
     const st = await api<any>('GET', '/api/student/status')
     if (epoch !== loginEpoch || exam.value !== previous) return
     const changed = st.session_id !== previous.session_id
@@ -951,8 +978,7 @@ async function poll() {
         (st.exam_status === 'running' && st.paper_version && st.paper_version !== previous.paper_version)) {
       await loadExam(true)
     } else if (st.exam_status === 'running' && typeof st.remaining_seconds === 'number') {
-      deadlineMono = monoNow() + st.remaining_seconds * 1000
-      remaining.value = st.remaining_seconds
+      syncDeadline(st, sentAt)
     } else if (st.exam_status === 'ready') {
       anchorStartCountdown(previous.start_at, st.server_time)
     }
@@ -974,7 +1000,7 @@ onMounted(async () => {
   window.addEventListener('scroll', onWindowScroll, { passive: true })
   window.addEventListener('pagehide', onPageHide)
   window.addEventListener('beforeunload', onPageHide)
-  tickTimer = setInterval(tick, 300)
+  tickTimer = setInterval(tick, 100)
   pollTimer = setInterval(poll, 5000)
   try {
     await loadExam()

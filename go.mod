@@ -5,6 +5,7 @@ go 1.20
 require (
 	github.com/go-chi/chi/v5 v5.0.10
 	github.com/microcosm-cc/bluemonday v1.0.26
+	github.com/tetratelabs/wazero v1.7.3
 	golang.org/x/crypto v0.17.0
 	golang.org/x/text v0.14.0
 	modernc.org/sqlite v1.28.0

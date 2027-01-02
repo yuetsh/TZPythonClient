@@ -45,6 +45,7 @@ func (s *Server) studentGetExam(w http.ResponseWriter, r *http.Request) {
 func (s *Server) studentSaveAnswers(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		SessionID string                     `json:"session_id"`
+		DraftSeq  int64                      `json:"draft_seq"`
 		Answers   map[string]json.RawMessage `json:"answers"`
 	}
 	if err := readJSON(r, &in); err != nil {
@@ -54,7 +55,7 @@ func (s *Server) studentSaveAnswers(w http.ResponseWriter, r *http.Request) {
 	if in.Answers == nil {
 		in.Answers = map[string]json.RawMessage{}
 	}
-	if err := s.svc.StudentSaveDraft(subjectOf(r), in.SessionID, in.Answers); err != nil {
+	if err := s.svc.SaveDraftSequence(subjectOf(r), in.SessionID, in.Answers, in.DraftSeq); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
@@ -63,14 +64,26 @@ func (s *Server) studentSaveAnswers(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) studentSubmit(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		SessionID string                     `json:"session_id"`
-		Answers   map[string]json.RawMessage `json:"answers"`
+		ClosingOnly bool                       `json:"closing_only"`
+		SessionID   string                     `json:"session_id"`
+		Answers     map[string]json.RawMessage `json:"answers"`
 	}
 	if err := readJSONOptional(r, &in); err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return
 	}
-	rev, at, err := s.svc.StudentSubmit(subjectOf(r), in.SessionID, in.Answers, clientIP(r), r.UserAgent())
+	var rev int
+	var at string
+	var err error
+	if in.ClosingOnly {
+		if in.Answers != nil {
+			fail(w, http.StatusBadRequest, 40001, "自动收卷不能附带作答")
+			return
+		}
+		rev, at, err = s.svc.ConfirmClosingDraft(subjectOf(r), in.SessionID, clientIP(r), r.UserAgent())
+	} else {
+		rev, at, err = s.svc.StudentSubmit(subjectOf(r), in.SessionID, in.Answers, clientIP(r), r.UserAgent())
+	}
 	if err != nil {
 		fail(w, http.StatusBadRequest, 40001, err.Error())
 		return

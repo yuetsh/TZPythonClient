@@ -22,7 +22,8 @@
                 <td class="muted">{{ idx + 1 }}</td>
                 <td class="wrap-cell"><strong>{{ e.title }}</strong>
                   <span v-if="e.source === 'center'" class="tag" style="margin-left: 6px">数据中心</span>
-                  <div v-if="e.source === 'center' && !e.center_paper_version" class="muted">旧版试卷，请重新拉取后再获取答案</div>
+                  <div v-if="e.center_paper_version" class="muted mono">版本 {{ e.center_paper_version }} · {{ fmtDateTime(e.center_updated_at) }}</div>
+                  <div v-if="e.source === 'center' && !e.center_paper_version" class="muted">缺少版本，请拉取新卷后安排场次。旧答卷请联系考务组核对。</div>
                   <div class="muted mono" style="font-size: 12px">{{ e.id }}</div>
                 </td>
                 <td><n-tag size="small" :type="statusType(e.status)" :bordered="false" round>{{ statusLabel(e.status) }}</n-tag></td>
@@ -36,7 +37,7 @@
                   <div class="actions">
                     <n-button v-if="e.source === 'center'" size="small" @click="openPreview(e.id)">预览</n-button>
                     <n-button v-if="e.source === 'center' && e.status === 'ended'" size="small" :loading="fetchingAnswersId === e.id" :disabled="!!fetchingAnswersId" @click="fetchAnswers(e)">{{ e.answers_ready ? '重新获取答案并判分' : '获取答案并判分' }}</n-button>
-                    <n-button size="small" type="primary" @click="openSessionModal(e)">安排场次</n-button>
+                    <n-button size="small" type="primary" :disabled="e.source === 'center' && !e.center_paper_version" @click="openSessionModal(e)">安排场次</n-button>
                     <n-button v-if="e.status === 'ended' || e.submitted_count > 0" size="small" @click="emit('goto-grading', e.id)">查看成绩</n-button>
                     <n-button v-if="e.status !== 'running' && e.submission_count === 0 && !e.session_count" size="small" type="error" secondary @click="deleteExam(e)">删除</n-button>
                   </div>
@@ -135,9 +136,9 @@
                     size="small"
                     :type="hasCenterUpdate(p) ? 'warning' : 'default'"
                     :loading="centerModal.pullingId === p.id"
-                    :disabled="!!centerModal.pullingId"
+                    :disabled="!!centerModal.pullingId || !hasCenterUpdate(p)"
                     @click="pullCenterPaper(p)"
-                  >{{ hasCenterUpdate(p) ? '更新' : '重新拉取' }}</n-button>
+                  >{{ hasCenterUpdate(p) ? '拉取新版' : '已拉取' }}</n-button>
                   <span v-if="hasCenterUpdate(p)" class="tag" style="margin-left: 4px">有更新</span>
                 </template>
                 <n-button v-else size="small" type="primary" :loading="centerModal.pullingId === p.id" :disabled="!!centerModal.pullingId" @click="pullCenterPaper(p)">拉取</n-button>
@@ -582,7 +583,7 @@ async function openPreview(id: string) {
 
 async function fetchAnswers(e: any) {
   if (fetchingAnswersId.value) return
-  if (e.answers_ready && !(await fb.confirm('将根据中心答案和本机已同步的测试用例重新判分，争议题按全卷统一规则处理。完成后请重新上报成绩。', '重新获取答案并判分？'))) return
+  if (e.answers_ready && !(await fb.confirm('将按本场次原卷对应的标准答案和测试用例重新判分。完成后请重新上报成绩。', '重新获取答案并判分？'))) return
   fetchingAnswersId.value = e.id
   try {
     const res = await adminApi<any>('POST', `/api/admin/exams/${e.id}/fetch-answers`, {})
@@ -621,16 +622,13 @@ async function loadCenterPapers() {
 }
 
 function localExamFor(p: any) {
-  return exams.value.find((e) => e.source === 'center' && e.center_paper_id === p.id)
+  const copies = exams.value.filter(e => e.source === 'center' && e.center_paper_id === p.id)
+  return copies.find(e => e.center_paper_version === p.version && e.center_updated_at === p.updated_at) || copies[0]
 }
 
 function hasCenterUpdate(p: any) {
   const local = localExamFor(p)
-  if (!local) return false
-  if (p.version) return local.center_paper_version !== p.version
-  const centerAt = (p.updated_at || '').trim()
-  if (!centerAt) return false
-  return (local.center_updated_at || '') !== centerAt
+  return !!local && (local.center_paper_version !== p.version || local.center_updated_at !== p.updated_at)
 }
 
 async function pullCenterPaper(p: any) {
@@ -638,30 +636,13 @@ async function pullCenterPaper(p: any) {
   const existing = localExamFor(p)
   centerModal.pullingId = p.id
   try {
-    const local = existing && await adminApi<any>('GET', `/api/admin/exams/${existing.id}`)
-    if (local && (local.status === 'running' || local.submitted_count > 0)) {
-      const notes = []
-      if (p.full_credit_count || p.void_count) {
-        notes.push(`新版全员给分 ${p.full_credit_count || 0} 题，作废 ${p.void_count || 0} 题。`)
-      }
-      if (local.status === 'running') {
-        notes.push('在线学生端约 5 秒后刷新，保留已填答案。请通知学生复查修改的题目，必要时延时。')
-      }
-      if (local.submitted_count > 0) {
-        notes.push(`本机各场次已有 ${local.submitted_count} 份交卷，学生无法再作答。同步后将按新版重新判分，需重新上报。若题意有变，请先确认统一处理办法。`)
-      }
-      const ok = await fb.confirm(notes.join('\n\n'), `确认同步「${local.title}」？`)
-      if (!ok) return
+    if (existing && hasCenterUpdate(p) && (existing.session_count || existing.submission_count)) {
+      if (!(await fb.confirm('新版供新场次使用。已安排的场次、原有作答和判分依据保持不变。', '确认拉取新版？'))) return
     }
     const saved = await adminApi<any>('POST', '/api/admin/exams/import-center', { id: p.id })
     centerModal.show = false
     await load()
-    if (existing) {
-      const extra = local?.status === 'ended' ? '请点击“获取答案并判分”，判分完成后重新上报。' : ''
-      fb.ok(`已同步数据中心试卷「${saved.title}」的最新内容：共 ${saved.question_count} 题，总分 ${saved.total_score} 分。${extra}`)
-    } else {
-      fb.ok(`已从数据中心拉取试卷「${saved.title}」：共 ${saved.question_count} 题，总分 ${saved.total_score} 分。可在列表中点击“预览”查看，或点击“安排场次”设置考试。`)
-    }
+    fb.ok(`已拉取「${saved.title}」版本 ${saved.center_paper_version}，共 ${saved.question_count} 题。`)
   } catch (e: any) {
     fb.error((existing ? '同步试卷失败：' : '拉取试卷失败：') + (e.message || '未知错误'))
   } finally {

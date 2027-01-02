@@ -39,16 +39,16 @@ func fillBlankTemplate(tpl string, blanks []string) string {
 }
 
 // RunStudentCode 学生在答题过程中试运行代码：
-// 程序题运行学生当前编写的代码（使用题目配置的输入与时限）；
+// 程序题运行学生当前编写的代码（使用学生提供的输入和题目配置的时限）；
 // 代码填空题将填写内容代入代码模板后运行。仅限考试进行中且未提交时使用。
-// input 为学生自填的测试输入（stdin）：程序题留空时使用第一个测试用例的输入，代码填空题留空时使用题目配置的 run_input。
+// input 为学生自填的测试输入（stdin）：判分用例和参考输入不传给试运行。
 func (s *Service) RunStudentCode(examNo, sessionID, questionID, code string, blanks []string, testInput string) (*CodeRunResult, error) {
 	examNo = strings.TrimSpace(examNo)
 	questionID = strings.TrimSpace(questionID)
 	if questionID == "" {
 		return nil, errors.New("缺少题号")
 	}
-	// 限制同时运行的试运行进程数量，避免多人同时点击拖慢教师机
+	// 限制同时运行的试运行请求数量，避免多人同时点击拖慢教师机
 	if s.runSem != nil {
 		select {
 		case s.runSem <- struct{}{}:
@@ -82,12 +82,7 @@ func (s *Service) RunStudentCode(examNo, sessionID, questionID, code string, bla
 	switch qc.Type {
 	case "program":
 		runCode = code
-		if len(qc.TestCases) > 0 {
-			input = qc.TestCases[0].Input
-		}
-		if testInput != "" {
-			input = testInput
-		}
+		input = testInput
 		if strings.TrimSpace(runCode) == "" {
 			return nil, errors.New("请先编写代码再运行")
 		}
@@ -109,10 +104,7 @@ func (s *Service) RunStudentCode(examNo, sessionID, questionID, code string, bla
 			}
 		}
 		runCode = fillBlankTemplate(qc.CodeTemplate, blanks)
-		input = qc.RunInput
-		if testInput != "" {
-			input = testInput
-		}
+		input = testInput
 	default:
 		return nil, errors.New("该题型不支持试运行")
 	}

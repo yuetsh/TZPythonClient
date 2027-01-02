@@ -17,7 +17,6 @@ import (
 	"tzpython"
 	"tzpython/internal/config"
 	"tzpython/internal/httpapi"
-	"tzpython/internal/pyembed"
 	"tzpython/internal/service"
 	"tzpython/internal/store"
 )
@@ -84,13 +83,6 @@ func main() {
 	defer db.Close()
 	if err := store.Migrate(db, tzpython.MigrationsFS); err != nil {
 		fatal("数据库迁移失败: %v", err)
-	}
-
-	// 首次启动解压内嵌 Python 3.8（Windows 版运行时，仅 Windows 使用）
-	if runtime.GOOS == "windows" {
-		if _, err := pyembed.Extract(tzpython.PythonZip, dir); err != nil {
-			log.Printf("解压内嵌 Python 失败: %v（可在管理台设置 python_path）", err)
-		}
 	}
 
 	svc := service.New(db, dir, config.Version, log.Printf)

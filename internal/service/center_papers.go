@@ -69,7 +69,7 @@ func centerRespMessage(body []byte) string {
 	return strings.TrimSpace(string(body))
 }
 
-// PullCenterPapers 从数据中心拉取可用的试卷列表（公开只读接口）。
+// PullCenterPapers 从数据中心拉取可用的试卷列表（机房令牌鉴权）。
 func (s *Service) PullCenterPapers() ([]CenterPaper, error) {
 	resp, err := s.centerRequest(http.MethodGet, "/api/papers", 10*time.Second)
 	if err != nil {
@@ -120,7 +120,7 @@ func (s *Service) PullCenterPapers() ([]CenterPaper, error) {
 }
 
 // ImportCenterPaper 从数据中心下载指定试卷并导入为本机试卷；
-// 若本机已拉取过同一份试卷，则在允许时用中心最新内容原地更新（不可重复创建）。
+// 已安排场次的版本保持不变。
 func (s *Service) ImportCenterPaper(id, actor string) (*Exam, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {

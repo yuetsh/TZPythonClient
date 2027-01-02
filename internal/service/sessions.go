@@ -287,6 +287,9 @@ func (s *Service) CreateExamSession(in SessionInput, actor string) (*Session, er
 	if err != nil {
 		return nil, errors.New("试卷不存在")
 	}
+	if exam.Source == ExamSourceCenter && (exam.CenterPaperVersion == "" || exam.CenterUpdatedAt == "") {
+		return nil, errors.New("缺少试卷版本，请先从数据中心拉取新版")
+	}
 	if exam.Paper == nil || len(exam.Paper.Questions) == 0 {
 		return nil, errors.New("试卷没有题目，无法开考")
 	}

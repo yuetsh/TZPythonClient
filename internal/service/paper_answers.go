@@ -24,6 +24,8 @@ func HidePaperAnswers(p *model.Paper) *model.Paper {
 		nq := q
 		nq.Answer = nil
 		nq.Reference = ""
+		nq.TestCases = nil
+		nq.RunInput = ""
 		nq.Images = nil
 		if len(q.Blanks) > 0 {
 			nq.Blanks = make([]model.BlankSpec, len(q.Blanks))
@@ -38,6 +40,8 @@ func HidePaperAnswers(p *model.Paper) *model.Paper {
 }
 
 type centerAnswerItem struct {
+	TestCases []model.TestCase  `json:"test_cases,omitempty"`
+	RunInput  string            `json:"run_input,omitempty"`
 	Scoring   string            `json:"scoring,omitempty"`
 	ID        string            `json:"id"`
 	Type      string            `json:"type"`
@@ -54,7 +58,7 @@ type centerAnswersDoc struct {
 }
 
 // fetchCenterAnswers 向数据中心获取指定试卷的正确答案（需已完成机房绑定）。
-func (s *Service) fetchCenterAnswers(paperID string) (*centerAnswersDoc, error) {
+func (s *Service) fetchCenterAnswers(paperID, version, updatedAt string) (*centerAnswersDoc, error) {
 	if strings.TrimSpace(paperID) == "" {
 		return nil, errors.New("该试卷缺少数据中心试卷编号，无法获取答案")
 	}
@@ -63,12 +67,13 @@ func (s *Service) fetchCenterAnswers(paperID string) (*centerAnswersDoc, error) 
 	if strings.TrimSpace(cfg.Token) == "" {
 		return nil, errors.New("请先在「数据中心上报」页完成机房绑定，再获取答案")
 	}
-	resp, err := s.centerRequest(http.MethodGet, "/api/papers/"+url.PathEscape(paperID)+"/answers", 30*time.Second)
+	query := url.Values{"version": {version}, "updated_at": {updatedAt}}
+	resp, err := s.centerRequest(http.MethodGet, "/api/papers/"+url.PathEscape(paperID)+"/answers?"+query.Encode(), 30*time.Second)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxPaperImportSize))
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, errors.New("数据中心找不到该试卷，可能已被删除")
 	}
@@ -127,7 +132,10 @@ func (s *Service) FetchCenterAnswers(examID, actor string) (int, error) {
 	if ok, err := s.centerAnswersAllowedLocked(examID); !ok {
 		return 0, err
 	}
-	doc, err := s.fetchCenterAnswers(exam.CenterPaperID)
+	if exam.CenterPaperVersion == "" || exam.CenterUpdatedAt == "" {
+		return 0, errors.New("场次缺少原卷版本，请联系考务组核对，禁止套用新版答案")
+	}
+	doc, err := s.fetchCenterAnswers(exam.CenterPaperID, exam.CenterPaperVersion, exam.CenterUpdatedAt)
 	if err != nil {
 		return 0, err
 	}
@@ -135,12 +143,10 @@ func (s *Service) FetchCenterAnswers(examID, actor string) (int, error) {
 		return 0, errors.New("数据中心返回的试卷编号不匹配")
 	}
 	if doc.UpdatedAt == "" || doc.UpdatedAt != exam.CenterUpdatedAt {
-		return 0, errors.New("数据中心试卷已更新，请先同步试卷再获取答案")
+		return 0, errors.New("场次原卷与答案更新时间不一致，请联系考务组核对")
 	}
-	if doc.Version != "" || exam.CenterPaperVersion != "" {
-		if doc.Version != exam.CenterPaperVersion {
-			return 0, errors.New("数据中心试卷版本与本地不一致，请先同步试卷再获取答案")
-		}
+	if doc.Version != exam.CenterPaperVersion {
+		return 0, errors.New("数据中心返回的答案版本与场次原卷不一致，已停止判分")
 	}
 	byID := map[string]centerAnswerItem{}
 	for _, it := range doc.Questions {
@@ -173,7 +179,7 @@ func (s *Service) FetchCenterAnswers(examID, actor string) (int, error) {
 			return 0, fmt.Errorf("数据中心未返回题目 %s 的答案", q.ID)
 		}
 		if it.Scoring != q.Scoring {
-			return 0, fmt.Errorf("题目 %s 的计分方式与数据中心不一致，请先同步试卷", q.ID)
+			return 0, fmt.Errorf("题目 %s 的计分方式与数据中心不一致，请核对场次原卷", q.ID)
 		}
 		if it.Type != q.Type {
 			return 0, fmt.Errorf("题目 %s 类型与数据中心不一致", q.ID)
@@ -189,9 +195,11 @@ func (s *Service) FetchCenterAnswers(examID, actor string) (int, error) {
 			if len(it.Blanks) != len(q.Blanks) {
 				return 0, fmt.Errorf("题目 %s 的填空数量与数据中心不一致", q.ID)
 			}
+			q.RunInput = it.RunInput
 			q.Blanks = append([]model.BlankSpec(nil), it.Blanks...)
 		case "program":
 			q.Reference = it.Reference
+			q.TestCases = it.TestCases
 		}
 	}
 	if err := SanitizeAndValidatePaper(paper); err != nil {
@@ -209,7 +217,7 @@ func (s *Service) FetchCenterAnswers(examID, actor string) (int, error) {
 	if _, err := tx.Exec(`UPDATE exams SET paper_json=?, answers_ready=1, updated_at=? WHERE id=?`, string(paperJSON), nowStr(), examID); err != nil {
 		return 0, err
 	}
-	n, err := regradeExam(tx, examID, paper, gradingOptions{answersReady: true, keepPrograms: !cur.AnswersReady})
+	n, err := regradeExam(tx, examID, paper, gradingOptions{answersReady: true})
 	if err != nil {
 		return 0, err
 	}

@@ -33,7 +33,7 @@ var (
 	procRegisterClassExW       = user32.NewProc("RegisterClassExW")
 	procCreateWindowExW        = user32.NewProc("CreateWindowExW")
 	procDefWindowProcW         = user32.NewProc("DefWindowProcW")
-	procGetMessageW            = kernel32.NewProc("GetMessageW")
+	procGetMessageW            = user32.NewProc("GetMessageW")
 	procTranslateMessage       = user32.NewProc("TranslateMessage")
 	procDispatchMessageW       = user32.NewProc("DispatchMessageW")
 	procPostQuitMessage        = user32.NewProc("PostQuitMessage")
@@ -374,22 +374,32 @@ func runTray(adminURL, dataDir string) error {
 		procDestroyWindow.Call(hwnd)
 	}()
 
+	return runTrayMessageLoop()
+}
+
+func runTrayMessageLoop() error {
+	// LazyProc.Call 在找不到入口时会 panic，先显式解析以便返回托盘错误。
+	if err := procGetMessageW.Find(); err != nil {
+		return fmt.Errorf("加载 GetMessageW 失败: %w", err)
+	}
 	var msg msgW
 	for {
-		r, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
-		if int32(r) <= 0 {
-			break
+		r, _, err := procGetMessageW.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
+		switch int32(r) {
+		case -1:
+			return fmt.Errorf("读取托盘消息失败: %w", err)
+		case 0: // WM_QUIT
+			return nil
 		}
 		procTranslateMessage.Call(uintptr(unsafe.Pointer(&msg)))
 		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
 	}
-	return nil
 }
 
 func waitForExit(adminURL, dataDir string) {
 	if err := runTray(adminURL, dataDir); err != nil {
-		log.Printf("托盘启动失败: %v", err)
-		showError("托盘图标启动失败: " + err.Error() + "\n程序仍在后台运行，可在任务管理器中结束。")
+		log.Printf("托盘错误: %v", err)
+		showError("托盘错误: " + err.Error() + "\n程序仍在后台运行，可在任务管理器中结束。")
 		select {}
 	}
 }

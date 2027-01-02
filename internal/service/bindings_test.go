@@ -92,3 +92,45 @@ func TestRoomBindingFlow(t *testing.T) {
 		t.Fatalf("report config after approval = %+v", cfg)
 	}
 }
+
+func TestRoomBindingAutoApproved(t *testing.T) {
+	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/rooms/bind":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0, "message": "ok",
+				"data": map[string]any{"claim_id": "claim-2", "poll_token": "poll-2", "status": "approved"},
+			})
+		case "/api/rooms/bind/status":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0, "message": "ok",
+				"data": map[string]any{"status": "approved", "school": "测试学校", "room_name": "2号机房", "room_id": "room-2", "token": "room-token-2"},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer center.Close()
+
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.Migrate(db, tzpython.MigrationsFS); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(db, dir, "test", nil)
+	if err := svc.SaveReportConfig(ReportConfig{URL: center.URL + "/api/report"}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	st, err := svc.StartRoomBinding("测试学校", "2号机房", "room-2", "", "admin")
+	if err != nil || st.Status != "approved" {
+		t.Fatalf("auto-approved binding = %+v err=%v", st, err)
+	}
+	cfg := svc.GetReportConfig()
+	if cfg.Token != "room-token-2" || cfg.RoomID != "room-2" || cfg.School != "测试学校" || cfg.RoomName != "2号机房" {
+		t.Fatalf("report config after auto approval = %+v", cfg)
+	}
+}

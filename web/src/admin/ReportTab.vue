@@ -75,7 +75,7 @@
           <n-input v-model:value="pickRemark" maxlength="100" placeholder="选填，如：张老师（便于数据中心管理员确认）" />
         </div>
       </div>
-      <div class="form-hint">提交后需数据中心管理员在「学校与机房」中确认，确认后本机自动完成绑定。</div>
+      <div class="form-hint">机房未被其他教师机绑定时，提交即自动完成绑定；若该机房已绑定其他教师机（冲突），需数据中心管理员在「学校与机房」中裁决，通过后本机自动完成绑定。</div>
       <template #footer>
         <div style="display: flex; justify-content: flex-end; gap: 10px">
           <n-button :disabled="bindSubmitting" @click="showBind = false">取消</n-button>
@@ -138,7 +138,7 @@ const bindHint = computed(() => {
   if (!st) return ''
   if (st.message) return st.message
   if (st.status === 'pending') {
-    return '已向数据中心提交绑定申请，请数据中心管理员在「学校与机房」中确认，本页会自动刷新状态。'
+    return '该机房已绑定其他教师机或存在冲突，已提交绑定申请，请数据中心管理员在「学校与机房」中裁决，本页会自动刷新状态。'
   }
   if (st.status === 'unbound') {
     return '绑定机房后才能上报成绩和获取中心试卷答案，整个过程不需要填写任何码。'
@@ -270,7 +270,8 @@ async function submitBind() {
     bindNotice.value = ''
     showBind.value = false
     reportMsg.value = ''
-    fb.ok('已提交绑定申请，等待数据中心管理员确认')
+    if (st?.status === 'approved') fb.ok('机房绑定成功')
+    else if (st?.status === 'pending') fb.ok('该机房已绑定其他教师机，已提交申请等待数据中心管理员裁决')
   } catch (e: any) {
     fb.error(e.message || '提交绑定申请失败')
   } finally {

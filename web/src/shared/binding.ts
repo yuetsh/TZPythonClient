@@ -53,7 +53,7 @@ export function bindingBadge(status?: string): { cls: string; text: string } {
     case 'approved':
       return { cls: 'ok', text: '已绑定' }
     case 'pending':
-      return { cls: 'warn', text: '等待管理员确认' }
+      return { cls: 'warn', text: '待管理员裁决' }
     case 'rejected':
       return { cls: 'err', text: '申请被拒绝' }
     case 'revoked':

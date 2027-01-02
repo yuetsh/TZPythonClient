@@ -145,6 +145,12 @@ func (s *Service) StartRoomBinding(school, roomName, roomID, remark, actor strin
 		return RoomBindingState{}, err
 	}
 	s.Audit(actor, "room_bind_start", school+"/"+roomName)
+	if ticket.Status == "approved" {
+		// 数据中心已自动通过（机房无冲突）：立即查询状态取得机房令牌
+		if st, err := s.RoomBindingStatus(actor); err == nil {
+			return st, nil
+		}
+	}
 	return RoomBindingState{
 		Status: "pending", School: school, RoomName: roomName, RoomID: roomID, ClaimedAt: rec.CreatedAt,
 	}, nil

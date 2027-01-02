@@ -430,8 +430,8 @@ PRAGMA busy_timeout=5000;
   - 导入后自动恢复数据库中待运行的任务
   - 导入后重新入队 `pending_run` 题目；处理图片替换并在成功后清理旧图；失败回滚
 - **清空全部数据** `POST /api/admin/clear-data`（`confirm=DELETE_ALL`）：
-  - 删除班级、机房、学生、试卷、场次及名单、提交/得分/运行、上传图片（记录 + 磁盘文件）、上报日志、学生会话与登录失败记录；重置 `school`/`room_id`；重置 `submissions`/`report_logs` 自增
-  - 保留管理员账号、管理员会话、`report_config`、`python_path`、审计日志
+  - 删除班级、机房、学生、试卷、场次及名单、提交/得分/运行、上传图片（记录 + 磁盘文件）、上报日志、审计日志、全部会话（学生与管理员）与登录失败记录、管理员账号（含密码）、全部设置（`school`/`room_id`/`report_config`/`report_binding`/`python_path`），并删除数据目录下的数据库备份文件与 `initial_admin_password.txt`
+  - 清除管理员登录 Cookie；清空后 `needs_setup=true`，恢复到首次使用前的全新状态，需重新在教师机本机初始化管理员账号
 - **清空学生名单** `POST /api/admin/clear-students`（`confirm=CLEAR_STUDENTS`）：
   - 删除学生、班级、除本机当前机房外的其他机房、全部场次考生名单、学生会话与学生登录失败记录
   - 保留本机机房（顶部学校/机房设置不丢）、试卷、场次、提交成绩、上传图片、上报日志、管理员与本机/上报配置

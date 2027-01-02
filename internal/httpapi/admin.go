@@ -166,6 +166,7 @@ func (s *Server) adminClearData(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, 50000, "删除失败："+err.Error())
 		return
 	}
+	clearCookie(w, adminCookie, "/api/admin")
 	s.svc.Audit(subjectOf(r), "clear_all_data", "DELETE_ALL")
 	ok(w, res)
 }

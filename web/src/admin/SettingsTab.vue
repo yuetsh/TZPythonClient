@@ -124,14 +124,14 @@
     <div class="panel" style="border-color: #fecaca">
       <h3 style="color: var(--err)">危险操作</h3>
       <n-alert type="error" :bordered="false" style="margin-bottom: 12px">
-        删除所有数据将清空全部班级、机房、学生、试卷、提交与成绩、上传图片和上报日志，且<strong>无法恢复</strong>。管理员账号、上报配置会保留，建议先备份数据库。
+        删除所有数据将清空本机全部数据：班级、机房、学生、试卷、提交与成绩、上传图片、上报日志、审计日志、数据库备份文件、上报配置与绑定、本机学校/机房设置，以及全部教师/管理员账号和密码，且<strong>无法恢复</strong>。删除后将回到首次使用前的全新状态，需要重新在教师机本机初始化管理员账号。
       </n-alert>
       <n-button type="error" :disabled="busy" @click="openClearAll">删除所有数据</n-button>
     </div>
 
     <n-modal v-model:show="showClear" preset="card" title="删除所有数据" style="max-width: 520px; width: calc(100% - 32px)">
       <n-alert type="error" :bordered="false" style="margin-bottom: 12px">
-        此操作不可恢复！将删除所有班级、机房、学生、试卷、提交与成绩、上传图片、上报日志和学生会话。
+        此操作不可恢复！将删除本机全部数据（包括管理员账号与密码、上报配置、全部设置和数据库备份），并退出当前登录，恢复到首次使用前的全新状态。
       </n-alert>
       <div class="form-hint" style="margin-bottom: 8px">请输入「删除所有数据」以确认：</div>
       <n-input v-model:value="clearConfirm" placeholder="删除所有数据" autocomplete="off" />
@@ -339,12 +339,13 @@ async function doClearAll() {
     const res = await adminApi<any>('POST', '/api/admin/clear-data', { confirm: 'DELETE_ALL' })
     showClear.value = false
     clearConfirm.value = ''
-    await load()
-    emit('machine-changed')
     fb.dialog.success({
       title: '已删除所有数据',
-      content: `班级 ${res.classes}、机房 ${res.rooms}、学生 ${res.students}、试卷 ${res.exams}、提交 ${res.submissions}、上传图片 ${res.uploads}、上报日志 ${res.report_logs} 已清空。`,
+      content: `班级 ${res.classes}、机房 ${res.rooms}、学生 ${res.students}、试卷 ${res.exams}、提交 ${res.submissions}、上传图片 ${res.uploads}、上报日志 ${res.report_logs}、管理员账号 ${res.admins}、数据库备份 ${res.backups} 已清空。即将返回首次初始化页面。`,
       positiveText: '知道了',
+      onPositiveClick: () => {
+        window.location.reload()
+      },
     })
   } catch (e: any) {
     fb.error(e.message || '删除失败')

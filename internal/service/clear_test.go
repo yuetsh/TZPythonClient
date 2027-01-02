@@ -38,6 +38,10 @@ func TestClearAllData(t *testing.T) {
 		`INSERT INTO settings(key,value) VALUES('room_id','r1')`,
 		`INSERT INTO settings(key,value) VALUES('school','测试学校')`,
 		`INSERT INTO settings(key,value) VALUES('report_config','{"enabled":true}')`,
+		`INSERT INTO settings(key,value) VALUES('report_binding','{"status":"approved"}')`,
+		`INSERT INTO settings(key,value) VALUES('python_path','/usr/bin/python3')`,
+		`INSERT INTO audit_logs(actor,action,detail,created_at) VALUES('admin','x','y','` + now + `')`,
+		`INSERT INTO login_attempts(key,fail_count,window_start,locked_until) VALUES('au:admin',1,'` + now + `','')`,
 	}
 	for _, q := range stmts {
 		if _, err := db.Exec(q); err != nil {
@@ -51,35 +55,39 @@ func TestClearAllData(t *testing.T) {
 	if err := os.WriteFile(uploadPath, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	orphanPath := filepath.Join(dir, "uploads", "orphan.png")
+	if err := os.WriteFile(orphanPath, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	backupPath := filepath.Join(dir, "backup-20260101-000000.db")
+	if err := os.WriteFile(backupPath, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	initPwPath := filepath.Join(dir, "initial_admin_password.txt")
+	if err := os.WriteFile(initPwPath, []byte("pw"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	res, err := svc.ClearAllData()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Classes != 1 || res.Rooms != 1 || res.Students != 1 || res.Exams != 1 || res.Submissions != 1 || res.Scores != 1 || res.Runs != 1 || res.Uploads != 1 || res.ReportLogs != 1 || res.StudentSess != 1 {
+	if res.Classes != 1 || res.Rooms != 1 || res.Students != 1 || res.Exams != 1 || res.Submissions != 1 || res.Scores != 1 || res.Runs != 1 || res.Uploads != 1 || res.ReportLogs != 1 || res.StudentSess != 1 || res.AdminSess != 1 || res.Admins != 1 || res.AuditLogs != 1 || res.LoginRecords != 1 || res.Backups != 1 {
 		t.Fatalf("unexpected clear result: %+v", res)
 	}
-	for _, tbl := range []string{"classes", "rooms", "students", "exams", "submissions", "submission_scores", "program_runs", "uploads", "report_logs"} {
+	for _, tbl := range []string{"classes", "rooms", "students", "exams", "submissions", "submission_scores", "program_runs", "uploads", "report_logs", "admins", "sessions", "login_attempts", "audit_logs", "settings"} {
 		var n int
 		if err := db.QueryRow(`SELECT COUNT(*) FROM ` + tbl).Scan(&n); err != nil || n != 0 {
 			t.Fatalf("%s not cleared: n=%d err=%v", tbl, n, err)
 		}
 	}
-	var admins, adminSess int
-	_ = db.QueryRow(`SELECT COUNT(*) FROM admins`).Scan(&admins)
-	_ = db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE kind='admin'`).Scan(&adminSess)
-	if admins != 1 || adminSess != 1 {
-		t.Fatalf("admin data should be kept: admins=%d adminSessions=%d", admins, adminSess)
+	if needs, err := svc.NeedsSetup(); err != nil || !needs {
+		t.Fatalf("should need setup after clear: needs=%v err=%v", needs, err)
 	}
-	var roomSetting, schoolSetting, reportSetting int
-	_ = db.QueryRow(`SELECT COUNT(*) FROM settings WHERE key='room_id'`).Scan(&roomSetting)
-	_ = db.QueryRow(`SELECT COUNT(*) FROM settings WHERE key='school'`).Scan(&schoolSetting)
-	_ = db.QueryRow(`SELECT COUNT(*) FROM settings WHERE key='report_config'`).Scan(&reportSetting)
-	if roomSetting != 0 || schoolSetting != 0 || reportSetting != 1 {
-		t.Fatalf("settings unexpected: room=%d school=%d report=%d", roomSetting, schoolSetting, reportSetting)
-	}
-	if _, err := os.Stat(uploadPath); !os.IsNotExist(err) {
-		t.Fatalf("upload file not removed: %v", err)
+	for _, p := range []string{uploadPath, orphanPath, backupPath, initPwPath} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("%s not removed: %v", p, err)
+		}
 	}
 }
 

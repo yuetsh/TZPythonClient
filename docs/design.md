@@ -12,7 +12,7 @@
 ### 1.1 场景
 
 - 每个机房一台教师机（固定内网 IP），运行本程序；学生机不装客户端、不连外网，浏览器访问 `http://教师机IP:端口`
-- 学生输入准考证号与登录码登录（登录码由系统生成并随名单发放，管理台可查看/重置，不提供注册），在线答题并提交
+- 学生点选班级与姓名，再输入准考证号登录，在线答题并提交
 - 每场考试时长一般在一小时以内，机房内几十名考生
 - 试卷、名单由数据中心（`tzpythoncenter`，独立仓库）统一维护；教师机负责拉取名单/试卷、组织场次、本地判分、把成绩上报数据中心
 - 外部使用流程：数据中心上传试卷（开启「允许拉取」）与名单 → 教师机首次设置本机学校/机房 → 拉取名单并确认本机房考生 → 拉取试卷、安排场次 → 学生答题 → 场次结束 →（中心来源试卷）考后取回答案重算客观题 → 手动上报成绩 → 数据中心查询/导出/统计
@@ -79,9 +79,10 @@
 ### 2.1 部署形态
 
 - 教师机只需要 `tzpython.exe` 一个文件
-- 启动时编译内嵌的 CPython 模块，不调用本机解释器。
+- 启动时后台预热内嵌 CPython 模块，管理台和学生页可立即访问。正式判题在初始化完成后领取任务。试运行等待初始化完成，再校验场次和交卷状态。
 - 数据目录（默认 Windows `%LOCALAPPDATA%\tzpython\`，可用 `--data-dir` 指定）：
   - `app.db`（SQLite）
+  - `wasm-cache/`（wazero 编译缓存，读写失败时回退到内存编译）
   - `logs\app.log`
   - `uploads\`（题干图片与上传记录）
   - `config.json`（可选，覆盖默认配置）
@@ -192,8 +193,8 @@ PRAGMA busy_timeout=5000;
 
 - `classes(id, school, name, sort_order, ...)`：班级按学校唯一
 - `rooms(id, school, name, note, ...)`：机房按学校唯一
-- `students(exam_no PK, school, name, class_id, room_id, login_code, password_hash, status, updated_at, deleted_at)`：
-  - 学生登录使用准考证号 + `login_code`（8 位十六进制，导入/新增时生成，`password_hash` 自 0002 起清空）
+- `students(exam_no PK, school, name, class_id, room_id, password_hash, status, updated_at, deleted_at)`：
+  - 学生登录使用姓名和准考证号。历史密码字段不参与登录校验。
   - 软删除：`deleted_at` 非空表示已删除，不物理删除，保留场次名单与历史提交
   - `status`：`active` / `disabled`
 - `exams(id, title, duration_min, paper_json, status, start_at, end_at, room_id, updated_at, source, center_paper_id, answers_ready, center_updated_at, center_paper_version)`：
@@ -234,10 +235,11 @@ PRAGMA busy_timeout=5000;
 - 0009 `exams.center_updated_at`
 - 0010 `submissions.score_version`、`synced_version`
 - 0011 `exams.center_paper_version`
-- 0012 `students.login_code`（并为已有学生生成登录码）
+- 0012 `students.login_code`（已停用）
 - 0013 待判队列部分索引
-- 0014 `students.login_code_center` 标记统一码。启动时和每分钟同步。
+- 0014 `students.login_code_center`（已停用）
 - 0015 `submissions.draft_seq` 保存每份草稿最新序号。
+- 0016 删除 `students.login_code`、`students.login_code_center`
 - 0009 `exams.center_updated_at`
 
 ---
@@ -269,10 +271,10 @@ PRAGMA busy_timeout=5000;
 
 ### 6.3 学生名单
 
-- 字段：准考证号、学校、姓名、班级、机房、登录码、状态；登录使用准考证号 + 登录码
+- 字段：准考证号、学校、姓名、班级、机房和状态
 - 默认列表按准考证号排序；已删除学生可通过 `deleted=1` 查看并恢复
 - 学生所属机房不影响登录；参加哪场考试由场次考生名单决定
-- 不提供公开候选人列表接口；学生需输入准考证号与本人登录码，登录码可在管理台学生名单查看或重置
+- 登录页仅返回进行中场次的班级与姓名，没有进行中场次时取下一开考时间的名单。无场次返回空列表。同班同名合并，准考证号由学生输入。
 - **名单解析与导入规则**（`ParseRosterFile`，数据中心名单导入共用）：
   - 支持 CSV / JSON / XLSX（第一个工作表；数值单元格按原始文本读取）
   - CSV 支持 UTF-8（带/不带 BOM）或 GBK，可带表头自动映射（`学校/班级/姓名/准考证号/机房` 及英文列名），无表头按旧顺序 `exam_no,name,class_name,room_id,password`（密码忽略）
@@ -346,7 +348,7 @@ PRAGMA busy_timeout=5000;
 
 ### 6.7 学生端
 
-- 登录：准考证号 + 登录码（登录码 trim 后不区分大小写比对）；学生必须启用未删除；失败按考号与 IP 限速；新登录踢掉旧会话
+- 登录：姓名和准考证号去除首尾空白后与本机名单精确比对；学生必须启用未删除；失败按考号与 IP 限速；新登录踢掉旧会话
 - 场次选择优先级：进行中 > 最近下一场未开始 > 最近已结束 > 无考试
   - scheduled：显示未开始/ready，不返回题目
   - running：返回清洗后的题目正文（不含答案/accept/reference）、`remaining_seconds`、本人草稿、`paper_version`
@@ -446,7 +448,7 @@ PRAGMA busy_timeout=5000;
 - 首次初始化/找回管理员密码仅限本机请求（回环或本机网卡 IP）
 - 密码 bcrypt 哈希；管理员/教师用户名与密码校验不区分大小写；登录失败限速 5 次/5 分钟锁定 5 分钟
 - Cookie 会话 + CSRF Token（管理端非 GET）；同一账号唯一会话，重登踢旧会话
-- 学生登录校验准考证号 + 登录码，绑定名单；不提供公开候选人列表；管理端接口需要管理员会话
+- 学生登录校验姓名与准考证号。登录页不下发准考证号。管理端接口需要管理员会话。
 - 题干 HTML 白名单清洗；图片仅本机 `/files/...`；上传文件按表记录读取
 - 代码执行的权限边界由 WASI 提供。正则检查只用于提前拒绝题目不允许的调用。
 - 上报中心按机房令牌鉴权并校验 HMAC 签名；中心答案接口需要有效 Bearer 机房令牌，令牌由机房绑定确认后下发

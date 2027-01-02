@@ -20,17 +20,39 @@
           <p class="sub">学生登录</p>
         </div>
         <form @submit.prevent="doLogin">
-          <label class="form-label">准考证号</label>
-          <n-input v-model:value="login.exam_no" autocomplete="off" placeholder="请输入准考证号" :disabled="loggingIn" @keyup.enter="doLogin" />
-          <label class="form-label" style="margin-top: 14px">登录码</label>
-          <n-input v-model:value="login.login_code" autocomplete="off" placeholder="请输入登录码（见考场发放的登录凭条）" :disabled="loggingIn" @keyup.enter="doLogin" />
+          <div class="form-label class-label">
+            <span>班级</span>
+            <n-button text type="primary" attr-type="button" :disabled="loadingStudents || loggingIn" @click="loadStudents">刷新名单</n-button>
+          </div>
+          <div v-if="loadingStudents" class="name-hint">正在加载学生名单…</div>
+          <div v-else-if="!students.length && !loginError" class="name-hint">暂无可登录的场次名单，请联系监考老师。</div>
+          <template v-else-if="students.length">
+            <div class="name-grid class-grid" role="group" aria-label="班级">
+              <button
+                v-for="cls in loginClasses" :key="cls" type="button" class="name-chip"
+                :class="{ active: login.selectedClass === cls }" :aria-pressed="login.selectedClass === cls"
+                :disabled="loggingIn" @click="selectLoginClass(cls)"
+              >{{ cls }}</button>
+            </div>
+            <span class="form-label">姓名</span>
+            <div v-if="!login.selectedClass" class="name-hint">请先选择班级</div>
+            <div v-else class="name-grid" role="group" aria-label="姓名">
+              <button
+                v-for="name in loginNames" :key="name" type="button" class="name-chip"
+                :class="{ active: login.name === name }" :aria-pressed="login.name === name"
+                :disabled="loggingIn" @click="selectLoginName(name)"
+              >{{ name }}</button>
+            </div>
+            <label class="form-label" for="exam-no">准考证号</label>
+            <n-input v-model:value="login.exam_no" :input-props="{ id: 'exam-no' }" autocomplete="off" placeholder="请输入准考证号" :disabled="!login.name || loggingIn" @keyup.enter="doLogin" />
+          </template>
           <n-alert v-if="loginError" type="error" :bordered="false" style="margin-top: 12px">{{ loginError }}</n-alert>
-          <n-button type="primary" block attr-type="submit" style="margin-top: 18px" :disabled="loggingIn" :loading="loggingIn">
+          <n-button v-if="students.length" type="primary" block attr-type="submit" style="margin-top: 18px" :disabled="loggingIn" :loading="loggingIn">
             {{ loggingIn ? '登录中…' : '登 录' }}
           </n-button>
         </form>
       </div>
-      <p class="foot">请使用 Chrome 浏览器访问｜准考证号或登录码有误请联系监考老师</p>
+      <p class="foot">请使用 Chrome 浏览器访问｜如名单中没有你的姓名，请联系监考老师</p>
     </div>
 
     <!-- 已登录 -->
@@ -262,8 +284,45 @@ const loading = ref(false)
 const exam = ref<any>(null)
 const answers = reactive<Record<string, any>>({})
 const loggingIn = ref(false)
-const login = reactive({ exam_no: '', login_code: '' })
+const login = reactive({ selectedClass: '', name: '', exam_no: '' })
 const loginError = ref('')
+const students = ref<{ class_name: string; name: string }[]>([])
+const loadingStudents = ref(false)
+const loginClasses = computed(() =>
+  Array.from(new Set(students.value.map(s => s.class_name))).sort((a, b) => a.localeCompare(b, 'zh', { numeric: true })),
+)
+const loginNames = computed(() => students.value.filter(s => s.class_name === login.selectedClass).map(s => s.name))
+
+function selectLoginName(name: string) {
+  if (login.name === name) return
+  login.name = name
+  login.exam_no = ''
+  loginError.value = ''
+}
+
+function selectLoginClass(cls: string) {
+  if (login.selectedClass === cls) return
+  login.selectedClass = cls
+  selectLoginName('')
+}
+
+async function loadStudents() {
+  loadingStudents.value = true
+  students.value = []
+  login.selectedClass = ''
+  login.name = ''
+  login.exam_no = ''
+  loginError.value = ''
+  try {
+    const options = await api<typeof students.value>('GET', '/api/student/students')
+    students.value = options.map(s => ({ ...s, class_name: s.class_name || '未分班' }))
+    if (loginClasses.value.length === 1) selectLoginClass(loginClasses.value[0])
+  } catch (e: any) {
+    loginError.value = e.message || '获取名单失败，请刷新名单重试'
+  } finally {
+    loadingStudents.value = false
+  }
+}
 const kicked = ref(false)
 const kickedMsg = ref('')
 const remaining = ref(0)
@@ -673,9 +732,7 @@ function backToLogin() {
   clearAllScrollStates()
   restoredScrollKey = ''
   exam.value = null
-  loginError.value = ''
-  login.exam_no = ''
-  login.login_code = ''
+  void loadStudents()
   for (const k of Object.keys(answers)) delete answers[k]
   for (const k of Object.keys(runResults)) delete runResults[k]
   for (const k of Object.keys(runInputs)) delete runInputs[k]
@@ -685,17 +742,19 @@ async function doLogin() {
   if (loggingIn.value) return
   loginError.value = ''
   const examNo = (login.exam_no || '').trim()
-  const loginCode = (login.login_code || '').trim()
-  if (!examNo || !loginCode) {
-    loginError.value = '请输入准考证号和登录码'
+  if (!login.selectedClass) {
+    loginError.value = '请先选择班级'
+    return
+  }
+  if (!login.name || !examNo) {
+    loginError.value = '请选择姓名并输入准考证号'
     return
   }
   loggingIn.value = true
   try {
-    await api('POST', '/api/student/login', { exam_no: examNo, login_code: loginCode })
+    await api('POST', '/api/student/login', { name: login.name, exam_no: examNo })
     kicked.value = false
     login.exam_no = ''
-    login.login_code = ''
     clearAllScrollStates()
     restoredScrollKey = ''
     await loadExam()
@@ -713,14 +772,7 @@ async function logout() {
   } catch (e) {
     /* ignore */
   }
-  clearAllScrollStates()
-  restoredScrollKey = ''
-  exam.value = null
-  login.exam_no = ''
-  login.login_code = ''
-  for (const k of Object.keys(answers)) delete answers[k]
-  for (const k of Object.keys(runResults)) delete runResults[k]
-  for (const k of Object.keys(runInputs)) delete runInputs[k]
+  backToLogin()
 }
 
 function isAnswered(q: any) {
@@ -1004,14 +1056,10 @@ onMounted(async () => {
   pollTimer = setInterval(poll, 5000)
   try {
     await loadExam()
-  } catch (e: any) {
-    if (e instanceof ApiError && (e.code === 40100 || e.code === 40101)) {
-      exam.value = null
-    } else {
-      exam.value = null
-      booted.value = true
-    }
+  } catch {
+    exam.value = null
   }
+  if (!exam.value) void loadStudents()
   booted.value = true
 })
 
@@ -1056,12 +1104,11 @@ onBeforeUnmount(() => {
 .name-hint { padding: 8px 0; color: var(--muted); font-size: 13px; }
 .name-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(82px, 1fr)); gap: 6px; padding: 1px; }
 .class-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
-.name-chip { appearance: none; border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 7px 4px; cursor: pointer; text-align: center; color: var(--text); font-size: 14px; line-height: 1.25; font-family: inherit; transition: all .15s; }
+.class-label { display: flex; align-items: center; justify-content: space-between; }
+.name-chip { overflow-wrap: anywhere; appearance: none; border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 7px 4px; cursor: pointer; text-align: center; color: var(--text); font-size: 14px; line-height: 1.25; font-family: inherit; transition: all .15s; }
 .name-chip:hover:not(:disabled):not(.active) { border-color: var(--primary); background: #eff6ff; color: var(--primary-d); }
 .name-chip.active { border-color: var(--primary); background: var(--primary); color: #fff; box-shadow: 0 0 0 2px rgba(37, 99, 235, .15); }
 .name-chip:disabled { opacity: .6; cursor: not-allowed; }
-.name-chip .name-main { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.name-chip .name-sub { display: block; font-size: 11px; opacity: .75; margin-top: 1px; }
 .foot { margin-top: 18px; color: var(--muted); font-size: 13px; text-align: center; }
 
 .overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, .55); z-index: 100; display: flex; align-items: center; justify-content: center; padding: 20px; }

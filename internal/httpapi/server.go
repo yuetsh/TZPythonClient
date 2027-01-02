@@ -51,6 +51,7 @@ func (s *Server) routes() {
 	r.Use(s.originCheck)
 
 	r.Route("/api/student", func(r chi.Router) {
+		r.Get("/students", s.studentLoginOptions)
 		r.Post("/login", s.studentLogin)
 		r.Post("/logout", s.studentLogout)
 		r.Group(func(r chi.Router) {
@@ -98,7 +99,6 @@ func (s *Server) routes() {
 			r.Post("/students", s.adminSaveStudent)
 			r.Delete("/students/{examNo}", s.adminDeleteStudent)
 			r.Post("/students/{examNo}/restore", s.adminRestoreStudent)
-			r.Post("/students/{examNo}/reset-login-code", s.adminResetStudentLoginCode)
 			r.Get("/students/center", s.adminCenterRosters)
 			r.Post("/students/import-center", s.adminImportCenterRoster)
 			r.Get("/students/center/candidates", s.adminCenterCandidates)

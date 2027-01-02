@@ -8,7 +8,10 @@ import (
 	_ "embed"
 	"errors"
 	"io"
+	"log"
+	"os"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -95,6 +98,11 @@ var (
 )
 
 func ResolvePython() (string, error) {
+	return ResolvePythonWithCache("")
+}
+
+// ResolvePythonWithCache 在服务预热时指定编译缓存目录；运行时复用同一进程内的模块。
+func ResolvePythonWithCache(cacheDir string) (string, error) {
 	initOnce.Do(func() {
 		gz, err := gzip.NewReader(bytes.NewReader(pythonGzip))
 		if err != nil {
@@ -107,21 +115,61 @@ func ResolvePython() (string, error) {
 			initErr = err
 			return
 		}
-		ctx := context.Background()
-		// 每个实例限制 128 MiB，插入上下文取消检查以打断死循环。
-		engine = wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithDebugInfoEnabled(false).WithMemoryLimitPages(2048).WithCloseOnContextDone(true))
-		builder := engine.NewHostModuleBuilder(wasi_snapshot_preview1.ModuleName)
-		wasi_snapshot_preview1.NewFunctionExporter().ExportFunctions(builder)
-		builder.NewFunctionBuilder().WithFunc(pollClock).Export("poll_oneoff")
-		if _, initErr = builder.Instantiate(ctx); initErr != nil {
-			return
+		engine, pythonModule, initErr = compilePython(wasm, cacheDir)
+		if initErr != nil && cacheDir != "" {
+			// 缓存损坏、不可读或空间不足时，仍用相同的沙箱配置在内存中编译。
+			log.Printf("使用判题缓存失败，改为内存编译: %v", initErr)
+			engine, pythonModule, initErr = compilePython(wasm, "")
 		}
-		pythonModule, initErr = engine.CompileModule(ctx, wasm)
 	})
 	if initErr != nil {
 		return "", initErr
 	}
 	return runtimeName, nil
+}
+
+func compilePython(wasm []byte, cacheDir string) (wazero.Runtime, wazero.CompiledModule, error) {
+	ctx := context.Background()
+	// 每个实例限制 128 MiB，插入上下文取消检查以打断死循环。
+	cfg := wazero.NewRuntimeConfig().WithDebugInfoEnabled(false).WithMemoryLimitPages(2048).WithCloseOnContextDone(true)
+	var cache wazero.CompilationCache
+	if cacheDir != "" {
+		// 缓存包含本机机器码，不接受软链接或其他用户可写的缓存目录。
+		if err := os.MkdirAll(cacheDir, 0700); err != nil {
+			return nil, nil, err
+		}
+		fi, err := os.Lstat(cacheDir)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !fi.IsDir() || (runtime.GOOS != "windows" && fi.Mode().Perm()&0022 != 0) {
+			return nil, nil, errors.New("判题缓存目录不安全")
+		}
+		if err := checkCacheDirOwner(fi); err != nil {
+			return nil, nil, err
+		}
+		cache, err = wazero.NewCompilationCacheWithDir(cacheDir)
+		if err != nil {
+			return nil, nil, err
+		}
+		cfg = cfg.WithCompilationCache(cache)
+	}
+	rt := wazero.NewRuntimeWithConfig(ctx, cfg)
+	builder := rt.NewHostModuleBuilder(wasi_snapshot_preview1.ModuleName)
+	wasi_snapshot_preview1.NewFunctionExporter().ExportFunctions(builder)
+	builder.NewFunctionBuilder().WithFunc(pollClock).Export("poll_oneoff")
+	_, err := builder.Instantiate(ctx)
+	if err == nil {
+		var mod wazero.CompiledModule
+		if mod, err = rt.CompileModule(ctx, wasm); err == nil {
+			return rt, mod, nil
+		}
+	}
+	_ = rt.Close(ctx)
+	if cache != nil {
+		_ = cache.Close(ctx)
+	}
+	return nil, nil, err
 }
 
 // 从解释器就绪开始计时，冷启动不占学生答题的执行时限。

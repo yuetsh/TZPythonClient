@@ -125,7 +125,12 @@ func decodeJSONCell(raw json.RawMessage) (any, error) {
 }
 
 func dumpTransferTable(tx *sql.Tx, table string) (transferTable, error) {
-	rows, err := tx.Query(`SELECT * FROM ` + table)
+	query := `SELECT * FROM ` + table
+	if table == "students" {
+		// 只迁移名单信息，历史凭据不随包导出。password_hash 在表中为必填列。
+		query = `SELECT exam_no, name, class_id, room_id, '' AS password_hash, status, updated_at, school, deleted_at FROM students`
+	}
+	rows, err := tx.Query(query)
 	if err != nil {
 		return transferTable{}, err
 	}
@@ -517,10 +522,6 @@ func (s *Service) ImportAllData(zipData []byte, actor string) (TransferImportRes
 		}
 	}
 
-	// 旧版迁移包在数据库迁移完成后才插入学生，需另行补齐登录码。
-	if _, err := tx.Exec(`UPDATE students SET login_code=lower(hex(randomblob(4))) WHERE trim(login_code)=''`); err != nil {
-		return TransferImportResult{}, err
-	}
 	if _, err := tx.Exec(`UPDATE submissions SET synced_version=score_version WHERE synced=1 AND synced_version=0`); err != nil {
 		return TransferImportResult{}, err
 	}

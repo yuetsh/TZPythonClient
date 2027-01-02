@@ -30,7 +30,10 @@
         <label>Python 沙箱</label>
         <div class="ctl">
           <div class="form-hint">
-            当前可用：<span v-if="info && info.python_ok" class="badge ok">正常</span><span v-else class="badge err">不可用 {{ info?.python_error }}</span>
+            <span v-if="!info" class="muted">正在查询…</span>
+            <span v-else-if="info.python_initializing" class="badge warn">初始化中</span>
+            <span v-else-if="info.python_ok" class="badge ok">正常</span>
+            <span v-else class="badge err">不可用 {{ info.python_error }}</span>
             <span class="mono">{{ info?.python_path }}</span>
           </div>
         </div>
@@ -179,7 +182,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, h, reactive, ref, onMounted } from 'vue'
+import { computed, h, reactive, ref, onMounted, watch } from 'vue'
 import { NInput, NInputNumber } from 'naive-ui'
 import { adminApi } from '../shared/api'
 import { useFeedback } from '../shared/feedback'
@@ -223,6 +226,19 @@ const importFile = ref<File | null>(null)
 const importConfirm = ref('')
 const transferBusy = computed(() => exportBusy.value || importBusy.value)
 const info = ref<any>(null)
+// 预热期间只刷新运行状态，避免重新加载表单覆盖尚未保存的设置。
+watch(() => info.value?.python_initializing, (initializing, _, onCleanup) => {
+  if (!initializing) return
+  const timer = setInterval(async () => {
+    try {
+      const next = await adminApi<any>('GET', '/api/admin/info')
+      if (info.value?.python_initializing) info.value = next
+    } catch {
+      /* 下次刷新重试 */
+    }
+  }, 2000)
+  onCleanup(() => clearInterval(timer))
+})
 const admins = ref<any[]>([])
 const batchText = ref('')
 const created = ref<any[]>([])
@@ -245,6 +261,7 @@ async function load() {
       adminApi<any[]>('GET', '/api/admin/admins'),
       adminApi<any>('GET', '/api/admin/machine/options'),
     ])
+    info.value = inf
     centerSchools.value = []
     centerRooms.value = []
     try {
@@ -254,7 +271,6 @@ async function load() {
     } catch (e) {
       /* 拉取失败时回退本机数据 */
     }
-    info.value = inf
     admins.value = as
     localSchools.value = Array.isArray(opts.schools) ? opts.schools : []
     form.school = s.school || ''

@@ -112,7 +112,6 @@ func TestExportImportAllData(t *testing.T) {
 		}
 	}
 	checkCount("students", 1)
-	studentLoginCode(t, dst, "S001")
 	checkCount("exams", 1)
 	checkCount("exam_sessions", 1)
 	checkCount("exam_session_students", 1)
@@ -162,6 +161,10 @@ func TestExportImportAllData(t *testing.T) {
 		t.Fatalf("student sessions should be cleared: %d", stuSess)
 	}
 
+	if _, _, err := dst.StudentLogin("S001", "张三", "ip"); err != nil {
+		t.Fatalf("cannot log in after transfer: %v", err)
+	}
+
 	// 待运行的程序题重新入队，便于换机后继续运行判分
 	jobs, err := dst.pendingRuns(-1)
 	if err != nil || len(jobs) != 1 || len(dst.runWake) != gradingWorkerCount {
@@ -194,6 +197,11 @@ func TestExportImportAllData(t *testing.T) {
 	}
 	if pkgObj.Format != transferFormat || pkgObj.Tables["students"].Rows == nil {
 		t.Fatalf("roundtrip package invalid: %+v", pkgObj)
+	}
+	for _, col := range pkgObj.Tables["students"].Columns {
+		if col == "login_code" || col == "login_code_center" {
+			t.Errorf("obsolete student credential in transfer: %s", col)
+		}
 	}
 }
 

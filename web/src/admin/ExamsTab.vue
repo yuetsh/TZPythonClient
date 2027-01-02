@@ -318,8 +318,7 @@
         <article v-for="st in printing.students" :key="st.exam_no">
           <strong>{{ printing.session.exam_title }} · {{ printing.session.name }}</strong>
           <div>{{ st.school }} {{ printing.session.room_name || st.room_name }} {{ st.class_name }}</div>
-          <div>{{ st.name }}　准考证号 <b>{{ st.exam_no }}</b></div>
-          <div>登录码 <b class="code">{{ st.login_code }}</b></div>
+          <div>姓名 <b>{{ st.name }}</b>　准考证号 <b class="code">{{ st.exam_no }}</b></div>
           <small>请本人保管，切勿转发或分享。</small>
         </article>
       </div>
@@ -553,7 +552,7 @@ async function printSlips(session: any) {
       adminApi<any[]>('GET', '/api/admin/students'),
     ])
     const members = new Set(full.student_exam_nos)
-    const active = roster.filter(st => members.has(st.exam_no) && st.status === 'active' && st.login_code)
+    const active = roster.filter(st => members.has(st.exam_no) && st.status === 'active')
     if (!active.length) return fb.error('本场没有可打印登录凭条的考生')
     printing.value = { session: full, students: active }
     await nextTick()

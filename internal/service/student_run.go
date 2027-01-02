@@ -57,7 +57,10 @@ func (s *Service) RunStudentCode(examNo, sessionID, questionID, code string, bla
 			return nil, errors.New("试运行人数较多，请稍后再试")
 		}
 	}
-	// 排队期间可能已交卷或到达截止时间，获得名额后再校验。
+	if !s.waitForPython() {
+		return nil, errors.New("服务正在关闭")
+	}
+	// 排队或预热期间可能已交卷或到达截止时间，就绪后再校验。
 	s.mu.Lock()
 	sess, exam, err := s.studentWriteSession(examNo, sessionID, false)
 	if err != nil {

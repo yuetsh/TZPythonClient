@@ -46,7 +46,7 @@ func TestStudentSoftDeleteAndRestore(t *testing.T) {
 	}
 
 	// 已删除学生不能登录
-	if _, _, err := svc.StudentLogin("S001", studentLoginCode(t, svc, "S001"), "10.0.0.2"); err == nil {
+	if _, _, err := svc.StudentLogin("S001", "张三", "10.0.0.2"); err == nil {
 		t.Fatal("deleted student should not login")
 	}
 
@@ -92,7 +92,7 @@ func TestStudentSoftDeleteAndRestore(t *testing.T) {
 	if err := svc.RestoreStudent("S999"); err == nil {
 		t.Fatal("restore unknown student should fail")
 	}
-	if _, _, err := svc.StudentLogin("S001", studentLoginCode(t, svc, "S001"), "10.0.0.3"); err != nil {
+	if _, _, err := svc.StudentLogin("S001", "张三", "10.0.0.3"); err != nil {
 		t.Fatalf("restored student should login: %v", err)
 	}
 	list, _ = svc.ListStudents("", "", "", "")
@@ -113,7 +113,7 @@ func TestStudentSoftDeleteAndRestore(t *testing.T) {
 	if imported, errs, err := svc.ImportStudents([]ImportRow{{ExamNo: "S001", Name: "张三", ClassName: "一班", RoomID: "303"}}, false); err != nil || imported != 1 || len(errs) != 0 {
 		t.Fatalf("reimport: imported=%d errs=%v err=%v", imported, errs, err)
 	}
-	if _, _, err := svc.StudentLogin("S001", studentLoginCode(t, svc, "S001"), "10.0.0.4"); err != nil {
+	if _, _, err := svc.StudentLogin("S001", "张三", "10.0.0.4"); err != nil {
 		t.Fatalf("reimported student should login: %v", err)
 	}
 }

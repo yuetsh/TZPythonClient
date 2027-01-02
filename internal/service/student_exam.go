@@ -1,7 +1,6 @@
 package service
 
 import (
-	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -49,12 +48,46 @@ type StudentExam struct {
 	PaperVersion     string                     `json:"paper_version,omitempty"`
 }
 
-// StudentLogin 学生登录：校验准考证号与登录码，同账号踢掉旧会话。返回会话 token 与姓名。
-func (s *Service) StudentLogin(examNo, loginCode, ip string) (token, studentName string, err error) {
+// 登录页只提供班级和姓名。同班同名只显示一次，由学生自己输入准考证号区分。
+type StudentLoginOption struct {
+	ClassName string `json:"class_name"`
+	Name      string `json:"name"`
+}
+
+func (s *Service) StudentLoginOptions() ([]StudentLoginOption, error) {
+	// 优先列出进行中的场次，否则取下一开考时间的场次。无场次时不公开全校名单。
+	now := nowStr()
+	rows, err := s.db.Query(`WITH upcoming AS (
+		SELECT id, start_at FROM exam_sessions WHERE status<>'ended' AND end_at>?
+	)
+	SELECT DISTINCT COALESCE(c.name,''), st.name FROM upcoming e
+	JOIN exam_session_students ss ON ss.session_id=e.id
+	JOIN students st ON st.exam_no=ss.exam_no
+	LEFT JOIN classes c ON c.id=st.class_id
+	WHERE st.status='active' AND st.deleted_at=''
+		AND (e.start_at<=? OR e.start_at=(SELECT MIN(start_at) FROM upcoming))
+	ORDER BY 1, 2`, now, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []StudentLoginOption{}
+	for rows.Next() {
+		var opt StudentLoginOption
+		if err := rows.Scan(&opt.ClassName, &opt.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, opt)
+	}
+	return out, rows.Err()
+}
+
+// StudentLogin 校验姓名与准考证号，同账号新登录替换旧会话。
+func (s *Service) StudentLogin(examNo, name, ip string) (token, studentName string, err error) {
 	examNo = strings.TrimSpace(examNo)
-	loginCode = strings.ToLower(strings.TrimSpace(loginCode))
-	if examNo == "" || loginCode == "" {
-		return "", "", errors.New("请输入准考证号和登录码")
+	name = strings.TrimSpace(name)
+	if examNo == "" || name == "" {
+		return "", "", errors.New("请选择姓名并输入准考证号")
 	}
 	s.loginMu.Lock()
 	defer s.loginMu.Unlock()
@@ -64,10 +97,10 @@ func (s *Service) StudentLogin(examNo, loginCode, ip string) (token, studentName
 		return "", "", errors.New("登录尝试次数过多，请 5 分钟后再试")
 	}
 	st, _, gerr := s.getStudent(examNo)
-	if gerr != nil || st.Status != "active" || strings.ToLower(strings.TrimSpace(st.LoginCode)) == "" || subtle.ConstantTimeCompare([]byte(strings.ToLower(strings.TrimSpace(st.LoginCode))), []byte(loginCode)) != 1 {
+	if gerr != nil || st.Status != "active" || strings.TrimSpace(st.Name) != name {
 		s.recordFail(uKey)
 		s.recordFail(iKey)
-		return "", "", errors.New("准考证号或登录码错误")
+		return "", "", errors.New("姓名或准考证号错误")
 	}
 	s.clearFails(uKey)
 	s.clearFails(iKey)

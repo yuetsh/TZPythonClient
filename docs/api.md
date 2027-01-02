@@ -21,7 +21,8 @@
 
 | 方法 | 路径 | 请求体 | data |
 |---|---|---|---|
-| POST | `/api/student/login` | `{"exam_no","login_code"}`（校验准考证号与登录码，登录码不区分大小写） | `{"name"}` |
+| GET | `/api/student/students` | - | `[{"class_name":"一班","name":"张三"}]`，仅列出进行中场次或下一开考时间的启用考生，同班同名合并，无场次时返回空数组 |
+| POST | `/api/student/login` | `{"name":"张三","exam_no":"00123"}`，去除首尾空白后按姓名和准考证号校验 | `{"name":"张三"}` |
 | POST | `/api/student/logout` | - | - |
 | GET | `/api/student/exam` | - | 考试状态、题目、本人草稿（见下） |
 | PUT | `/api/student/answers` | `{"session_id":"s_xxxx", "draft_seq": 1, "answers": {题号: 作答}}` | -（整卷覆盖，按场次和学生递增 draft_seq，已使用序号时拒绝旧序号和重复序号） |
@@ -82,7 +83,7 @@
 | POST | `/api/admin/admins` | 批量创建教师账号 `{accounts:[{username,password}]}`（密码留空自动生成 `TA`+4 位数字，用户名 2-32 位字母数字 `_ . -`；用户名与密码校验均不区分大小写），返回 `{created:[{username,password}], errors:[]}` |
 | DELETE | `/api/admin/admins/{username}` | 删除教师账号（不能删除自己或最后一个管理员，删除后其会话失效） |
 | POST | `/api/admin/admins/reset-password` | `{username, password?}` 重置其他教师账号密码（留空自动生成 `TA`+4 位数字，密码校验不区分大小写），返回 `{username, password}`，其原有会话失效 |
-| GET | `/api/admin/info` | 服务概览（地址、Python 状态、统计、当前考试） |
+| GET | `/api/admin/info` | 服务概览（地址、统计、当前考试）。Python 预热时 `python_initializing=true`，成功后 `python_ok=true`，失败原因见 `python_error` |
 | GET/POST | `/api/admin/settings` | `{school, room_id, room_name?, python_path}`；`room_id` 为空且填了 `room_name` 时按名称查找或自动创建机房 |
 | POST | `/api/admin/settings/backup` | `{"path"}` |
 | GET | `/api/admin/machine/options` | 本机学校机房选项（来自学生名单与机房字典）及当前设置：`{schools, rooms:[{school, room_name}], school, room_id, room_name}`；机房所属学校优先取本机设置，否则按机房学生最多的学校推断 |
@@ -92,11 +93,10 @@
 | PUT/DELETE | `/api/admin/classes/{id}` | `{"name"}` 重命名 / 删除（有学生引用时拒绝） |
 | GET/POST | `/api/admin/rooms` | 列表 / `{"name","note"}` 新增 |
 | PUT/DELETE | `/api/admin/rooms/{id}` | `{"name","note"}` 重命名 / 删除（有学生引用时拒绝） |
-| GET | `/api/admin/students?q=&class_id=&room_id=[&deleted=1]` | 名单列表（默认不含已删除学生；`deleted=1` 返回已删除学生；每项包含 `login_code` 登录码） |
-| POST | `/api/admin/students` | `{exam_no, school, name, class_id, room_id, status}`（新增时自动生成登录码，编辑保留原登录码） |
-| DELETE | `/api/admin/students/{examNo}` | 删除学生（软删除：不再显示且不能登录，保留场次名单与历史数据，可恢复） |
+| GET | `/api/admin/students?q=&class_id=&room_id=[&deleted=1]` | 名单列表（默认不含已删除学生；`deleted=1` 返回已删除学生） |
+| POST | `/api/admin/students` | `{exam_no, school, name, class_id, room_id, status}`（更改姓名、学校、禁用或删除账号会注销该学生的会话） |
+| DELETE | `/api/admin/students/{examNo}` | 删除学生（软删除：不再显示且不能登录，注销其会话，保留场次名单与历史数据，可恢复） |
 | POST | `/api/admin/students/{examNo}/restore` | 恢复已删除学生 |
-| POST | `/api/admin/students/{examNo}/reset-login-code` | 重新生成学生登录码（本机立即注销旧会话，其他机房同步后生效），返回 `{login_code}` |
 | GET | `/api/admin/students/center?kind=student\|teacher` | 从数据中心拉取本校名单库列表（`GET {中心}/api/rosters?school=<本机学校>[&kind=teacher]`，本机学校未设置时返回错误），返回 `[{id, school, kind, title, filename, size, updated_at, created_at}]` |
 | POST | `/api/admin/students/import-center` | `{"id", "kind"?, "replace"?}`：从数据中心下载该名单（`GET {中心}/api/rosters/{id}/download`，`.csv` / `.json` / `.xlsx`）并走本机名单导入流程（`kind=teacher` 时未填班级归入「教师」；非本机学校的行跳过），返回 `{imported, errors, filename}` |
 | GET | `/api/admin/students/center/candidates` | 从数据中心拉取本校学生/教师名单并解析为结构化候选：`{classes:[{name, student_count}], students:[{exam_no, school, name, class_name}], teachers:[{exam_no, school, name}]}`（需已设置本机学校；教师名单未填准考证号时按学校+姓名生成 `TA`+4 位稳定考号） |
@@ -176,7 +176,7 @@ CSV（UTF-8 带/不带 BOM 或 GBK 均可，首行可带表头）：支持按表
 [{"exam_no":"S001","school":"台州市第一职业技术学校","class_name":"计算机1班","name":"张三"}]
 ```
 
-`school` 直接保存学生所属学校（未填时取本机学校）；本机已设置学校时，`school` 与本校不符的行会被跳过（如全市一张覆盖多所学校的教师名单，导入时只保留本校教师）；`class_name` 按名称匹配班级，不存在自动创建；`room_id` 可填机房名称或机房 ID，不存在自动创建；不填时导入后班级、机房为空，可在学生名单中再编辑补填。学生登录使用准考证号 + 登录码校验，不需要密码；已绑定机房导入中心名单时按学校和考号领取统一的 8 位十六进制登录码。本机单独新增的学生使用本机生成的码，管理台学生名单中可查看，也可重置。
+`school` 直接保存学生所属学校（未填时取本机学校）；本机已设置学校时，`school` 与本校不符的行会被跳过（如全市一张覆盖多所学校的教师名单，导入时只保留本校教师）；`class_name` 按名称匹配班级，不存在自动创建；`room_id` 可填机房名称或机房 ID，不存在自动创建；不填时导入后班级、机房为空，可在学生名单中再编辑补填。教师机使用本机名单中的姓名和准考证号校验学生身份。
 
 **关于机房信息**：从数据中心拉取的名单通常**不含机房信息**，学生导入后 `room_id` 为空，不预先指定机房；学生登录与场次考生筛选均不以机房归属拦截学生（场次按机房筛选时不会排除未填写机房的学生）。学生参加哪一场考试由场次考生名单决定。
 

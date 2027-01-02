@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -51,16 +52,16 @@ type Service struct {
 	stopOnce sync.Once
 	wg       sync.WaitGroup
 
-	codesMu sync.Mutex // 串行同步与重置，避免较早的中心响应覆盖新码
-	loginMu sync.Mutex // 登录校验、发放会话与本机登录码变更互斥
+	loginMu sync.Mutex // 登录校验、发放会话与更新名单互斥
 
 	claimMu    sync.Mutex
 	runClaims  map[string]bool
 	runBackoff map[string]time.Time
 
-	pyMu   sync.RWMutex
-	pyPath string
-	pyErr  error
+	pyMu    sync.RWMutex
+	pyReady chan struct{} // Start 中创建，初始化结束（含失败）时关闭
+	pyPath  string
+	pyErr   error
 }
 
 func New(db *sql.DB, dataDir, version string, logf func(string, ...any)) *Service {
@@ -86,12 +87,13 @@ func (s *Service) LogError(format string, args ...any) { s.logf(format, args...)
 
 // RefreshPython 初始化内嵌沙箱。历史配置中的本机 Python 路径不再用于执行。
 func (s *Service) RefreshPython() {
-	p, err := judge.ResolvePython()
+	started := time.Now()
+	p, err := judge.ResolvePythonWithCache(filepath.Join(s.dataDir, "wasm-cache"))
 	s.SetPython(p, err)
 	if err != nil {
 		s.logf("Python 不可用: %v（程序题将无法运行）", err)
 	} else {
-		s.logf("判题环境: %s", p)
+		s.logf("判题环境: %s（初始化耗时 %s）", p, time.Since(started).Round(time.Millisecond))
 	}
 }
 
@@ -110,15 +112,33 @@ func (s *Service) PythonPath() (string, error) {
 // gradingWorkerCount 正式判题并发 Worker 数：判题任务持久化在数据库，多 Worker 并行消费。
 const gradingWorkerCount = 4
 
-// Start 启动后台 worker：程序运行队列与考试超时检查。
+// 只在需要执行代码时等待，不持有考试锁，也不阻塞管理台查询。
+func (s *Service) waitForPython() bool {
+	if s.pyReady == nil {
+		return true
+	}
+	select {
+	case <-s.pyReady:
+		return true
+	case <-s.stopCh:
+		return false
+	}
+}
+
+// Start 后台预热沙箱，同时启动判题队列与考试超时检查。
 func (s *Service) Start() {
+	s.pyReady = make(chan struct{})
 	s.wg.Add(gradingWorkerCount + 2)
+	go func() {
+		defer s.wg.Done()
+		defer close(s.pyReady)
+		s.RefreshPython()
+	}()
 	for i := 0; i < gradingWorkerCount; i++ {
 		go s.runWorker()
 	}
 	s.wakeRunner()
 	go s.tickLoop()
-	go s.loginCodeLoop()
 }
 
 func (s *Service) Stop() {

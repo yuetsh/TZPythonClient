@@ -79,3 +79,84 @@ func TestLateSubmissionBelongsOnlyToNamedSession(t *testing.T) {
 	send("PUT", "answers", second, 200)
 	send("POST", "submit", second, 200)
 }
+
+func TestStudentLoginByNameAndScopedOptions(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "exam.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.Migrate(db, tzpython.MigrationsFS); err != nil {
+		t.Fatal(err)
+	}
+	svc := service.New(db, dir, "test", nil)
+	rows := []service.ImportRow{
+		{ExamNo: "001", Name: "张三", ClassName: "一班"},
+		{ExamNo: "002", Name: "张三", ClassName: "一班"},
+		{ExamNo: "003", Name: "王五", ClassName: "二班"},
+		{ExamNo: "004", Name: "李四", ClassName: "二班"},
+	}
+	if n, _, err := svc.ImportStudents(rows, false); err != nil || n != len(rows) {
+		t.Fatal(n, err)
+	}
+	handler := New(svc, "test", nil).Handler()
+	options := func(want string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest("GET", "/api/student/students", nil))
+		var out struct{ Data []map[string]string }
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Data == nil {
+			t.Errorf("options: %d %s", rec.Code, rec.Body.String())
+			return
+		}
+		got, _ := json.Marshal(out.Data)
+		if string(got) != want {
+			t.Errorf("public login options = %s, want %s", got, want)
+		}
+	}
+	options("[]")
+	exam, err := svc.SaveExam(service.ExamInput{Title: "登录测试", DurationMin: 30, Paper: model.Paper{Questions: []model.Question{{ID: "q", Type: "judge", Score: 1, Stem: "判断", Answer: json.RawMessage("true")}}}}, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	create := func(start time.Time, nos ...string) string {
+		t.Helper()
+		ss, err := svc.CreateExamSession(service.SessionInput{ExamID: exam.ID, StartAt: start.Format(time.RFC3339), EndAt: start.Add(30 * time.Minute).Format(time.RFC3339), StudentExamNos: nos}, "admin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ss.ID
+	}
+	create(now.Add(time.Hour), "003")
+	options(`[{"class_name":"二班","name":"王五"}]`)
+	running := create(now.Add(-time.Minute), "001", "002", "004")
+	if _, err := db.Exec("UPDATE students SET status='disabled' WHERE exam_no='004'"); err != nil {
+		t.Fatal(err)
+	}
+	options(`[{"class_name":"一班","name":"张三"}]`)
+	for _, in := range []struct{ body, wantNo string }{
+		{`{"exam_no":"001","login_code":"1234abcd"}`, ""},
+		{`{"name":"王五","exam_no":"001"}`, ""},
+		{`{"name":"张三","exam_no":"001"}`, "001"},
+		{`{"name":"张三","exam_no":"002"}`, "002"},
+	} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest("POST", "/api/student/login", strings.NewReader(in.body)))
+		cookies := rec.Result().Cookies()
+		if in.wantNo == "" {
+			if rec.Code != 400 || len(cookies) != 0 {
+				t.Errorf("unexpected login: %d %s", rec.Code, rec.Body.String())
+			}
+		} else if rec.Code != 200 || len(cookies) != 1 {
+			t.Errorf("failed login: %d %s", rec.Code, rec.Body.String())
+		} else if no, _, valid := svc.GetSession("student", cookies[0].Value); !valid || no != in.wantNo {
+			t.Errorf("wrong student: %s, want %s", no, in.wantNo)
+		}
+	}
+	if err := svc.EndExamSession(running, "admin", false); err != nil {
+		t.Fatal(err)
+	}
+	options(`[{"class_name":"二班","name":"王五"}]`)
+}

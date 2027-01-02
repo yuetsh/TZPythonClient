@@ -60,18 +60,6 @@ func newTestExam(t *testing.T, svc *Service, title string) *Exam {
 	return e
 }
 
-func studentLoginCode(t *testing.T, svc *Service, examNo string) string {
-	t.Helper()
-	var code string
-	if err := svc.db.QueryRow(`SELECT login_code FROM students WHERE exam_no=?`, examNo).Scan(&code); err != nil {
-		t.Fatalf("query login_code for %s: %v", examNo, err)
-	}
-	if code == "" {
-		t.Fatalf("student %s has empty login_code", examNo)
-	}
-	return code
-}
-
 func TestSessionsRosterScopeAndTime(t *testing.T) {
 	svc, roomID := newSessionTestService(t)
 	exam := newTestExam(t, svc, "测试试卷")
@@ -328,7 +316,7 @@ func TestRunningSessionRosterUpdate(t *testing.T) {
 	}
 
 	// 已登录考生不能移除
-	if _, _, err := svc.StudentLogin("S001", studentLoginCode(t, svc, "S001"), "127.0.0.1"); err != nil {
+	if _, _, err := svc.StudentLogin("S001", "张三", "127.0.0.1"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.UpdateExamSession(s1.ID, SessionInput{

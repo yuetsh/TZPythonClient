@@ -97,6 +97,9 @@ func (s *Service) releaseJob(job runJob, retry bool) {
 
 func (s *Service) runWorker() {
 	defer s.wg.Done()
+	if !s.waitForPython() {
+		return
+	}
 	for {
 		select {
 		case <-s.stopCh:

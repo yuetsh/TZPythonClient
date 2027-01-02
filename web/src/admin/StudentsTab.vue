@@ -24,7 +24,7 @@
         <table>
           <thead>
             <tr>
-              <th style="width: 56px">序号</th><th>学校</th><th>班级</th><th>姓名</th><th>准考证号</th><th>登录码</th><th>状态</th><th>更新时间</th><th style="width: 280px">操作</th>
+              <th style="width: 56px">序号</th><th>学校</th><th>班级</th><th>姓名</th><th>准考证号</th><th>状态</th><th>更新时间</th><th style="width: 170px">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -34,7 +34,6 @@
               <td>{{ s.class_name || '-' }}</td>
               <td>{{ s.name }}</td>
               <td class="mono">{{ s.exam_no }}</td>
-              <td class="mono">{{ s.login_code || '-' }}</td>
               <td>
                 <n-tag v-if="s.deleted_at" size="small" type="warning" round :bordered="false">已删除</n-tag>
                 <n-tag v-else size="small" :type="s.status === 'active' ? 'success' : 'error'" round :bordered="false">{{ s.status === 'active' ? '正常' : '禁用' }}</n-tag>
@@ -47,13 +46,12 @@
                   </template>
                   <template v-else>
                     <n-button size="small" @click="openEdit(s)">编辑</n-button>
-                    <n-button size="small" secondary @click="resetLoginCode(s)">重置登录码</n-button>
                     <n-button size="small" type="error" secondary @click="remove(s)">删除</n-button>
                   </template>
                 </div>
               </td>
             </tr>
-            <tr v-if="students.length === 0"><td colspan="9" class="empty">{{ showDeleted ? '暂无已删除学生' : '暂无学生，请点击“从数据中心拉取”导入名单' }}</td></tr>
+            <tr v-if="students.length === 0"><td colspan="8" class="empty">{{ showDeleted ? '暂无已删除学生' : '暂无学生，请点击“从数据中心拉取”导入名单' }}</td></tr>
           </tbody>
         </table>
       </div>
@@ -514,17 +512,6 @@ async function remove(s: any) {
     await loadStudents()
   } catch (e: any) {
     fb.error(e.message || '删除失败')
-  }
-}
-
-async function resetLoginCode(s: any) {
-  if (!(await fb.confirm(`确定重置学生 ${s.exam_no}（${s.name}）的登录码吗？本机会立即退出该学生的登录。使用统一登录码的其他机房将在联网同步后生效。`))) return
-  try {
-    const res = await adminApi<any>('POST', `/api/admin/students/${encodeURIComponent(s.exam_no)}/reset-login-code`)
-    fb.ok(`已重置登录码：${res.login_code}，请重新告知学生`)
-    await loadStudents()
-  } catch (e: any) {
-    fb.error(e.message || '重置失败')
   }
 }
 

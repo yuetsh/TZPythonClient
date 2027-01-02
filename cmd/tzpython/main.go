@@ -101,7 +101,6 @@ func main() {
 	if err != nil {
 		fatal("检查管理员账号失败: %v", err)
 	}
-	svc.RefreshPython()
 	svc.Start()
 	defer svc.Stop()
 
@@ -129,7 +128,6 @@ func main() {
 	for _, u := range info.StudentURLs {
 		log.Printf("学生访问地址: %s", u)
 	}
-	log.Printf("Python: %s", info.PythonPath)
 
 	srv := &http.Server{
 		Handler:           httpapi.New(svc, config.AppName, tzpython.DistFS()).Handler(),

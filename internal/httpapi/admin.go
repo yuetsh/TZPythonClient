@@ -114,7 +114,6 @@ func (s *Server) adminSaveSettings(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	s.svc.RefreshPython()
 	s.svc.Audit(subjectOf(r), "settings_save", "school="+school+" room_id="+roomID)
 	ok(w, s.svc.GetGeneralSettings())
 }
@@ -315,17 +314,6 @@ func (s *Server) adminDeleteStudent(w http.ResponseWriter, r *http.Request) {
 	}
 	s.svc.Audit(subjectOf(r), "student_delete", examNo)
 	ok(w, nil)
-}
-
-func (s *Server) adminResetStudentLoginCode(w http.ResponseWriter, r *http.Request) {
-	examNo := chi.URLParam(r, "examNo")
-	code, err := s.svc.ResetStudentLoginCode(examNo)
-	if err != nil {
-		fail(w, http.StatusBadRequest, 40001, "重置登录码失败："+err.Error())
-		return
-	}
-	s.svc.Audit(subjectOf(r), "student_reset_login_code", examNo)
-	ok(w, map[string]any{"login_code": code})
 }
 
 func (s *Server) adminRestoreStudent(w http.ResponseWriter, r *http.Request) {

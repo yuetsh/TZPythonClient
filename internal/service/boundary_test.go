@@ -119,63 +119,36 @@ func TestUnreleasedAnswerMessage(t *testing.T) {
 	}
 }
 
-func TestCenterCodesSharedAcrossRooms(t *testing.T) {
-	code := "abcd1234"
+func TestCenterSelectionUsesLocalNameWithoutCodeService(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/rosters/login-codes" || r.Header.Get("Authorization") != "Bearer tok" {
-			w.WriteHeader(403)
-			return
-		}
-		var in struct{ School, Reset string }
-		if json.NewDecoder(r.Body).Decode(&in) != nil || in.School != "A" {
-			w.WriteHeader(400)
-			return
-		}
-		if in.Reset == "S001" {
-			code = "1122abcd"
-		}
-		json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"codes": map[string]string{"S001": code}}})
+		t.Errorf("unexpected request during roster confirmation: %s", r.URL.Path)
+		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer server.Close()
-	a, _ := newSessionTestService(t)
-	b, _ := newSessionTestService(t)
-	sel := CenterSelection{Students: []CenterStudentOption{{ExamNo: "S001", Name: "张三"}}}
-	for _, s := range []*Service{a, b} {
-		if err := s.UpdateGeneralSettings("", "A", ""); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.SaveReportConfig(ReportConfig{URL: server.URL + "/api/report", School: "A", Token: "tok"}, "admin"); err != nil {
-			t.Fatal(err)
-		}
-		if n, _, err := s.ConfirmCenterSelection(sel); err != nil || n != 1 {
-			t.Fatal(n, err)
-		}
-		if studentLoginCode(t, s, "S001") != "abcd1234" {
-			t.Fatal("ignored code issued by center")
-		}
+	s, _ := newSessionTestService(t)
+	if err := s.UpdateGeneralSettings("", "A", ""); err != nil {
+		t.Fatal(err)
 	}
-	tok, _, err := b.StudentLogin("S001", "abcd1234", "ip")
+	if err := s.SaveReportConfig(ReportConfig{URL: server.URL + "/api/report", School: "A", Token: "tok"}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	sel := CenterSelection{Students: []CenterStudentOption{{ExamNo: "S001", Name: "张三"}}}
+	if n, _, err := s.ConfirmCenterSelection(sel); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	token, _, err := s.StudentLogin("S001", "张三", "ip")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, err := a.ResetStudentLoginCode("S001"); err != nil || v != "1122abcd" {
-		t.Fatal("reset not synchronized", err)
+	sel.Students[0].Name = "张小三"
+	if n, _, err := s.ConfirmCenterSelection(sel); err != nil || n != 1 {
+		t.Fatal(n, err)
 	}
-	if err = b.syncLoginCodes(); err != nil {
+	if _, _, ok := s.GetSession("student", token); ok {
+		t.Fatal("old login survived a change of name")
+	}
+	if _, _, err := s.StudentLogin("S001", "张小三", "ip"); err != nil {
 		t.Fatal(err)
-	}
-	if _, _, ok := b.GetSession("student", tok); ok {
-		t.Fatal("old remote session still valid")
-	}
-	if _, _, err = b.StudentLogin("S001", "1122abcd", "ip"); err != nil {
-		t.Fatal(err)
-	}
-	server.Close()
-	if _, _, err = b.ConfirmCenterSelection(sel); err == nil {
-		t.Fatal("silent fallback to local codes")
-	}
-	if _, _, err = b.StudentLogin("S001", "1122abcd", "ip"); err != nil {
-		t.Fatal("cannot use cached code offline", err)
 	}
 }
 

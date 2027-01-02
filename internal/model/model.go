@@ -3,6 +3,7 @@ package model
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 type Option struct {
@@ -67,7 +68,7 @@ func (q *Question) Choices() []string {
 
 func (q *Question) BoolAnswer() (bool, error) {
 	var b bool
-	if len(q.Answer) == 0 {
+	if len(q.Answer) == 0 || strings.TrimSpace(string(q.Answer)) == "null" {
 		return false, fmt.Errorf("缺少答案")
 	}
 	if err := json.Unmarshal(q.Answer, &b); err != nil {

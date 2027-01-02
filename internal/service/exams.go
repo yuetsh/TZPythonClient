@@ -478,6 +478,15 @@ func (s *Service) DeleteExam(id string, actor string) error {
 		return err
 	}
 	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM student_login_bindings WHERE session_id IN (SELECT id FROM exam_sessions WHERE exam_id=?)`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM student_login_events WHERE session_id IN (SELECT id FROM exam_sessions WHERE exam_id=?)`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM sessions WHERE kind='student' AND exam_session_id IN (SELECT id FROM exam_sessions WHERE exam_id=?)`, id); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM exam_session_students WHERE session_id IN (SELECT id FROM exam_sessions WHERE exam_id=?)`, id); err != nil {
 		return err
 	}
@@ -490,6 +499,7 @@ func (s *Service) DeleteExam(id string, actor string) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	s.cleanupUnreferencedUploads()
 	s.Audit(actor, "exam_delete", id)
 	return nil
 }

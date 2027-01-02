@@ -63,6 +63,35 @@ func (s *Service) deleteUploadByURL(url string) {
 	_ = os.Remove(filepath.Join(s.dataDir, "uploads", name))
 }
 
+// cleanupUnreferencedUploads 清理没有任何试卷再引用的上传图片。
+// 调用方需持有服务锁，避免与试卷导入/更新并发。
+func (s *Service) cleanupUnreferencedUploads() {
+	rows, err := s.db.Query(`SELECT path FROM uploads`)
+	if err != nil {
+		return
+	}
+	var paths []string
+	for rows.Next() {
+		var p string
+		if rows.Scan(&p) == nil {
+			paths = append(paths, p)
+		}
+	}
+	rows.Close()
+	for _, p := range paths {
+		name := strings.TrimPrefix(p, "uploads/")
+		if name == p || !uploadNameRe.MatchString(name) {
+			continue
+		}
+		var refs int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM exams WHERE paper_json LIKE ?`, "%/files/"+name+"%").Scan(&refs); err != nil || refs > 0 {
+			continue
+		}
+		_, _ = s.db.Exec(`DELETE FROM uploads WHERE path=?`, p)
+		_ = os.Remove(filepath.Join(s.dataDir, "uploads", name))
+	}
+}
+
 var _ = sql.ErrNoRows
 
 // UploadFilePath 校验文件名合法性并返回磁盘路径。

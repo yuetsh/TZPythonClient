@@ -432,7 +432,6 @@ func centerBaseURL(reportURL string) (string, error) {
 	}
 	path := strings.TrimRight(u.Path, "/")
 	path = strings.TrimSuffix(path, "/report")
-	path = strings.TrimSuffix(path, "/v1")
 	path = strings.TrimSuffix(path, "/api")
 	u.Path = path
 	u.RawQuery = ""

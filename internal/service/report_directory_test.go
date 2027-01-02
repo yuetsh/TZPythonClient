@@ -14,7 +14,6 @@ import (
 func TestCenterBaseURL(t *testing.T) {
 	cases := map[string]string{
 		"https://tzpython.xuyue.cc/api/report":     "https://tzpython.xuyue.cc",
-		"https://tzpython.xuyue.cc/api/v1/report":  "https://tzpython.xuyue.cc",
 		"http://127.0.0.1:9000/api/report/":        "http://127.0.0.1:9000",
 		"http://example.com/report":                "http://example.com",
 		"http://example.com/custom/api/report?x=1": "http://example.com/custom",

@@ -125,6 +125,10 @@ func TestRoomBindingAutoApproved(t *testing.T) {
 	if err := svc.SaveReportConfig(ReportConfig{URL: center.URL + "/api/report"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
+	// 原本机学校/机房：绑定生效后应自动更新为新绑定的学校/机房，且保留 Python 路径
+	if err := svc.UpdateGeneralSettings("old-room", "旧学校", "/usr/bin/python3"); err != nil {
+		t.Fatal(err)
+	}
 	st, err := svc.StartRoomBinding("测试学校", "2号机房", "room-2", "", "admin")
 	if err != nil || st.Status != "approved" {
 		t.Fatalf("auto-approved binding = %+v err=%v", st, err)
@@ -132,5 +136,13 @@ func TestRoomBindingAutoApproved(t *testing.T) {
 	cfg := svc.GetReportConfig()
 	if cfg.Token != "room-token-2" || cfg.RoomID != "room-2" || cfg.School != "测试学校" || cfg.RoomName != "2号机房" {
 		t.Fatalf("report config after auto approval = %+v", cfg)
+	}
+	gs := svc.GetGeneralSettings()
+	if gs.School != "测试学校" || gs.PythonPath != "/usr/bin/python3" {
+		t.Fatalf("general settings not synced to binding: %+v", gs)
+	}
+	var localRoom string
+	if err := db.QueryRow(`SELECT name FROM rooms WHERE id=?`, gs.RoomID).Scan(&localRoom); err != nil || localRoom != "2号机房" {
+		t.Fatalf("local room not synced: %q err=%v", localRoom, err)
 	}
 }

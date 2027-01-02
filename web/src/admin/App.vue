@@ -170,7 +170,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, computed, onMounted } from 'vue'
+import { reactive, ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { adminApi, ApiError, setCsrfToken } from '../shared/api'
 import { adminTabs } from './router'
@@ -251,7 +251,7 @@ function onIdentitySaved() {
   viewKey.value++
 }
 
-async function loadMachine() {
+async function loadMachineInfo() {
   try {
     const info = await adminApi<any>('GET', '/api/admin/info')
     machine.school = info.school || ''
@@ -259,13 +259,29 @@ async function loadMachine() {
   } catch (e) {
     /* ignore */
   }
-  // 顶栏同步显示机房绑定状态（待确认时自动轮询，确认后自动更新）
+}
+
+async function loadMachine() {
+  await loadMachineInfo()
+  // 顶栏同步显示机房绑定状态（待裁决时自动轮询，确认后自动更新）
   try {
     await refreshBinding()
   } catch (e) {
     /* ignore */
   }
 }
+
+// 绑定生效（自动通过或管理员裁决通过）后，后端会把本机学校/机房同步为绑定机房，
+// 这里刷新顶栏显示，保证右上角学校/机房与绑定状态一致。
+watch(
+  () => [bindingState.value?.status, bindingState.value?.school, bindingState.value?.room_name] as const,
+  ([status, school, roomName]) => {
+    if (status !== 'approved') return
+    const sch = (school || '').trim()
+    const room = (roomName || '').trim()
+    if (sch && room && (machine.school !== sch || machine.roomName !== room)) void loadMachineInfo()
+  },
+)
 
 async function loadSetup() {
   try {

@@ -157,6 +157,25 @@ func (s *Service) StartRoomBinding(school, roomName, roomID, remark, actor strin
 }
 
 
+// syncGeneralSettingsFromBinding 在机房绑定生效后，把本机学校/机房同步为数据中心确认的绑定机房，
+// 避免在「数据中心上报」页更换机房后，本机设置（顶栏显示、班级/机房按学校过滤等）仍停留在旧机房。
+func (s *Service) syncGeneralSettingsFromBinding(school, roomName string) error {
+	school = strings.TrimSpace(school)
+	roomName = strings.TrimSpace(roomName)
+	if school == "" || roomName == "" {
+		return nil
+	}
+	gs := s.GetGeneralSettings()
+	roomID, err := s.ResolveRoom(roomName, school)
+	if err != nil {
+		return err
+	}
+	if gs.School == school && gs.RoomID == roomID {
+		return nil
+	}
+	return s.UpdateGeneralSettings(roomID, school, gs.PythonPath)
+}
+
 // tryCompleteRoomBinding 在访问数据中心前尝试完成待确认的机房绑定（仅在本地有 pending 记录时联网查询），
 // 使管理员确认后无需打开管理台页面也能在上报/拉取/取答案时自动拿到机房令牌。
 func (s *Service) tryCompleteRoomBinding(actor string) {
@@ -177,6 +196,7 @@ func (s *Service) RoomBindingStatus(actor string) (RoomBindingState, error) {
 	var rec RoomBindingRecord
 	if !s.getJSON(settingBinding, &rec) {
 		if strings.TrimSpace(cfg.Token) != "" {
+			_ = s.syncGeneralSettingsFromBinding(cfg.School, cfg.RoomName)
 			return RoomBindingState{Status: "approved", School: cfg.School, RoomName: cfg.RoomName, RoomID: cfg.RoomID}, nil
 		}
 		fill := cfg
@@ -193,6 +213,7 @@ func (s *Service) RoomBindingStatus(actor string) (RoomBindingState, error) {
 		if errors.As(err, &ce) && (ce.Status == http.StatusNotFound || ce.Status == http.StatusUnauthorized) {
 			_, _ = s.db.Exec(`DELETE FROM settings WHERE key=?`, settingBinding)
 			if strings.TrimSpace(cfg.Token) != "" {
+				_ = s.syncGeneralSettingsFromBinding(cfg.School, cfg.RoomName)
 				return RoomBindingState{
 					Status: "approved", School: cfg.School, RoomName: cfg.RoomName, RoomID: cfg.RoomID,
 					Message: "绑定申请已失效，当前仍使用原绑定机房",
@@ -210,6 +231,7 @@ func (s *Service) RoomBindingStatus(actor string) (RoomBindingState, error) {
 		case rec.LastStatus == "approved" && strings.TrimSpace(cfg.Token) != "":
 			base.Status = "approved"
 			base.School, base.RoomName, base.RoomID = cfg.School, cfg.RoomName, cfg.RoomID
+			_ = s.syncGeneralSettingsFromBinding(cfg.School, cfg.RoomName)
 		case rec.LastStatus == "rejected" || rec.LastStatus == "revoked":
 			base.Status = rec.LastStatus
 		default:
@@ -243,6 +265,7 @@ func (s *Service) RoomBindingStatus(actor string) (RoomBindingState, error) {
 		if changed {
 			s.Audit(actor, "room_bind_approved", st.School+"/"+st.RoomName)
 		}
+		_ = s.syncGeneralSettingsFromBinding(st.School, st.RoomName)
 		return RoomBindingState{Status: "approved", School: st.School, RoomName: st.RoomName, RoomID: st.RoomID, ClaimedAt: rec.CreatedAt}, nil
 	case "rejected":
 		rec.LastStatus = "rejected"

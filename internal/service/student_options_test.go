@@ -37,7 +37,7 @@ func TestRoomlessStudentCanLogin(t *testing.T) {
 	start := fmtTime(time.Now().UTC().Add(-time.Minute))
 	end := fmtTime(time.Now().UTC().Add(time.Hour))
 	for _, q := range []string{
-		`INSERT INTO exams(id,title,duration_min,paper_json,status,updated_at) VALUES('e1','机房测试',30,'{"questions":[]}','unscheduled','` + now + `')`,
+		`INSERT INTO exams(id,title,duration_min,paper_json,updated_at) VALUES('e1','机房测试',30,'{"questions":[]}','` + now + `')`,
 		`INSERT INTO exam_sessions(id,exam_id,name,start_at,end_at,status,created_at,updated_at) VALUES('s1','e1','场次',` + `'` + start + `','` + end + `','scheduled','` + now + `','` + now + `')`,
 		`INSERT INTO exam_session_students(session_id,exam_no) VALUES('s1','S002'),('s1','S003')`,
 	} {

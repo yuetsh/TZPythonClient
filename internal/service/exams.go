@@ -200,40 +200,33 @@ type ExamInput struct {
 	ID          string      `json:"id"`
 	Title       string      `json:"title"`
 	DurationMin int         `json:"duration_min"`
-	RoomID      string      `json:"room_id"`
 	Paper       model.Paper `json:"paper"`
 }
 
 type Exam struct {
-	ID               string       `json:"id"`
-	Title            string       `json:"title"`
-	DurationMin      int          `json:"duration_min"`
-	Paper            *model.Paper `json:"paper,omitempty"`
-	Status           string       `json:"status"`
-	StartAt          string       `json:"start_at"`
-	EndAt            string       `json:"end_at"`
-	RoomID           string       `json:"room_id"`
-	RoomName         string       `json:"room_name"`
-	UpdatedAt        string       `json:"updated_at"`
-	RemainingSeconds int64        `json:"remaining_seconds"`
-	QuestionCount    int          `json:"question_count"`
-	TotalScore       float64      `json:"total_score"`
-	SubmissionCount  int          `json:"submission_count"`
-	SubmittedCount   int          `json:"submitted_count"`
-	SessionCount     int          `json:"session_count"`
-	Source           string       `json:"source"`
-	CenterPaperID    string       `json:"center_paper_id,omitempty"`
-	AnswersReady     bool         `json:"answers_ready"`
+	ID              string       `json:"id"`
+	Title           string       `json:"title"`
+	DurationMin     int          `json:"duration_min"`
+	Paper           *model.Paper `json:"paper,omitempty"`
+	Status          string       `json:"status"`
+	UpdatedAt       string       `json:"updated_at"`
+	QuestionCount   int          `json:"question_count"`
+	TotalScore      float64      `json:"total_score"`
+	SubmissionCount int          `json:"submission_count"`
+	SubmittedCount  int          `json:"submitted_count"`
+	SessionCount    int          `json:"session_count"`
+	Source          string       `json:"source"`
+	CenterPaperID   string       `json:"center_paper_id,omitempty"`
+	AnswersReady    bool         `json:"answers_ready"`
 }
 
 func (s *Service) loadExam(id string) (*Exam, error) {
 	var e Exam
 	var paperJSON string
-	var roomName sqlNullString
 	var answersReady int
-	err := s.db.QueryRow(`SELECT e.id, e.title, e.duration_min, e.paper_json, e.status, COALESCE(e.start_at,''), COALESCE(e.end_at,''), e.room_id, COALESCE(r.name,''), e.updated_at, e.source, e.center_paper_id, e.answers_ready
-		FROM exams e LEFT JOIN rooms r ON r.id=e.room_id WHERE e.id=?`, id).
-		Scan(&e.ID, &e.Title, &e.DurationMin, &paperJSON, &e.Status, &e.StartAt, &e.EndAt, &e.RoomID, &roomName.String, &e.UpdatedAt, &e.Source, &e.CenterPaperID, &answersReady)
+	err := s.db.QueryRow(`SELECT id, title, duration_min, paper_json, updated_at, source, center_paper_id, answers_ready
+		FROM exams WHERE id=?`, id).
+		Scan(&e.ID, &e.Title, &e.DurationMin, &paperJSON, &e.UpdatedAt, &e.Source, &e.CenterPaperID, &answersReady)
 	if err != nil {
 		return nil, errNotFound
 	}
@@ -243,13 +236,12 @@ func (s *Service) loadExam(id string) (*Exam, error) {
 		return nil, err
 	}
 	e.Paper = paper
-	e.RoomName = roomName.String
 	s.applySessions(&e)
 	e.fillComputed()
 	return &e, nil
 }
 
-// applySessions 根据试卷的场次计算试卷聚合状态，并用当前场次填充起止时间。
+// applySessions 根据试卷的场次计算试卷聚合状态。
 func (s *Service) applySessions(e *Exam) {
 	rows, err := s.db.Query(`SELECT status, start_at, end_at FROM exam_sessions WHERE exam_id=?`, e.ID)
 	if err != nil {
@@ -292,24 +284,18 @@ func (s *Service) applySessions(e *Exam) {
 	switch {
 	case active != nil:
 		e.Status = "running"
-		e.StartAt, e.EndAt = active.startAt, active.endAt
 	case closing != nil:
 		e.Status = "closing"
-		e.StartAt, e.EndAt = closing.startAt, closing.endAt
 	case scheduled != nil:
 		e.Status = "ready"
-		e.StartAt, e.EndAt = scheduled.startAt, scheduled.endAt
 	case ended != nil:
 		e.Status = "ended"
-		e.StartAt, e.EndAt = ended.startAt, ended.endAt
 	}
 }
 
 type sessionBrief struct {
 	status, startAt, endAt string
 }
-
-type sqlNullString struct{ String string }
 
 func (e *Exam) fillComputed() {
 	if e.Paper != nil {
@@ -319,20 +305,6 @@ func (e *Exam) fillComputed() {
 			total += q.Score
 		}
 		e.TotalScore = round2(total)
-	}
-	now := time.Now().UTC()
-	if e.Status == "running" {
-		if t, ok := parseTime(e.EndAt); ok {
-			base := now
-			if st, ok := parseTime(e.StartAt); ok && st.After(now) {
-				base = st
-			}
-			sec := int64(t.Sub(base).Seconds() + 0.999)
-			if sec < 0 {
-				sec = 0
-			}
-			e.RemainingSeconds = sec
-		}
 	}
 }
 
@@ -417,13 +389,6 @@ func (s *Service) saveExamLocked(in ExamInput, actor, source, centerPaperID stri
 	if err := sanitizeAndValidatePaper(&in.Paper, source != ExamSourceCenter); err != nil {
 		return nil, err
 	}
-	if in.RoomID != "" {
-		var n int
-		_ = s.db.QueryRow(`SELECT COUNT(*) FROM rooms WHERE id=?`, in.RoomID).Scan(&n)
-		if n == 0 {
-			return nil, errors.New("所选机房不存在")
-		}
-	}
 	paperJSON, err := json.Marshal(in.Paper)
 	if err != nil {
 		return nil, err
@@ -435,8 +400,8 @@ func (s *Service) saveExamLocked(in ExamInput, actor, source, centerPaperID stri
 		if source != ExamSourceCenter {
 			answersReady = 1
 		}
-		if _, err := s.db.Exec(`INSERT INTO exams(id, title, duration_min, paper_json, status, room_id, updated_at, source, center_paper_id, answers_ready) VALUES(?,?,?,?,'unscheduled',?,?,?,?,?)`,
-			id, in.Title, in.DurationMin, string(paperJSON), in.RoomID, now, source, centerPaperID, answersReady); err != nil {
+		if _, err := s.db.Exec(`INSERT INTO exams(id, title, duration_min, paper_json, updated_at, source, center_paper_id, answers_ready) VALUES(?,?,?,?,?,?,?,?)`,
+			id, in.Title, in.DurationMin, string(paperJSON), now, source, centerPaperID, answersReady); err != nil {
 			return nil, err
 		}
 		s.Audit(actor, "exam_create", id+" "+in.Title)
@@ -448,8 +413,8 @@ func (s *Service) saveExamLocked(in ExamInput, actor, source, centerPaperID stri
 	if cur.SessionCount > 0 {
 		return nil, errors.New("试卷已安排场次，不能修改试卷；如需调整请先删除未使用的场次")
 	}
-	if _, err := s.db.Exec(`UPDATE exams SET title=?, duration_min=?, paper_json=?, room_id=?, updated_at=? WHERE id=?`,
-		in.Title, in.DurationMin, string(paperJSON), in.RoomID, now, id); err != nil {
+	if _, err := s.db.Exec(`UPDATE exams SET title=?, duration_min=?, paper_json=?, updated_at=? WHERE id=?`,
+		in.Title, in.DurationMin, string(paperJSON), now, id); err != nil {
 		return nil, err
 	}
 	s.Audit(actor, "exam_update", id+" "+in.Title)

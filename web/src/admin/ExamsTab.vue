@@ -690,7 +690,6 @@ async function openSessionModal(exam: any) {
   sessionModal.examTitle = exam.title
   sessionModal.duration = duration
   sessionModal.name = ''
-  sessionModal.room_id = exam.room_id || ''
   sessionModal.extraStudents = []
   const nowDate = new Date(now)
   sessionModal.startDate = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime()

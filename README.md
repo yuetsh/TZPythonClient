@@ -126,5 +126,5 @@ build.sh             一键构建脚本
 ## 兼容性说明
 
 - Go 1.20.14 + `CGO_ENABLED=0`，纯 Go SQLite（modernc.org/sqlite），不依赖 VC++ 运行库
-- 前端构建目标为 `chrome91`，并内置少量 polyfill（`Object.hasOwn`、`Array.prototype.findLast/at` 等，供 TipTap 富文本编辑器使用）；Win7 上 Chrome 91 及以上均可使用
+- 前端构建目标为 `chrome91`（未使用 Chrome 91 之后新增的内置 API，无额外 polyfill）；Win7 上 Chrome 91 及以上均可使用
 - Win7 实机验证需在真实 Windows 环境完成；本机开发环境为 Linux，已通过完整的接口端到端测试

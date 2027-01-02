@@ -114,7 +114,7 @@
 | 密码哈希 | `golang.org/x/crypto/bcrypt` | 统一小写后再哈希（校验不区分大小写） |
 | 静态资源 | `embed.FS` | 前端构建产物打进 exe |
 | Python 运行时 | CPython 3.12.0（WASI） | 通过 wazero 执行，离线可用 |
-| 前端 | Vue 3 + Vite + TypeScript + Naive UI | `build.target: 'chrome91'`；TipTap 富文本 + CodeMirror 代码编辑器 |
+| 前端 | Vue 3 + Vite + TypeScript + Naive UI | `build.target: 'chrome91'`；CodeMirror 代码编辑器 |
 | 前端形态 | 学生端 / 管理台 两个入口 | 学生端轻量；管理台包含概览/学生名单/试卷与考试/提交与成绩/数据中心上报/系统设置 |
 
 ---
@@ -197,11 +197,11 @@ PRAGMA busy_timeout=5000;
   - 学生登录使用姓名和准考证号。
   - 软删除：`deleted_at` 非空表示已删除，不物理删除，保留场次名单与历史提交
   - `status`：`active` / `disabled`
-- `exams(id, title, duration_min, paper_json, status, start_at, end_at, room_id, updated_at, source, center_paper_id, answers_ready)`：
+- `exams(id, title, duration_min, paper_json, updated_at, source, center_paper_id, answers_ready)`：
   - `source`：空为本地试卷，`center` 为数据中心拉取试卷（只读）
   - `center_paper_id`：对应中心试卷 ID，用于去重
   - `answers_ready`：中心试卷是否已取回答案（0/1）
-  - `status/start_at/end_at/room_id` 为历史字段；当前考试通过 `exam_sessions` 安排，聚合状态由场次推导：`unscheduled`（无场次，待安排）/ `ready`（待开考）/ `running`（进行中）/ `closing`（收卷中）/ `ended`（已结束）
+  - 考试通过 `exam_sessions` 安排，接口返回的聚合状态由场次推导：`unscheduled`（无场次，待安排）/ `ready`（待开考）/ `running`（进行中）/ `closing`（收卷中）/ `ended`（已结束）
 - `exam_sessions(id, exam_id, room_id, name, start_at, end_at, status, created_at, updated_at)`：场次，`status` 存储为 `scheduled` / `ended`，running 与 closing 由时间动态计算
 - `exam_session_students(session_id, exam_no)`：场次考生名单
 - `student_login_bindings(session_id, exam_no, ip, bound_at)`：场次内学生登录机位绑定，主键 `(session_id, exam_no)`，唯一索引 `(session_id, ip)`（`ip<>''` 时唯一）；同一场次一个考号只绑定一个 IP、一个 IP 只绑定一个考号，下一场次重新绑定
@@ -221,24 +221,12 @@ PRAGMA busy_timeout=5000;
 - `report_logs(id, kind, payload_id, count, status, error, created_at)`：上报日志
 - `audit_logs(id, actor, action, detail, created_at)`：审计日志
 
-### 5.3 迁移要点（0001–0020）
+### 5.3 迁移
 
-- 0001 初始表结构
-- 0002 `students.school`
-- 0004 场次化：新建 `exam_sessions`、`exam_session_students`，提交按 `(session_id, exam_no)` 唯一
-- 0005 `classes`/`rooms` 增加 `school` 并按校唯一
-- 0006 `exams` 增加 `source`、`center_paper_id`、`answers_ready`
-- 0007 `students.deleted_at`
-- 0008 `sessions.last_seen_at`
-- 0010 `submissions.score_version`、`synced_version`
-- 0013 待判队列部分索引
-- 0015 `submissions.draft_seq` 保存每份草稿最新序号
-- 0017 场次学生登录机位绑定 `student_login_bindings` 与登录审计 `student_login_events`
-- 0018 移除数据中心试卷的更新时间与内容版本字段；0009、0011 为已移除功能的字段增删迁移，当前 schema 以 5.2 为准
-- 0019 `sessions.exam_id` 改名为 `exam_session_id`，明确学生会话绑定登录场次
-- 0020 中心试卷唯一索引：`exams(center_paper_id)`（仅 `source='center'`），防止并发拉取产生重复本机试卷
+- 仅保留 `migrations/0001_init.sql`，包含当前完整表结构；新库启动时执行一次即可完成初始化
+- 项目不保留旧数据兼容：不提供历史数据回填、旧字段兼容或历史迁移脚本
 
-项目不保留旧数据兼容：迁移只需按当前 schema 顺序执行，不提供历史数据回填或旧字段兼容。
+
 
 ---
 
@@ -467,7 +455,7 @@ PRAGMA busy_timeout=5000;
 ./build.sh
 ```
 
-- 前端构建目标 `chrome91`，内置少量 polyfill（`Object.hasOwn`、`Array.prototype.findLast/at` 等）
+- 前端构建目标 `chrome91`，未使用 Chrome 91 之后新增的内置 API
 - 产物：`dist/tzpython.exe` / `dist/台州市中职Python技能测试程序.exe`（Windows amd64 托盘版）、`dist/tzpython-console.exe`（控制台版）、`dist/tzpython-local`（本机测试）
 - Go 1.20.14 + `CGO_ENABLED=0`，纯 Go SQLite，不依赖 VC++ 运行库
 - Win7 实机验证需真实 Windows 环境；本机开发环境为 Linux，已通过接口与业务单元测试

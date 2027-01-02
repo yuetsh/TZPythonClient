@@ -1,4 +1,3 @@
-import '../shared/polyfills'
 import { createApp, h } from 'vue'
 import App from './App.vue'
 import NaiveRoot from '../shared/NaiveRoot.vue'

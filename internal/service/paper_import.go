@@ -226,7 +226,6 @@ func (s *Service) importExamJSON(fallbackTitle string, data []byte, ctx *paperIm
 	var raw struct {
 		Title           string            `json:"title"`
 		DurationMin     int               `json:"duration_min"`
-		RoomID          string            `json:"room_id"`
 		MultiplePartial bool              `json:"multiple_partial"`
 		Images          map[string]string `json:"images"`
 		Paper           json.RawMessage   `json:"paper"`
@@ -307,7 +306,6 @@ func (s *Service) importExamJSON(fallbackTitle string, data []byte, ctx *paperIm
 	return s.saveExamLocked(ExamInput{
 		Title:       title,
 		DurationMin: dur,
-		RoomID:      strings.TrimSpace(raw.RoomID),
 		Paper:       paper,
 	}, actor, source, centerPaperID)
 }

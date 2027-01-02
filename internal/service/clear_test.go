@@ -26,7 +26,7 @@ func TestClearAllData(t *testing.T) {
 		`INSERT INTO classes(id,name,created_at,updated_at) VALUES('c1','一班','` + now + `','` + now + `')`,
 		`INSERT INTO rooms(id,name,created_at,updated_at) VALUES('r1','1号机房','` + now + `','` + now + `')`,
 		`INSERT INTO students(exam_no,name,class_id,room_id,updated_at) VALUES('S001','张三','c1','r1','` + now + `')`,
-		`INSERT INTO exams(id,title,paper_json,status,updated_at) VALUES('e1','测试','{"questions":[]}','unscheduled','` + now + `')`,
+		`INSERT INTO exams(id,title,paper_json,updated_at) VALUES('e1','测试','{"questions":[]}','` + now + `')`,
 		`INSERT INTO exam_sessions(id,exam_id,room_id,name,start_at,end_at,created_at,updated_at) VALUES('s1','e1','r1','测试场','2027-01-01T08:00:00Z','2027-01-01T09:00:00Z','` + now + `','` + now + `')`,
 		`INSERT INTO exam_session_students(session_id,exam_no) VALUES('s1','S001')`,
 		`INSERT INTO student_login_bindings(session_id,exam_no,ip,bound_at) VALUES('s1','S001','10.0.0.1','` + now + `')`,

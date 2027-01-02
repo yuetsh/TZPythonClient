@@ -154,6 +154,7 @@
             <span v-if="machine.school || machine.roomName" class="muted">
               {{ machine.school || '未设置学校' }} / {{ machine.roomName || '未设置机房' }}
             </span>
+            <span v-if="bindBadgeInfo" class="badge" :class="bindBadgeInfo.cls" :title="bindMessage">{{ bindBadgeInfo.text }}</span>
           </div>
         </header>
         <div class="a-content">
@@ -174,6 +175,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { adminApi, ApiError, setCsrfToken } from '../shared/api'
 import { adminTabs } from './router'
 import IdentitySetup from './IdentitySetup.vue'
+import { bindingBadge, bindingState, clearBindingState, refreshBinding } from '../shared/binding'
 
 const route = useRoute()
 const router = useRouter()
@@ -199,6 +201,8 @@ let identityChecked = false
 const machine = reactive({ school: '', roomName: '' })
 
 const currentTabLabel = computed(() => tabs.find((t) => t.key === tab.value)?.label || '')
+const bindBadgeInfo = computed(() => (bindingState.value ? bindingBadge(bindingState.value.status) : null))
+const bindMessage = computed(() => bindingState.value?.message || '')
 
 function switchTab(key: string) {
   if (tabs.some((x) => x.key === key)) router.push({ name: key })
@@ -223,6 +227,7 @@ async function fetchMe() {
     identityChecked = false
     machine.school = ''
     machine.roomName = ''
+    clearBindingState()
   }
 }
 
@@ -251,6 +256,12 @@ async function loadMachine() {
     const info = await adminApi<any>('GET', '/api/admin/info')
     machine.school = info.school || ''
     machine.roomName = info.room_name || ''
+  } catch (e) {
+    /* ignore */
+  }
+  // 顶栏同步显示机房绑定状态（待确认时自动轮询，确认后自动更新）
+  try {
+    await refreshBinding()
   } catch (e) {
     /* ignore */
   }
@@ -407,6 +418,7 @@ async function doLogout() {
   setCsrfToken('')
   me.value = null
   identityChecked = false
+  clearBindingState()
   showIdentity.value = false
   router.push({ name: 'overview' })
   loginMode.value = 'login'

@@ -84,9 +84,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { adminApi, fmtDateTime } from '../shared/api'
 import { useFeedback } from '../shared/feedback'
+import { bindingBadge, bindingState as bindState, refreshBinding, setBindingState } from '../shared/binding'
 
 const fb = useFeedback()
 
@@ -97,10 +98,8 @@ const reportBusy = ref(false)
 const reportMsg = ref('')
 const logs = ref<any[]>([])
 
-const bindState = ref<any>(null)
 const bindLoading = ref(false)
 const bindNotice = ref('')
-let pollTimer: number | null = null
 let autoBindTried = false
 
 const showBind = ref(false)
@@ -112,34 +111,9 @@ const pulling = ref(false)
 const dirLoaded = ref(false)
 const bindSubmitting = ref(false)
 
-const bindBadgeClass = computed(() => {
-  switch (bindState.value?.status) {
-    case 'approved':
-      return 'ok'
-    case 'pending':
-      return 'warn'
-    case 'rejected':
-    case 'revoked':
-      return 'err'
-    default:
-      return 'info'
-  }
-})
+const bindBadgeClass = computed(() => bindingBadge(bindState.value?.status).cls)
 
-const bindBadgeText = computed(() => {
-  switch (bindState.value?.status) {
-    case 'approved':
-      return '已绑定'
-    case 'pending':
-      return '等待管理员确认'
-    case 'rejected':
-      return '申请被拒绝'
-    case 'revoked':
-      return '绑定已失效'
-    default:
-      return '未绑定'
-  }
-})
+const bindBadgeText = computed(() => bindingBadge(bindState.value?.status).text)
 
 const bindButtonText = computed(() => {
   switch (bindState.value?.status) {
@@ -191,20 +165,6 @@ const roomOptions = computed(() => {
   return [...set].map((v) => ({ label: v, value: v }))
 })
 
-function stopPoll() {
-  if (pollTimer !== null) {
-    window.clearInterval(pollTimer)
-    pollTimer = null
-  }
-}
-
-function startPoll() {
-  stopPoll()
-  pollTimer = window.setInterval(() => {
-    void loadBinding()
-  }, 2000)
-}
-
 async function autoBindFromSettings(st: any) {
   if (autoBindTried || !st || st.status !== 'unbound') return
   const school = (st.school || '').trim()
@@ -218,9 +178,8 @@ async function autoBindFromSettings(st: any) {
       room_name: roomName,
       room_id: st.room_id || '',
     })
-    bindState.value = next
+    setBindingState(next)
     bindNotice.value = ''
-    if (next?.status === 'pending' && pollTimer === null) startPoll()
   } catch (e: any) {
     bindNotice.value = `已保存的学校/机房自动申请绑定失败：${e?.message || '未知错误'}。请确认数据中心已登记并启用该机房，然后点击「绑定机房」重试。`
   } finally {
@@ -230,17 +189,10 @@ async function autoBindFromSettings(st: any) {
 
 async function loadBinding() {
   try {
-    const st = await adminApi<any>('GET', '/api/admin/report/binding')
-    bindState.value = st
-    if (st?.status === 'pending') {
-      if (pollTimer === null) startPoll()
-    } else {
-      stopPoll()
-      if (st?.status !== 'unbound') bindNotice.value = ''
-      if (st?.status === 'unbound') void autoBindFromSettings(st)
-    }
+    const st = await refreshBinding()
+    if (st?.status !== 'unbound') bindNotice.value = ''
+    if (st?.status === 'unbound') void autoBindFromSettings(st)
   } catch (e: any) {
-    stopPoll()
     error.value = e.message || '查询机房绑定状态失败'
   }
 }
@@ -306,11 +258,10 @@ async function submitBind() {
       room_name: roomName,
       room_id: found?.room_id || '',
     })
-    bindState.value = st
+    setBindingState(st)
     bindNotice.value = ''
     showBind.value = false
     reportMsg.value = ''
-    if (st?.status === 'pending') startPoll()
     fb.ok('已提交绑定申请，等待数据中心管理员确认')
   } catch (e: any) {
     fb.error(e.message || '提交绑定申请失败')
@@ -346,8 +297,6 @@ async function loadLogs() {
 onMounted(async () => {
   await Promise.all([loadReport(), loadBinding(), loadLogs()])
 })
-
-onBeforeUnmount(stopPoll)
 </script>
 
 <style scoped>

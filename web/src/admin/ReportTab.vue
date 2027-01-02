@@ -19,7 +19,7 @@
             <span v-if="bindState.room_id" class="mono muted" style="font-size: 11px">{{ bindState.room_id }}</span>
           </span>
           <n-button size="small" :loading="bindLoading" @click="openBindModal">
-            {{ bindState && bindState.status === 'approved' ? '重新绑定' : '绑定机房' }}
+            {{ bindButtonText }}
           </n-button>
         </div>
       </div>
@@ -138,6 +138,17 @@ const bindBadgeText = computed(() => {
       return '绑定已失效'
     default:
       return '未绑定'
+  }
+})
+
+const bindButtonText = computed(() => {
+  switch (bindState.value?.status) {
+    case 'approved':
+      return '重新绑定'
+    case 'pending':
+      return '重新申请'
+    default:
+      return bindState.value?.status === 'approved' ? '重新绑定' : '绑定机房'
   }
 })
 
